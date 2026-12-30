@@ -5,10 +5,10 @@ fn value(value: f64) -> Normalized {
 }
 
 /// The two ends over a table this side also moves, as the server does.
-fn ends(params: Vec<(ParamId, Option<Error>)>) -> (Arc<SharedValues>, UnsentValues, Applied) {
-    let applied = Applied::new(params.len());
-    let (values, waiting) = channel(params, applied.clone());
-    (values, waiting, applied)
+fn ends(params: Vec<(ParamId, Option<Error>)>) -> (Arc<SharedValues>, UnsentValues, TurnTable) {
+    let turn_table = TurnTable::new(params.len());
+    let (values, waiting) = channel(params, turn_table.clone());
+    (values, waiting, turn_table)
 }
 
 fn sent(waiting: &mut UnsentValues) -> Vec<(ParamId, Normalized)> {
@@ -25,12 +25,12 @@ fn sent(waiting: &mut UnsentValues) -> Vec<(ParamId, Normalized)> {
 #[test]
 fn an_edit_replaces_a_value_not_yet_sent() {
     let id = ParamId::new(3);
-    let (values, mut waiting, applied) = ends(vec![(id, None)]);
+    let (values, mut waiting, turn_table) = ends(vec![(id, None)]);
     values.store(id, value(0.75)).expect("a value");
     assert_eq!(sent(&mut waiting), [(id, value(0.75))]);
     // As the server does: the turn before the edit's replaces what was set, and the edit's is pending.
     let turn = values.draw();
-    applied.advance(0, turn - STEP / 2);
+    turn_table.advance(0, turn - STEP / 2);
     assert!(
         values
             .lock_table()
@@ -38,7 +38,7 @@ fn an_edit_replaces_a_value_not_yet_sent() {
     );
     assert_eq!(sent(&mut waiting), []);
     assert_eq!(values.lock_table().pending(), [(id, value(0.25))]);
-    applied.advance(0, turn);
+    turn_table.advance(0, turn);
     assert_eq!(values.lock_table().pending(), []);
 }
 
@@ -61,13 +61,13 @@ fn an_edit_older_than_a_value_is_dropped() {
 #[test]
 fn a_value_older_than_the_table_is_dropped() {
     let (a, b) = (ParamId::new(1), ParamId::new(2));
-    let (values, mut waiting, applied) = ends(vec![(a, None), (b, None)]);
+    let (values, mut waiting, turn_table) = ends(vec![(a, None), (b, None)]);
     values.store(a, value(0.25)).expect("a value");
     values.store(b, value(0.5)).expect("a value");
-    applied.advance(0, values.draw());
+    turn_table.advance(0, values.draw());
     assert_eq!(sent(&mut waiting), [(b, value(0.5))]);
     assert_eq!(values.lock_table().pending(), [(b, value(0.5))]);
-    applied.advance_all(values.draw());
+    turn_table.advance_all(values.draw());
     assert_eq!(sent(&mut waiting), []);
     assert_eq!(values.lock_table().pending(), []);
 }
@@ -77,10 +77,10 @@ fn a_value_older_than_the_table_is_dropped() {
 #[test]
 fn a_value_set_during_a_restore_stays() {
     let (a, b) = (ParamId::new(1), ParamId::new(2));
-    let (values, mut waiting, applied) = ends(vec![(a, None), (b, None)]);
+    let (values, mut waiting, turn_table) = ends(vec![(a, None), (b, None)]);
     let (restore, turn) = values.begin_restore(vec![(a, value(0.25)), (b, value(0.5))]);
     values.store(a, value(0.75)).expect("a value");
-    applied.replace_all(turn);
+    turn_table.replace_all(turn);
     drop(values.lock_table().finish_restore(restore, Some(&[])));
     assert_eq!(sent(&mut waiting), [(a, value(0.75))]);
     assert_eq!(
@@ -111,12 +111,12 @@ fn no_value_is_sent_while_a_restore_is_unanswered() {
 fn a_failed_restore_leaves_what_was_set_before_it() {
     let id = ParamId::new(1);
     for has_succeeded in [false, true] {
-        let (values, mut waiting, applied) = ends(vec![(id, None)]);
+        let (values, mut waiting, turn_table) = ends(vec![(id, None)]);
         values.store(id, value(0.125)).expect("a value");
         let (restore, turn) = values.begin_restore(Vec::new());
         assert_eq!(values.lock_table().pending(), [], "replaced for now");
         if has_succeeded {
-            applied.replace_all(turn);
+            turn_table.replace_all(turn);
         }
         drop(
             values
@@ -149,7 +149,7 @@ fn a_save_during_a_restore_has_the_values_it_leaves() {
             (c, None),
             (refused, Some(why.clone())),
         ];
-        let (values, _waiting, applied) = ends(params);
+        let (values, _waiting, turn_table) = ends(params);
         values.store(c, value(0.125)).expect("a value");
         let of_state = [a, b, refused].map(|id| (id, value(0.25)));
         let (restore, turn) = values.begin_restore(of_state.to_vec());
@@ -162,7 +162,7 @@ fn a_save_during_a_restore_has_the_values_it_leaves() {
         // Newer than the save.
         values.store(a, value(1.0)).expect("a value");
         if has_succeeded {
-            applied.replace_all(turn);
+            turn_table.replace_all(turn);
         }
         drop(
             values
@@ -171,7 +171,7 @@ fn a_save_during_a_restore_has_the_values_it_leaves() {
         );
         let table = values.lock_table();
         // The server read its table before it read the state.
-        let saved = table.pending_of_snapshot(&save, |slot| table.applied_turn(slot));
+        let saved = table.pending_of_snapshot(&save, |slot| table.table_turn(slot));
         assert_eq!(saved, expected, "succeeded: {has_succeeded}");
     }
 }
@@ -179,9 +179,9 @@ fn a_save_during_a_restore_has_the_values_it_leaves() {
 /// The counter is in memory the server writes: a turn far from the last one drawn here is not taken.
 #[test]
 fn a_turn_far_from_the_last_is_not_believed() {
-    let (values, _waiting, applied) = ends(vec![(ParamId::new(1), None)]);
+    let (values, _waiting, turn_table) = ends(vec![(ParamId::new(1), None)]);
     let first = values.draw();
-    applied.start_at(u64::MAX / 2);
+    turn_table.start_at(u64::MAX / 2);
     assert_eq!(values.draw(), first + STEP);
 }
 
@@ -199,7 +199,7 @@ fn what_is_pending_is_what_was_neither_taken_nor_replaced() {
             (state % n as u64) as usize
         };
         let params = ids.iter().map(|&id| (id, None)).collect();
-        let (values, mut waiting, applied) = ends(params);
+        let (values, mut waiting, turn_table) = ends(params);
         let mut expected = std::collections::BTreeMap::new();
         for step in 0..60 {
             let slot = below(ids.len());
@@ -210,7 +210,7 @@ fn what_is_pending_is_what_was_neither_taken_nor_replaced() {
                     expected.insert(ids[slot], new);
                 }
                 2 => {
-                    applied.advance(slot, values.draw());
+                    turn_table.advance(slot, values.draw());
                     expected.remove(&ids[slot]);
                 }
                 _ => {
@@ -219,7 +219,7 @@ fn what_is_pending_is_what_was_neither_taken_nor_replaced() {
                     let taken: Vec<_> = waiting.first_unsent(count).collect();
                     for (id, sent, turn) in taken {
                         let slot = ids.iter().position(|&at| at == id).expect("listed");
-                        applied.advance(slot, turn);
+                        turn_table.advance(slot, turn);
                         assert_eq!(expected.remove(&id), Some(sent), "seed {seed}, step {step}");
                     }
                     waiting.mark_sent(count);
@@ -241,7 +241,7 @@ fn what_is_pending_is_what_was_neither_taken_nor_replaced() {
 fn an_edit_heard_before_a_push_is_not_told() {
     let id = ParamId::new(1);
     let value = Normalized::new(0.5).expect("in range");
-    let (values, mut waiting) = channel(vec![(id, None)], Applied::new(1));
+    let (values, mut waiting) = channel(vec![(id, None)], TurnTable::new(1));
     let heard = values.draw();
     waiting.mark_pushed(id, value, values.draw());
     assert!(!values.record_plugin_edit(id, value, heard));
@@ -253,7 +253,7 @@ fn an_edit_heard_before_a_push_is_not_told() {
 #[test]
 fn a_pushed_value_is_pending_until_the_plugin_has_it() {
     let id = ParamId::new(1);
-    let (values, mut waiting, applied) = ends(vec![(id, None)]);
+    let (values, mut waiting, turn_table) = ends(vec![(id, None)]);
     let turn = values.draw();
     waiting.mark_pushed(id, value(0.5), turn);
     assert_eq!(values.lock_table().pending(), [(id, value(0.5))]);
@@ -262,7 +262,7 @@ fn a_pushed_value_is_pending_until_the_plugin_has_it() {
         values.lock_table().pending_of_snapshot(&before, |_| 0),
         [(id, value(0.5))]
     );
-    applied.advance(0, turn);
+    turn_table.advance(0, turn);
     assert_eq!(values.lock_table().pending(), []);
 
     let failed = values.draw();

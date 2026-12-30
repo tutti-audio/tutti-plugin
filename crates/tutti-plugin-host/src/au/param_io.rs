@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_au::tutti_events::Timed;
 use tutti_au::{Active, Event, ParameterAddress, ParameterEvent};
-use tutti_plugin_types::applied::Applied;
+use tutti_plugin_types::turn_table::TurnTable;
 use tutti_plugin_types::{
     Closed, ControlPage, ControllerCounts, Deactivated, EditKind, Error, Failed, MenuAction,
     MenuItem, NoteName, Notice, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State,
@@ -96,7 +96,7 @@ pub(crate) fn split(
 
 impl ProcessorParams {
     fn sweep(&mut self) {
-        self.has_unplayed_value |= self.receiver.sweep_applied();
+        self.has_unplayed_value |= self.receiver.sweep_at_once();
     }
 
     /// Lists the block's parameter changes and events by offset, a change before an event at the
@@ -131,9 +131,9 @@ impl ProcessorParams {
         listed
     }
 
-    /// Takes `applied` as the table, which a server shares with its client.
-    pub(crate) fn share(&mut self, applied: &Applied) {
-        self.receiver.share(applied);
+    /// Takes `turn_table` as the table, which a server shares with its client.
+    pub(crate) fn share(&mut self, turn_table: &TurnTable) {
+        self.receiver.share(turn_table);
     }
 
     pub(crate) fn put(&mut self, slot: usize, value: Normalized, turn: u64) {

@@ -152,13 +152,13 @@ fn older_values_are_given_to_nobody(
         edits: Vec::new(),
         room: 64,
     };
-    let (applied, table) = table::create(64).expect("a table");
+    let (turn_table, table) = table::create(64).expect("a table");
     let mut handles: Vec<OwnedHandle> = peer.into();
     handles.push(table);
     raw_client.ask(activate, handles);
 
-    let before = applied.draw();
-    let turn = applied.draw();
+    let before = turn_table.draw();
+    let turn = turn_table.draw();
     let ask = replace(&mut raw_client, turn);
     raw_client.ask(ask, Vec::new());
     let replaced = raw_client.gain();
@@ -170,7 +170,7 @@ fn older_values_are_given_to_nobody(
         replaced,
         "taken before the values were replaced"
     );
-    flush(&mut exchange, &shape, applied.draw(), other);
+    flush(&mut exchange, &shape, turn_table.draw(), other);
     assert_eq!(raw_client.gain(), other);
 }
 

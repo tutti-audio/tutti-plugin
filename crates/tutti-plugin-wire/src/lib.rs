@@ -400,11 +400,11 @@ pub enum Answer {
     },
     Ports(Ports),
     Params(Vec<Result<ParamInfo, Error>>),
-    /// `applied` is what the table of an active plugin had of each parameter, in id order,
+    /// `turn_table` is what the table of an active plugin had of each parameter, in id order,
     /// before the state was read.
     Saved {
         state: State,
-        applied: Vec<u64>,
+        turns: Vec<u64>,
     },
     PortConfigs(Vec<PortConfig>),
     CurrentPortConfig(Option<PortConfigId>),

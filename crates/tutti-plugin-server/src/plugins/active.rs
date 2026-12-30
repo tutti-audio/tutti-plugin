@@ -79,8 +79,8 @@ pub(super) fn activate<F: SampleWidth>(
         .pop()
         .ok_or_else(|| Error::new(ErrorKind::Malformed, "activate: no table of parameters"))
         .and_then(|handle| table::open(handle, room as usize))
-        .and_then(|applied| Ok((applied, audio::open_responder::<F>(handles, &setup)?)));
-    let (applied, responder) = match opened {
+        .and_then(|turn_table| Ok((turn_table, audio::open_responder::<F>(handles, &setup)?)));
+    let (turn_table, responder) = match opened {
         Ok(opened) => opened,
         Err(error) => return (Some(State::Inactive(plugin)), Err(error)),
     };
@@ -92,7 +92,7 @@ pub(super) fn activate<F: SampleWidth>(
         }
     };
     let count = controller.check_writable().len();
-    if count > applied.len() {
+    if count > turn_table.len() {
         let needed = Answer::NeedsRoom(u32::try_from(count).unwrap_or(u32::MAX));
         return match controller.deactivate(processor) {
             Ok(deactivated) => (Some(State::Inactive(deactivated.plugin)), Ok(needed)),
@@ -100,8 +100,8 @@ pub(super) fn activate<F: SampleWidth>(
         };
     }
     // Before anything is set, and before the first block.
-    controller.share(&applied);
-    processor.share(&applied);
+    controller.share(&turn_table);
+    processor.share(&turn_table);
     for &(param, value) in edits {
         // The processor has not had the edit. Where the plugin has changed its values since, it
         // gets the plugin's own.
@@ -112,7 +112,7 @@ pub(super) fn activate<F: SampleWidth>(
     }
     // What the plugin edited as it was activated is read now, so that it is among what the
     // processor has to give it, and newer than the edits above.
-    let set_by = applied.draw();
+    let set_by = turn_table.draw();
     controller.end_call();
     controller.heard(0);
     signal.reset_for_activation();

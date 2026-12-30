@@ -148,8 +148,8 @@ fn what_waits_is_sent_whatever_the_plugin_reports() {
 fn a_replaced_edit_is_not_told() {
     let a = ParamId::new(1);
     let (mut state, _queued) = state(PLUGIN);
-    let applied = tutti_plugin_types::applied::Applied::new(1);
-    let (values, waiting) = crate::values::channel(vec![(a, None)], applied);
+    let turn_table = tutti_plugin_types::turn_table::TurnTable::new(1);
+    let (values, waiting) = crate::values::channel(vec![(a, None)], turn_table);
     let entry = state.plugins.get_mut(&PLUGIN).expect("added");
     entry.tracker = Some(NoticeTracker {
         format: tutti_plugin_db::Format::Vst3,

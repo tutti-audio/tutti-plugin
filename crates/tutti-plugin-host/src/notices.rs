@@ -4,7 +4,7 @@
 //! and turns them into [`Notice`]s. The layer keeps nothing but the flags an activation took and
 //! could not satisfy.
 
-use tutti_plugin_types::applied::STEP;
+use tutti_plugin_types::turn_table::STEP;
 use tutti_plugin_types::{
     ControlPageId, ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
 };
@@ -423,7 +423,7 @@ impl Controller {
     /// The turn of what the plugin says now of the parameter in `slot`: an edit, or a value it
     /// changed by itself.
     fn said_turn(&self, slot: usize) -> u64 {
-        let applied = self.inner.sender.applied();
+        let turn_table = self.inner.sender.turn_table();
         match self.inner.heard {
             Some(load) if self.inner.is_loading => load.saturating_add(STEP / 2),
             // In a plugin server, during a call, which may be what made the plugin say it: after
@@ -435,7 +435,7 @@ impl Controller {
                 // The last turn before the next: after the values of a loaded state, half way.
                 (newest - newest % STEP).saturating_add(STEP - 1)
             }
-            _ => applied.draw(),
+            _ => turn_table.draw(),
         }
     }
 

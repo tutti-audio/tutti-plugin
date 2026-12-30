@@ -224,7 +224,7 @@ impl<F: Float> Processor<F> {
         self.instance
     }
 
-    /// Takes a late answer that has arrived, for the values it says were applied: the last thing
+    /// Takes a late answer that has arrived, for the values it says were turn_table: the last thing
     /// before the processor is given up.
     pub(crate) fn end(mut self) {
         let _ = self.read_late_answer(Call::Process);

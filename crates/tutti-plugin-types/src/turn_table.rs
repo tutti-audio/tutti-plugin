@@ -48,32 +48,32 @@ impl Cells for Box<[Cell]> {
 
 /// The table. A clone is another handle of the same one.
 #[derive(Clone)]
-pub struct Applied {
+pub struct TurnTable {
     cells: Arc<dyn Cells>,
 }
 
-impl fmt::Debug for Applied {
+impl fmt::Debug for TurnTable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Applied")
+        f.debug_struct("TurnTable")
             .field("parameters", &self.len())
             .finish_non_exhaustive()
     }
 }
 
-impl Applied {
+impl TurnTable {
     /// A table of `parameters` on the heap.
     #[must_use]
-    pub fn new(parameters: usize) -> Applied {
+    pub fn new(parameters: usize) -> TurnTable {
         let cells: Box<[Cell]> = (0..=parameters).map(|_| Cell::new(0)).collect();
-        Applied {
+        TurnTable {
             cells: Arc::new(cells),
         }
     }
 
     /// The table in `cells`, as whoever made it left it.
     #[must_use]
-    pub fn over(cells: Arc<dyn Cells>) -> Applied {
-        Applied { cells }
+    pub fn over(cells: Arc<dyn Cells>) -> TurnTable {
+        TurnTable { cells }
     }
 
     /// Sets the counter and every parameter to `turn`, before the table is shared: no turn drawn
@@ -220,17 +220,17 @@ pub struct Blocks {
 
 /// A block or flush that runs. Dropping it ends it, in a panic too.
 #[derive(Debug)]
-pub struct Running<'a>(&'a Blocks);
+pub struct RunningBlock<'a>(&'a Blocks);
 
 impl Blocks {
     /// A block or flush begins. Its thread then looks whether a load has asked to be alone.
     #[must_use]
-    pub fn enter(&self) -> Running<'_> {
+    pub fn enter(&self) -> RunningBlock<'_> {
         self.count.fetch_add(1, Ordering::Relaxed);
         // Pairs with the fence of `wait_for_running`: either that load sees this block, or this
         // block sees what the loading thread wrote before its fence.
         fence(Ordering::SeqCst);
-        Running(self)
+        RunningBlock(self)
     }
 
     /// Waits until the block that runs now, if one does, has ended. `wait` is called between two
@@ -254,7 +254,7 @@ impl Blocks {
     }
 }
 
-impl Drop for Running<'_> {
+impl Drop for RunningBlock<'_> {
     fn drop(&mut self) {
         // Release, for the waiting load's Acquire.
         self.0.count.fetch_add(1, Ordering::Release);
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_value_is_to_be_given_while_it_is_newer() {
-        let table = Applied::new(2);
+        let table = TurnTable::new(2);
         let first = table.draw();
         let second = table.draw();
         assert!(second >= first + STEP);
@@ -295,10 +295,10 @@ mod tests {
 
     #[test]
     fn a_slot_the_table_does_not_have_is_left_alone() {
-        let table = Applied::new(1);
+        let table = TurnTable::new(1);
         table.advance(1, 8);
         assert_eq!(table.turn_of(1), 0);
-        assert_eq!(Applied::new(0).len(), 0);
+        assert_eq!(TurnTable::new(0).len(), 0);
     }
 
     #[test]
@@ -326,7 +326,7 @@ mod loom_tests {
     fn a_load_stands_over_the_block_it_waited_for() {
         for given in [4, 12] {
             loom::model(move || {
-                let table = Applied::new(1);
+                let table = TurnTable::new(1);
                 let blocks = LoomArc::new(Blocks::default());
                 let loading = LoomArc::new(AtomicBool::new(false));
                 let audio = {
@@ -357,7 +357,7 @@ mod loom_tests {
     #[test]
     fn the_newer_of_two_advances_stays() {
         loom::model(|| {
-            let table = Applied::new(1);
+            let table = TurnTable::new(1);
             let other = {
                 let table = table.clone();
                 thread::spawn(move || table.advance(0, 8))
@@ -388,7 +388,7 @@ mod loom_tests {
     #[test]
     fn a_turn_is_seen_after_what_it_stands_for() {
         loom::model(|| {
-            let table = Applied::new(1);
+            let table = TurnTable::new(1);
             let plugin = LoomArc::new(AtomicU64::new(0));
             let audio = {
                 let (table, plugin) = (table.clone(), plugin.clone());

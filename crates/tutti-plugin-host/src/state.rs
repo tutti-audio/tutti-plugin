@@ -1,6 +1,6 @@
 //! Saving and restoring a plugin's state, inactive and active.
 
-use tutti_plugin_types::applied::STEP;
+use tutti_plugin_types::turn_table::STEP;
 use tutti_plugin_types::{EditKind, Notice};
 use tutti_plugin_types::{Error, ParamId, State, StatePurpose};
 
@@ -173,7 +173,7 @@ impl Controller {
         state: &State,
         purpose: StatePurpose,
     ) -> Result<Vec<(ParamId, Error)>, Error> {
-        let turn = self.inner.sender.applied().draw();
+        let turn = self.inner.sender.turn_table().draw();
         self.restore_at(state, purpose, turn)
     }
 

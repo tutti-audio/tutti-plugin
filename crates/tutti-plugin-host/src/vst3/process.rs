@@ -6,7 +6,7 @@ use std::mem;
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_plugin_types::MAX_AUDIO_PORTS;
-use tutti_plugin_types::applied::Applied;
+use tutti_plugin_types::turn_table::TurnTable;
 use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Setup};
 use tutti_units::{Losses, Normalized};
 use tutti_vst3::tutti_events::{Events, Timed};
@@ -197,8 +197,8 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
         self.params.in_gesture(id)
     }
 
-    fn share(&mut self, applied: &Applied) {
-        self.params.share(applied);
+    fn share(&mut self, turn_table: &TurnTable) {
+        self.params.share(turn_table);
     }
 
     fn set(&mut self, slot: usize, value: Normalized, turn: u64) {

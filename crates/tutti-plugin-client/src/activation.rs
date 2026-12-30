@@ -91,11 +91,11 @@ impl<F: Float> PendingActivation<F> {
     fn ask(self, room: usize) {
         let shape = Shape::new::<F>(&self.setup);
         let made = exchange(&shape).and_then(|(exchange, mut handles)| {
-            let (applied, handle) = table::create(room)?;
+            let (turn_table, handle) = table::create(room)?;
             handles.push(handle);
-            Ok((exchange, handles, applied))
+            Ok((exchange, handles, turn_table))
         });
-        let (exchange, handles, applied) = match made {
+        let (exchange, handles, turn_table) = match made {
             Ok(made) => made,
             Err(error) => return self.give_back(error),
         };
@@ -159,7 +159,7 @@ impl<F: Float> PendingActivation<F> {
                     // The activation read the ports, parameters, latency and tail again.
                     reports.rewrite_notices_until(report_position, Notice::before_activation);
                     reports.set_tail(activation.tail());
-                    let (values, waiting) = values::channel(params, applied);
+                    let (values, waiting) = values::channel(params, turn_table);
                     let gestures = Arc::new(Gestures::new(waiting.ids()));
                     let tracker = NoticeTracker {
                         format: identity.plugin_id.format(),
@@ -806,7 +806,7 @@ impl Controller {
         let merged = move |mut read: Vec<(ParamId, Normalized)>| {
             let set = values.lock_table();
             // Not those the plugin has something newer than by now.
-            let before = set.pending_of_snapshot(&before, |slot| set.applied_turn(slot));
+            let before = set.pending_of_snapshot(&before, |slot| set.table_turn(slot));
             merge_values(&mut read, before);
             merge_values(&mut read, set.pending());
             read
@@ -1024,10 +1024,10 @@ impl Controller {
         let values = Arc::clone(&self.values);
         self.connection
             .ask(self.id, Ask::Save(purpose), move |answer| {
-                let Answer::Saved { mut state, applied } = answer? else {
+                let Answer::Saved { mut state, turns } = answer? else {
                     return Err(another("save"));
                 };
-                let has = |slot: usize| applied.get(slot).copied().unwrap_or(0);
+                let has = |slot: usize| turns.get(slot).copied().unwrap_or(0);
                 let pending = values.lock_table().pending_of_snapshot(&before, has);
                 merge_values(&mut state.pending, pending);
                 Ok(state)

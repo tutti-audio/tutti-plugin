@@ -3,7 +3,7 @@ use std::time::Duration;
 use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_param::ParamId;
-use tutti_plugin_types::applied::Applied;
+use tutti_plugin_types::turn_table::TurnTable;
 use tutti_units::{Normalized, Velocity};
 
 use super::*;
@@ -47,7 +47,7 @@ fn a_request_out_before_a_restore_has_older_turns_and_the_next_one_newer() {
     let mut server = Responder::open_owned(peer.into(), slots).expect("the other end");
     let mut request = vec![0; shape.request_len()];
     let id = ParamId::new(1);
-    let (values, waiting) = values::channel(vec![(id, None)], Applied::new(1));
+    let (values, waiting) = values::channel(vec![(id, None)], TurnTable::new(1));
     let mut processor = Processor::<f32>::new(
         InstanceId(1),
         exchange,
@@ -113,7 +113,7 @@ fn a_gesture_of_a_late_answer_is_known() {
     let mut request = vec![0; shape.request_len()];
     let mut reply = vec![0; shape.reply_len()];
     let id = ParamId::new(1);
-    let (_values, waiting) = values::channel(vec![(id, None)], Applied::new(1));
+    let (_values, waiting) = values::channel(vec![(id, None)], TurnTable::new(1));
     let gestures = Arc::new(Gestures::new(waiting.ids()));
     let mut processor = Processor::<f32>::new(
         InstanceId(1),
@@ -177,7 +177,7 @@ fn late_sysex_messages_come_with_the_next_block_or_are_counted() {
     let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
     let (exchange, mut server) = tutti_ipc_exchange::channel(slots).expect("an exchange");
     let (mut request, mut reply) = (vec![0; shape.request_len()], vec![0; shape.reply_len()]);
-    let (_values, waiting) = values::channel(Vec::new(), Applied::new(0));
+    let (_values, waiting) = values::channel(Vec::new(), TurnTable::new(0));
     let gestures = Arc::new(Gestures::new(waiting.ids()));
     let mut processor = Processor::<f32>::new(
         InstanceId(1),
@@ -272,7 +272,7 @@ fn a_spinning_wait_takes_an_answer_and_ends_at_its_deadline() {
     let mut server = Responder::open_owned(peer.into(), slots).expect("the other end");
     let mut request = vec![0; shape.request_len()];
     let mut reply = vec![0; shape.reply_len()];
-    let (_values, waiting) = values::channel(Vec::new(), Applied::new(0));
+    let (_values, waiting) = values::channel(Vec::new(), TurnTable::new(0));
     let mut processor = Processor::<f32>::new(
         InstanceId(1),
         exchange,
@@ -346,7 +346,7 @@ fn processor() -> (Processor<f32>, Responder) {
         InstanceId(1),
         exchange,
         shape,
-        values::channel(Vec::new(), Applied::new(0)).1,
+        values::channel(Vec::new(), TurnTable::new(0)).1,
         Accepts::default(),
         Arc::new(Gestures::new(std::iter::empty())),
         Arc::default(),

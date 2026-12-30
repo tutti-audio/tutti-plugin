@@ -6,16 +6,16 @@
 //! block or flush the plugin did not take keeps them for the one after. Nothing here allocates:
 //! every list is sized at activation.
 
-use tutti_plugin_types::applied::Applied;
+use tutti_plugin_types::turn_table::TurnTable;
 use tutti_rt_seqlock::{Epoch, SeqSlotsReader, WriteGuards};
 use tutti_units::Normalized;
 
-use crate::param_sender::{ParamWord, SET_AT_THE_CALL, TO_GIVE};
+use crate::param_sender::{ParamSlotCells, SET_AT_THE_CALL, TO_GIVE};
 
 pub(crate) struct ParamReceiver {
-    carrier: SeqSlotsReader<ParamWord>,
+    carrier: SeqSlotsReader<ParamSlotCells>,
     /// What each parameter's value in the plugin comes from, which this side advances.
-    applied: Applied,
+    turn_table: TurnTable,
     pending: Pending,
     /// In force while the main thread loads a state or a preset, which may replace every value
     /// here.
@@ -69,10 +69,10 @@ impl Pending {
     }
 
     /// Drops the values the plugin has something newer than.
-    fn retain_current(&mut self, applied: &Applied) {
+    fn retain_current(&mut self, turn_table: &TurnTable) {
         let values = &mut self.values;
         self.order.retain(|&slot| {
-            let is_current = values[slot].is_some_and(|(_, turn)| turn >= applied.turn_of(slot));
+            let is_current = values[slot].is_some_and(|(_, turn)| turn >= turn_table.turn_of(slot));
             if !is_current {
                 values[slot] = None;
             }
@@ -83,15 +83,15 @@ impl Pending {
 
 impl ParamReceiver {
     pub(crate) fn new(
-        carrier: SeqSlotsReader<ParamWord>,
-        applied: Applied,
+        carrier: SeqSlotsReader<ParamSlotCells>,
+        turn_table: TurnTable,
         loads: WriteGuards,
         slots: usize,
     ) -> ParamReceiver {
         let epoch = carrier.epoch();
         ParamReceiver {
             carrier,
-            applied,
+            turn_table,
             loads,
             loading: false,
             pending: Pending {
@@ -113,7 +113,7 @@ impl ParamReceiver {
     /// [`sweep`](Self::sweep) for a plugin that has every synced value already: an older one that
     /// waits is dropped. Returns whether the app
     /// [set](crate::param_sender::ParamSender::set_at_the_call) one of them.
-    pub(crate) fn sweep_applied(&mut self) -> bool {
+    pub(crate) fn sweep_at_once(&mut self) -> bool {
         let mut set = false;
         self.drain(|pending, slot, _, what, turn| {
             if pending.values[slot].is_some_and(|(_, waiting)| waiting <= turn) {
@@ -144,22 +144,22 @@ impl ParamReceiver {
                 });
         // With nothing written since the epoch ended, the drain yields nothing that says so.
         pending.enter(self.carrier.epoch());
-        pending.retain_current(&self.applied);
+        pending.retain_current(&self.turn_table);
     }
 
     /// Takes a value given on the audio side, the act of `turn`, over those swept so far and in
     /// the carrier's epoch. One the plugin has something newer than is dropped.
     pub(crate) fn put(&mut self, slot: usize, value: Normalized, turn: u64) {
         self.pending.enter(self.carrier.epoch());
-        if turn >= self.applied.turn_of(slot) {
+        if turn >= self.turn_table.turn_of(slot) {
             self.pending.put(slot, value, turn);
         }
     }
 
     /// The plugin wrote a value of the parameter in `slot` itself.
     pub(crate) fn plugin_wrote(&self, slot: usize) -> u64 {
-        let turn = self.applied.draw();
-        self.applied.advance(slot, turn);
+        let turn = self.turn_table.draw();
+        self.turn_table.advance(slot, turn);
         turn
     }
 
@@ -168,9 +168,9 @@ impl ParamReceiver {
         self.pending.values[slot].map_or(0, |(_, turn)| turn)
     }
 
-    /// Takes `applied` as the table, which a server shares with its client.
-    pub(crate) fn share(&mut self, applied: &Applied) {
-        self.applied = applied.clone();
+    /// Takes `turn_table` as the table, which a server shares with its client.
+    pub(crate) fn share(&mut self, turn_table: &TurnTable) {
+        self.turn_table = turn_table.clone();
     }
 
     /// Whether any value still waits for a block.
@@ -212,13 +212,13 @@ impl ParamReceiver {
         // A block that began while a state loaded may have played what the state replaces.
         if !self.loading && std::mem::take(&mut self.pending.has_at_call) {
             for (slot, turn) in self.pending.at_call.iter_mut().enumerate() {
-                self.applied.advance(slot, std::mem::take(turn));
+                self.turn_table.advance(slot, std::mem::take(turn));
             }
         }
         let count = count.min(self.pending.order.len());
         for slot in self.pending.order.drain(..count) {
             if let Some((_, turn)) = self.pending.values[slot].take() {
-                self.applied.advance(slot, turn);
+                self.turn_table.advance(slot, turn);
             }
         }
         let mut is_replaced = false;
@@ -226,7 +226,7 @@ impl ParamReceiver {
             // In a block that began while a state loaded, the plugin may load over the change: the
             // table does not say it has it, and a server's client sends it again.
             if !self.loading {
-                self.applied.advance(slot, turn);
+                self.turn_table.advance(slot, turn);
             }
             if self.pending.values[slot].is_some_and(|(_, waiting)| waiting < turn) {
                 self.pending.values[slot] = None;

@@ -14,7 +14,7 @@ use tutti_clap::{
     Active, Cookie, Event, EventBody, EventCapacity, Inactive, Main as MainState, OutEvents,
     ParamMod, ParamValue, Plugin, PluginParams,
 };
-use tutti_plugin_types::applied::Applied;
+use tutti_plugin_types::turn_table::TurnTable;
 use tutti_plugin_types::{
     AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts, EditKind, Error,
     ErrorKind, Failed, MenuAction, MenuItem, NoteName, Notice, ParamAccepts, ParamChange,
@@ -393,9 +393,9 @@ impl ProcessorParams {
         self.receiver.plugin_wrote(slot);
     }
 
-    /// Takes `applied` as the table, which a server shares with its client.
-    pub(crate) fn share(&mut self, applied: &Applied) {
-        self.receiver.share(applied);
+    /// Takes `turn_table` as the table, which a server shares with its client.
+    pub(crate) fn share(&mut self, turn_table: &TurnTable) {
+        self.receiver.share(turn_table);
     }
 
     /// Takes a value given on the audio side, over what the carrier has brought by now.

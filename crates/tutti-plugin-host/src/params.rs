@@ -91,7 +91,7 @@ impl Controller {
             ValueDelivery::WithNextBlock => self.inner.sender.store(slot, value),
             // The processor may have an older value waiting, which is not to follow this one.
             ValueDelivery::Applied => {
-                let turn = self.inner.sender.applied().draw();
+                let turn = self.inner.sender.turn_table().draw();
                 self.inner.sender.set_at_the_call(slot, value, turn, true);
             }
         }
@@ -109,7 +109,7 @@ impl Controller {
             self.sync_param_rescan();
         }
         // What the controller was given by a newer act stands.
-        if turn < self.inner.sender.applied().turn_of(slot) {
+        if turn < self.inner.sender.turn_table().turn_of(slot) {
             return Ok(());
         }
         self.set_after_load(id, value, turn)
@@ -191,7 +191,7 @@ impl Controller {
         turn: u64,
     ) -> Result<(), Error> {
         let (slot, param) = self.writable("set_controller_value", id)?;
-        if turn < self.inner.sender.applied().turn_of(slot) {
+        if turn < self.inner.sender.turn_table().turn_of(slot) {
             return Ok(());
         }
         self.inner.sender.controller_has(slot, turn);
@@ -199,7 +199,7 @@ impl Controller {
         if self.tell_controller(id, value)? == ValueDelivery::Applied
             && !param.flags.contains(ParamFlags::AUTOMATABLE)
         {
-            self.inner.sender.applied().advance(slot, turn);
+            self.inner.sender.turn_table().advance(slot, turn);
         }
         Ok(())
     }
@@ -225,10 +225,10 @@ impl Controller {
     /// What the table has of each parameter, in id order.
     #[doc(hidden)]
     #[must_use]
-    pub fn applied_turns(&self) -> Vec<u64> {
-        let applied = self.inner.sender.applied();
+    pub fn table_turns(&self) -> Vec<u64> {
+        let turn_table = self.inner.sender.turn_table();
         (0..self.inner.sender.len())
-            .map(|slot| applied.turn_of(slot))
+            .map(|slot| turn_table.turn_of(slot))
             .collect()
     }
 

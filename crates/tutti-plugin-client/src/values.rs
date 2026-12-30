@@ -2,7 +2,7 @@
 //! processor that puts them into its requests: the in-process host's slots, one per parameter
 //! with the latest value and its turn.
 //!
-//! What the plugin has is read off the [`Applied`] table that the server shares with this side: a
+//! What the plugin has is read off the [`TurnTable`] that the server shares with this side: a
 //! value is pending while its turn is newer than what the table has of its parameter.
 
 use std::collections::BTreeMap;
@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 use tutti_param::ParamId;
-use tutti_plugin_types::applied::{Applied, PushedReader, PushedWriter, STEP, pushed};
+use tutti_plugin_types::turn_table::{PushedReader, PushedWriter, STEP, TurnTable, pushed};
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::{SeqSlotsReader, SeqSlotsWriter, WriteGuard, WriteGuards, seq_slots};
@@ -33,7 +33,7 @@ pub(crate) struct SharedValues {
 
 /// Draws turns from the table the server shares. Nothing here locks or allocates.
 struct Turns {
-    applied: Applied,
+    turn_table: TurnTable,
     /// The newest turn drawn here.
     last: AtomicU64,
 }
@@ -44,7 +44,7 @@ const MOST_AHEAD: u64 = 1 << 32;
 
 impl Turns {
     fn draw(&self) -> u64 {
-        let turn = self.applied.draw();
+        let turn = self.turn_table.draw();
         let before = self.last.fetch_max(turn, Ordering::Relaxed);
         if turn.abs_diff(before) <= MOST_AHEAD {
             turn
@@ -64,28 +64,28 @@ const PLUGIN_OWNED_BITS: u64 = u64::MAX;
 const SERVER_HAS_BITS: u64 = u64::MAX - 1;
 
 /// One slot: the bits of a value, or of one of the two above, and its turn.
-type Word = [u64; 2];
+type SlotCells = [u64; 2];
 
 /// What the app did to each parameter, and the restores the server has not answered.
 pub(crate) struct ValueTable {
     /// In id order, which is slot order, each with what `set` answers for it whatever the value.
     params: Box<[(ParamId, Option<Error>)]>,
-    applied: Applied,
+    turn_table: TurnTable,
     /// The last value pushed for each parameter in a block that was sent and has not failed, with
     /// that block's turn. Written on the audio thread, which never takes this table's lock.
     pushed: Box<[PushedReader]>,
     /// The last value each parameter was given, here or by the plugin's side.
-    cells: Box<[Option<Given>]>,
+    cells: Box<[Option<ValueWrite>]>,
     /// The restores the server has not answered, oldest first.
     loads: Vec<Load>,
     /// The number of the next restore.
     next_request: RequestNumber,
-    value_slots: SeqSlotsWriter<Word>,
+    value_slots: SeqSlotsWriter<SlotCells>,
 }
 
 /// A value a parameter was given.
 #[derive(Clone, Copy)]
-struct Given {
+struct ValueWrite {
     value: Normalized,
     turn: u64,
     /// The plugin's side gave it. Its turn says when the server heard of it, which for one from
@@ -93,7 +93,7 @@ struct Given {
     is_edit: bool,
 }
 
-impl Given {
+impl ValueWrite {
     /// Whether `load` replaces it, if it succeeds. An edit made while the plugin loads has the
     /// turn of the load's values; any other was made before the load.
     fn is_replaced_by(self, load: &Load) -> bool {
@@ -126,9 +126,9 @@ impl Load {
 }
 
 /// The values that were pending when a save or a read was asked for.
-pub(crate) struct Snapshot(Vec<Taken>);
+pub(crate) struct Snapshot(Vec<PendingValue>);
 
-struct Taken {
+struct PendingValue {
     slot: usize,
     value: Normalized,
     turn: u64,
@@ -147,23 +147,23 @@ pub(crate) fn merge_values(
     values.sort_by_key(|(id, _)| *id);
 }
 
-/// The two ends of an activation's values. `refusals` is what the server listed, and `applied` the
+/// The two ends of an activation's values. `refusals` is what the server listed, and `turn_table` the
 /// table it shares.
 pub(crate) fn channel(
     mut refusals: Vec<(ParamId, Option<Error>)>,
-    applied: Applied,
+    turn_table: TurnTable,
 ) -> (Arc<SharedValues>, UnsentValues) {
     refusals.sort_by_key(|(id, _)| *id);
     refusals.dedup_by_key(|(id, _)| *id);
     let ids: Box<[ParamId]> = refusals.iter().map(|(id, _)| *id).collect();
     let params: Box<[_]> = refusals.into();
     let slots = ids.len();
-    let (value_slots, reader) = seq_slots::<Word>(slots);
+    let (value_slots, reader) = seq_slots::<SlotCells>(slots);
     let (pushed_writers, pushed_readers): (Vec<_>, Vec<_>) = (0..slots).map(|_| pushed()).unzip();
     let values = Arc::new(SharedValues {
         table: Mutex::new(ValueTable {
             params,
-            applied: applied.clone(),
+            turn_table: turn_table.clone(),
             pushed: pushed_readers.into(),
             cells: vec![None; slots].into_boxed_slice(),
             loads: Vec::new(),
@@ -171,7 +171,7 @@ pub(crate) fn channel(
             value_slots,
         }),
         turns: Turns {
-            applied,
+            turn_table,
             last: AtomicU64::new(0),
         },
         restores_asked: AtomicU64::new(0),
@@ -190,7 +190,7 @@ pub(crate) fn channel(
         restores_seen: 0,
         swept_mark: 0,
         sent_mark: 0,
-        server_has: ServerHas::Nothing,
+        server_has: ServerValues::Nothing,
     };
     (values, waiting)
 }
@@ -310,7 +310,7 @@ impl ValueTable {
     }
 
     fn write(&mut self, slot: usize, value: Normalized, turn: u64) {
-        self.cells[slot] = Some(Given {
+        self.cells[slot] = Some(ValueWrite {
             value,
             turn,
             is_edit: false,
@@ -325,11 +325,11 @@ impl ValueTable {
         let Some(slot) = self.slot(id) else {
             return true;
         };
-        let is_newest = self.applied.turn_of(slot) <= turn
+        let is_newest = self.turn_table.turn_of(slot) <= turn
             && self.cells[slot].is_none_or(|given| given.turn <= turn)
             && self.loads.iter().all(|load| load.turn < turn);
         if is_newest {
-            self.cells[slot] = Some(Given {
+            self.cells[slot] = Some(ValueWrite {
                 value,
                 turn,
                 is_edit: true,
@@ -371,7 +371,7 @@ impl ValueTable {
             .into_iter()
             .chain(pushed)
             .max_by_key(|&(_, turn)| turn)?;
-        self.applied.is_newer(slot, turn).then_some(value)
+        self.turn_table.is_newer(slot, turn).then_some(value)
     }
 
     /// The values pending now, to be asked again with [`pending_of_snapshot`](Self::pending_of_snapshot)
@@ -391,8 +391,8 @@ impl ValueTable {
                 .pushed_in_slot(slot)
                 .map(|(value, turn)| (value, turn, None));
             for (value, turn, load) in cell.into_iter().chain(restored).chain(pushed) {
-                if self.applied.is_newer(slot, turn) {
-                    taken.push(Taken {
+                if self.turn_table.is_newer(slot, turn) {
+                    taken.push(PendingValue {
                         slot,
                         value,
                         turn,
@@ -404,16 +404,16 @@ impl ValueTable {
         Snapshot(taken)
     }
 
-    /// Of `snapshot`, what the plugin still did not have when its table read `applied`, in slot
+    /// Of `snapshot`, what the plugin still did not have when its table read `turn_table`, in slot
     /// order, the newest of each parameter, in id order.
     pub(crate) fn pending_of_snapshot(
         &self,
         snapshot: &Snapshot,
-        applied: impl Fn(usize) -> u64,
+        turn_table: impl Fn(usize) -> u64,
     ) -> Vec<(ParamId, Normalized)> {
         let mut newest = BTreeMap::new();
         for taken in &snapshot.0 {
-            let has = applied(taken.slot);
+            let has = turn_table(taken.slot);
             if taken.turn <= has || taken.load.is_some_and(|load| has < load) {
                 continue;
             }
@@ -431,8 +431,8 @@ impl ValueTable {
     }
 
     /// What the table has of the parameter in `slot`.
-    pub(crate) fn applied_turn(&self, slot: usize) -> u64 {
-        self.applied.turn_of(slot)
+    pub(crate) fn table_turn(&self, slot: usize) -> u64 {
+        self.turn_table.turn_of(slot)
     }
 
     /// Every parameter with what `set` answers for it whatever the value, in id order.
@@ -476,11 +476,11 @@ impl ValueTable {
             }
             for (&slot, &value) in &load.restored {
                 let is_refused = refused.iter().any(|&(id, _)| id == self.params[slot].0);
-                let is_newer = |given: Given| !given.is_edit && given.turn > turn;
+                let is_newer = |given: ValueWrite| !given.is_edit && given.turn > turn;
                 if is_refused || self.cells[slot].is_some_and(is_newer) {
                     continue;
                 }
-                self.cells[slot] = Some(Given {
+                self.cells[slot] = Some(ValueWrite {
                     value,
                     turn,
                     is_edit: false,
@@ -510,7 +510,7 @@ pub(crate) struct RestoreResult {
 pub(crate) struct UnsentValues {
     values: Arc<SharedValues>,
     ids: Box<[ParamId]>,
-    value_slots: SeqSlotsReader<Word>,
+    value_slots: SeqSlotsReader<SlotCells>,
     unsent: Box<[Option<(Normalized, u64)>]>,
     /// The slots that have a value, oldest first: each at most once, so never longer than
     /// `waiting`, which is the room it was allocated with.
@@ -530,12 +530,12 @@ pub(crate) struct UnsentValues {
     swept_mark: u64,
     /// The mark of the values sent so far.
     sent_mark: u64,
-    server_has: ServerHas,
+    server_has: ServerValues,
 }
 
 /// Whether the server has values of a restored state that no block has confirmed.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ServerHas {
+enum ServerValues {
     Nothing,
     /// No request has been sent since they were heard of.
     Values,
@@ -565,7 +565,7 @@ impl UnsentValues {
         *is_restore_pending =
             value_slots.drain_guarded(&values.restore_guards, |slot, [bits, turn], _| {
                 if bits == SERVER_HAS_BITS {
-                    *server_has = ServerHas::Values;
+                    *server_has = ServerValues::Values;
                 }
                 if bits == PLUGIN_OWNED_BITS || bits == SERVER_HAS_BITS {
                     if unsent[slot].take().is_some() {
@@ -587,7 +587,7 @@ impl UnsentValues {
         if *is_restore_pending {
             return;
         }
-        let applied = &values.turns.applied;
+        let turn_table = &values.turns.turn_table;
         if *restores_seen != restores_asked {
             *restores_seen = restores_asked;
             // What was pushed and is newer than what the plugin has now.
@@ -595,7 +595,7 @@ impl UnsentValues {
                 let Some((value, turn)) = *pushed else {
                     continue;
                 };
-                if applied.is_newer(slot, turn)
+                if turn_table.is_newer(slot, turn)
                     && unsent[slot].is_none_or(|(_, unsent)| unsent < turn)
                     && unsent[slot].replace((value, turn)).is_none()
                     && unsent_slots.len() < unsent.len()
@@ -605,7 +605,7 @@ impl UnsentValues {
             }
         }
         unsent_slots.retain(|&slot| {
-            let is_current = unsent[slot].is_some_and(|(_, turn)| turn >= applied.turn_of(slot));
+            let is_current = unsent[slot].is_some_and(|(_, turn)| turn >= turn_table.turn_of(slot));
             if !is_current {
                 unsent[slot] = None;
             }
@@ -677,8 +677,8 @@ impl UnsentValues {
 
     /// A request carried the first `count`.
     pub(crate) fn mark_sent(&mut self, count: usize) {
-        if self.server_has == ServerHas::Values {
-            self.server_has = ServerHas::ValuesAsked;
+        if self.server_has == ServerValues::Values {
+            self.server_has = ServerValues::ValuesAsked;
         }
         self.sent_mark = self.mark_of_request(count);
         let count = count.min(self.unsent_slots.len());
@@ -689,13 +689,13 @@ impl UnsentValues {
 
     /// Whether the server has values of a restored state that the plugin may not have taken.
     pub(crate) fn has_server_values(&self) -> bool {
-        self.server_has != ServerHas::Nothing
+        self.server_has != ServerValues::Nothing
     }
 
     /// The server says the plugin has taken every value.
     pub(crate) fn confirm_server_values(&mut self) {
-        if self.server_has == ServerHas::ValuesAsked {
-            self.server_has = ServerHas::Nothing;
+        if self.server_has == ServerValues::ValuesAsked {
+            self.server_has = ServerValues::Nothing;
         }
     }
 }

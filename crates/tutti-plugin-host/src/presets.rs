@@ -91,7 +91,7 @@ impl Controller {
         location: impl Into<PresetLocation>,
         key: Option<&str>,
     ) -> Result<(), Error> {
-        let turn = self.inner.sender.applied().draw();
+        let turn = self.inner.sender.turn_table().draw();
         self.load_preset_at(location, key, turn)
     }
 

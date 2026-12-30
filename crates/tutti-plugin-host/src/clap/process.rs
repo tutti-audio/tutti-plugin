@@ -10,7 +10,7 @@ use tutti_clap::{
     AudioBufferMut, AudioInput, Event, EventCapacity, OutEvents, Process as Block, Processor,
 };
 use tutti_plugin_types::MAX_AUDIO_PORTS;
-use tutti_plugin_types::applied::Applied;
+use tutti_plugin_types::turn_table::TurnTable;
 use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Setup};
 use tutti_units::{Losses, Normalized, SampleRate, Samples};
 
@@ -210,8 +210,8 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
         self.params.take_gestures(changed);
     }
 
-    fn share(&mut self, applied: &Applied) {
-        self.params.share(applied);
+    fn share(&mut self, turn_table: &TurnTable) {
+        self.params.share(turn_table);
     }
 
     fn set(&mut self, slot: usize, value: Normalized, turn: u64) {

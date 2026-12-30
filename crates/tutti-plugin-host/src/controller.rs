@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
-use tutti_plugin_types::applied::{Applied, Blocks};
 use tutti_plugin_types::rgb::RGBA8;
+use tutti_plugin_types::turn_table::{Blocks, TurnTable};
 
 use crate::plugin::Identity;
 use tutti_buffers::Float;
@@ -593,18 +593,18 @@ impl Controller {
 
 impl Controller {
     /// The table and the block count the processor shares with this controller.
-    pub(crate) fn ordering(&self) -> (Applied, Arc<Blocks>) {
+    pub(crate) fn ordering(&self) -> (TurnTable, Arc<Blocks>) {
         (
-            self.inner.sender.applied().clone(),
+            self.inner.sender.turn_table().clone(),
             self.inner.sender.blocks(),
         )
     }
 
-    /// Takes `applied` as the table, which a plugin server shares with its client. Only before the
+    /// Takes `turn_table` as the table, which a plugin server shares with its client. Only before the
     /// first block, and with [`Processor::share`](crate::Processor::share).
     #[doc(hidden)]
-    pub fn share(&mut self, applied: &Applied) {
-        self.inner.sender.share(applied);
+    pub fn share(&mut self, turn_table: &TurnTable) {
+        self.inner.sender.share(turn_table);
     }
 
     /// A plugin server has heard of the act of `turn` from its client: an edit of the plugin's
@@ -623,8 +623,8 @@ impl Controller {
     pub fn begin_call(&mut self) {
         // What was said before the call is ordered as it is at any time.
         self.sync_controller();
-        let applied = self.inner.sender.applied();
-        let marks = (0..self.inner.sender.len()).map(|slot| applied.turn_of(slot));
+        let turn_table = self.inner.sender.turn_table();
+        let marks = (0..self.inner.sender.len()).map(|slot| turn_table.turn_of(slot));
         self.inner.had_at_call.clear();
         self.inner.had_at_call.extend(marks);
         self.inner.is_in_call = true;

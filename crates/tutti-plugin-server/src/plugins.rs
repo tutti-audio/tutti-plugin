@@ -717,7 +717,7 @@ impl Plugins {
             (State::Inactive(plugin), Ask::Save(purpose)) => {
                 plugin.save(purpose).map(|state| Answer::Saved {
                     state,
-                    applied: Vec::new(),
+                    turns: Vec::new(),
                 })
             }
             (State::Inactive(plugin), Ask::Restore(state, purpose, _)) => {
@@ -826,10 +826,10 @@ impl Plugins {
             (State::Active(active), Ask::Save(purpose)) => {
                 let controller = active.controller()?;
                 // Before the state is read: what the table has now is in it, or among its pending.
-                let applied = controller.applied_turns();
+                let turns = controller.table_turns();
                 controller
                     .save(purpose)
-                    .map(|state| Answer::Saved { state, applied })
+                    .map(|state| Answer::Saved { state, turns })
             }
             (State::Active(active), Ask::Restore(state, purpose, turn)) => {
                 // Sets the values of `State::pending` too, as acts newer than `turn`.

@@ -16,7 +16,7 @@ use tutti_plugin_db::non_blank;
 use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_events::Timed;
-use tutti_plugin_types::applied::Applied;
+use tutti_plugin_types::turn_table::TurnTable;
 use tutti_plugin_types::{
     AutomationState, Closed, ControlPage, ControllerCounts, EditKind, Error, ErrorKind, EventPort,
     Failed, MenuAction, MenuItem, NoteName, Notice, ParamAccepts, ParamFlags, ParamId, ParamInfo,
@@ -240,9 +240,9 @@ impl ProcessorParams {
         count
     }
 
-    /// Takes `applied` as the table, which a server shares with its client.
-    pub(crate) fn share(&mut self, applied: &Applied) {
-        self.receiver.share(applied);
+    /// Takes `turn_table` as the table, which a server shares with its client.
+    pub(crate) fn share(&mut self, turn_table: &TurnTable) {
+        self.receiver.share(turn_table);
     }
 
     /// Takes a value given on the audio side, over what the carrier has brought by now.

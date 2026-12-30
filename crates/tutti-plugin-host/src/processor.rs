@@ -4,7 +4,7 @@ use flush_denormals::with_no_denormals;
 use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_events::Timed;
-use tutti_plugin_types::applied::{Applied, Blocks};
+use tutti_plugin_types::turn_table::{Blocks, TurnTable};
 use tutti_plugin_types::{
     Accepts, ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation, Process,
     ProcessStatus, ProcessorCounts,
@@ -27,8 +27,8 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
         out: &mut Output,
     ) -> Result<ProcessStatus, ProcessError>;
 
-    /// Takes `applied` as the table of what the parameters' values come from.
-    fn share(&mut self, applied: &Applied);
+    /// Takes `turn_table` as the table of what the parameters' values come from.
+    fn share(&mut self, turn_table: &TurnTable);
 
     /// Gives the plugin the waiting values with no audio, and writes what it wrote to `out`. What
     /// `input` has pushed for the next block is left alone.
@@ -64,11 +64,11 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 
 /// The counts a [`Processor`] keeps, and what it shares with its controller to order the values of
 /// the parameters.
-struct Kept {
+struct ProcessorState {
     /// The counts kept here; the others are the binding's and the input's.
     counts: ProcessorCounts,
     /// What each parameter's value in the plugin comes from, which pushed changes advance.
-    applied: Applied,
+    turn_table: TurnTable,
     /// What a load waits on.
     blocks: Arc<Blocks>,
     /// The turn of the next block's pushed changes, when a server's client drew it.
@@ -119,7 +119,7 @@ pub struct Processor<F: Float> {
     input: Box<BlockInput>,
     instance: InstanceId,
     /// Boxed for the size, as `input`.
-    kept: Box<Kept>,
+    state: Box<ProcessorState>,
 }
 
 impl<F: Float> Processor<F> {
@@ -127,13 +127,13 @@ impl<F: Float> Processor<F> {
         binding: Box<dyn ProcessorBinding<F>>,
         input: BlockInput,
         instance: InstanceId,
-        applied: Applied,
+        turn_table: TurnTable,
         blocks: Arc<Blocks>,
     ) -> Processor<F> {
         Processor {
-            kept: Box::new(Kept {
+            state: Box::new(ProcessorState {
                 counts: ProcessorCounts::default(),
-                applied,
+                turn_table,
                 blocks,
                 pushed_at: None,
             }),
@@ -143,18 +143,18 @@ impl<F: Float> Processor<F> {
         }
     }
 
-    /// Takes `applied` as the table, which a plugin server shares with its client. Only before
+    /// Takes `turn_table` as the table, which a plugin server shares with its client. Only before
     /// the first block, and with [`Controller::share`](crate::Controller::share).
     #[doc(hidden)]
-    pub fn share(&mut self, applied: &Applied) {
-        self.binding.share(applied);
-        self.kept.applied = applied.clone();
+    pub fn share(&mut self, turn_table: &TurnTable) {
+        self.binding.share(turn_table);
+        self.state.turn_table = turn_table.clone();
     }
 
     /// The next block's pushed changes are the act of `turn`, which a plugin server's client drew.
     #[doc(hidden)]
     pub fn pushed_at(&mut self, turn: u64) {
-        self.kept.pushed_at = Some(turn);
+        self.state.pushed_at = Some(turn);
     }
 
     /// The instance this processor was made for.
@@ -398,7 +398,7 @@ impl<F: Float> Processor<F> {
     pub fn set_value(&mut self, change: ParamChange) -> Result<(), PushError<ParamChange>> {
         let slot = self.input.settable_slot(change)?;
         self.binding
-            .set(slot, change.value, self.kept.applied.draw());
+            .set(slot, change.value, self.state.turn_table.draw());
         Ok(())
     }
 
@@ -480,15 +480,15 @@ impl<F: Float> Processor<F> {
         out: &mut Output,
     ) -> Result<ProcessStatus, ProcessError> {
         out.clear();
-        let _running = self.kept.blocks.enter();
+        let _running = self.state.blocks.enter();
         // Drawn before the block takes anything, so that a value set from now on is the newer.
-        let pushed_at = self.kept.pushed_at.take();
+        let pushed_at = self.state.pushed_at.take();
         if !self.input.params.changes().is_empty() {
-            self.input.params.turn = pushed_at.unwrap_or_else(|| self.kept.applied.draw());
+            self.input.params.turn = pushed_at.unwrap_or_else(|| self.state.turn_table.draw());
         }
         let binding = &mut *self.binding;
         let input = &mut self.input;
-        let reads = &mut self.kept.counts.ara_reads_refused;
+        let reads = &mut self.state.counts.ara_reads_refused;
         let result = in_plugin(reads, move || {
             if block.frames == Samples::ZERO {
                 // No format is given an empty block: CLAP activates for one frame or more, and VST 3's flush is a call
@@ -509,7 +509,7 @@ impl<F: Float> Processor<F> {
         });
         self.input.end(result.is_ok());
         if result.is_err() {
-            self.kept.counts.blocks_lost += Losses::refused(1);
+            self.state.counts.blocks_lost += Losses::refused(1);
         }
         result
     }
@@ -574,10 +574,10 @@ impl<F: Float> Processor<F> {
     /// ```
     pub fn flush(&mut self, out: &mut Output) -> Result<(), ProcessError> {
         out.clear();
-        let _running = self.kept.blocks.enter();
+        let _running = self.state.blocks.enter();
         let binding = &mut *self.binding;
         let input = &mut *self.input;
-        in_plugin(&mut self.kept.counts.ara_reads_refused, move || {
+        in_plugin(&mut self.state.counts.ara_reads_refused, move || {
             binding.flush(input, out)
         })
     }
@@ -585,7 +585,7 @@ impl<F: Float> Processor<F> {
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays.
     ///
     /// Use it when playback jumps to another place. The next block starts with a note-off for every
-    /// note that was sounding. Events you already pushed for that block are kept.
+    /// note that was sounding. Events you already pushed for that block are state.
     ///
     /// # Errors
     ///
@@ -603,7 +603,7 @@ impl<F: Float> Processor<F> {
     /// is asked there: this can take longer than a block.
     pub fn reset(&mut self) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
-        in_plugin(&mut self.kept.counts.ara_reads_refused, move || {
+        in_plugin(&mut self.state.counts.ara_reads_refused, move || {
             binding.reset()
         })?;
         self.input.reset();
@@ -681,7 +681,7 @@ impl<F: Float> Processor<F> {
     pub fn counts(&self) -> ProcessorCounts {
         let (output_lost, panics) = self.binding.counts();
         let input = self.input.counts();
-        let mut counts = self.kept.counts;
+        let mut counts = self.state.counts;
         counts.output_lost = output_lost;
         counts.input_events_lost = input.events_lost;
         counts.input_params_lost = input.params_lost;
