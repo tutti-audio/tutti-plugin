@@ -990,6 +990,9 @@ impl Controller {
     /// load the state. One changed while it loads wins over the state, but not over
     /// [`State::pending`]. One changed after that wins over both.
     ///
+    /// An edit the plugin makes while it loads the state is reported, and then replaced by the
+    /// value [`State::pending`] has for that parameter, if it has one.
+    ///
     /// The reply holds the values of [`State::pending`] that could not be set, each with the
     /// reason.
     ///

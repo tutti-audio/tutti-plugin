@@ -164,6 +164,8 @@ impl Controller {
     ///   before this call are still returned by the next [`take_notices`](Self::take_notices).
     /// - What the plugin itself reports while it loads the state, such as
     ///   [`Notice::StateDirty`](crate::Notice::StateDirty), is in the next `take_notices` too.
+    /// - An edit the plugin makes while it loads the state is reported there, and then replaced
+    ///   by the value [`State::pending`] has for that parameter, if it has one.
     pub fn restore(
         &mut self,
         state: &State,
