@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
-    Closed, Error, Failed, Host, InstanceId, ParamId, ParamInfo, PluginSource, Ports,
+    Closed, Error, Failed, Host, InstanceId, Notify, ParamId, ParamInfo, PluginSource, Ports,
 };
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Losses;
@@ -28,6 +28,8 @@ pub(crate) struct Identity {
     /// What loads the plugin again: the app's path and the id.
     pub(crate) source: PluginSource,
     pub(crate) plugin_id: PluginId,
+    /// The app's function that wakes it.
+    pub(crate) notify: Option<Notify>,
 }
 
 /// A loaded plugin that is not playing yet.
@@ -133,6 +135,7 @@ impl Plugin {
         let resize: ResizeAnswer = Rc::new(RefCell::new(crate::editor::no_resize_answer()));
         let menus = Menus::default();
         let source = source.into();
+        let notify = host.notify();
         let loaded = Loaded::load(&source, host, Rc::clone(&resize), menus.clone(), main);
         crate::reply::then_on_this_thread(loaded, |loaded| {
             // Every failure of a load passes here, so here the plugin is named.
@@ -142,6 +145,7 @@ impl Plugin {
                 identity: Rc::new(Identity {
                     source: source.with_id(id.clone()),
                     plugin_id: id,
+                    notify,
                 }),
                 instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
                 notices_lost: Box::new(Losses::ZERO),

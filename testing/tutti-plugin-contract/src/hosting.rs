@@ -25,7 +25,7 @@ use tutti_plugin_types::{
     Error, Event, Failed, Host, InstanceId, MenuAction, MenuItem, NoteName, Notice, Output,
     ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, PortConfig, PortConfigId,
     Ports, PresetLocation, Process, ProcessError, ProcessStatus, ProcessorCounts, ProgramList,
-    PushError, Setup, State, StatePurpose, TrackInfo,
+    PushError, Report, Setup, State, StatePurpose, TrackInfo, ValueMark,
 };
 use tutti_units::{Normalized, Tail};
 
@@ -556,6 +556,41 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => controller.set(ids.host_id(id), value),
             Controller::Remote(controller, ids) => controller.set(ids.host_id(id), value).map(drop),
+        }
+    }
+
+    pub(crate) fn set_all(&mut self, values: &[(ParamId, Normalized)]) -> Result<ValueMark, Error> {
+        let (Controller::Local(_, ids) | Controller::Remote(_, ids)) = self;
+        let values: Vec<_> = values
+            .iter()
+            .map(|&(id, value)| (ids.host_id(id), value))
+            .collect();
+        match self {
+            Controller::Local(controller, _) => controller.set_all(&values),
+            Controller::Remote(controller, _) => controller.set_all(&values),
+        }
+    }
+
+    pub(crate) fn read_values(&mut self) -> Result<ValueMark, Error> {
+        match self {
+            Controller::Local(controller, _) => controller.read_values(),
+            Controller::Remote(controller, _) => controller.read_values(),
+        }
+    }
+
+    /// The reports that are there now, their ids as the cases have them.
+    pub(crate) fn reports(&mut self) -> Vec<Report> {
+        match self {
+            Controller::Local(controller, ids) => {
+                std::iter::from_fn(|| controller.try_next_report())
+                    .map(|report| ids.report(report))
+                    .collect()
+            }
+            Controller::Remote(controller, ids) => {
+                std::iter::from_fn(|| controller.reports.try_next())
+                    .map(|report| ids.report(report))
+                    .collect()
+            }
         }
     }
 

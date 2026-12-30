@@ -341,7 +341,9 @@ impl Controller {
             self.drop_answer_if_editor_closed();
         }
         let tail = raised.tail.then(|| self.binding.tail());
-        let mut notices = raised.notices(tail);
+        // Those gathered for the stream and not given came first.
+        let mut notices = self.inner.reporting.drain_notices();
+        notices.append(&mut raised.notices(tail));
         notices.append(&mut self.inner.edits);
         notices
     }

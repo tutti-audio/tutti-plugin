@@ -2,11 +2,13 @@
 //! the test plugin records it was given.
 
 use std::num::NonZeroU32;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::hosting::{Controller, Hosting, Processor};
 use tutti_plugin_types::{
-    ErrorKind, ParamChange, ParamFlags, ParamId, PresetLocation, PushErrorKind, Setup,
-    StatePurpose, TrackInfo,
+    EditKind, ErrorKind, Notice, ParamChange, ParamFlags, ParamId, PresetLocation, PushErrorKind,
+    Report, Setup, StatePurpose, TrackInfo,
 };
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Losses, Normalized};
@@ -80,6 +82,18 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "an_active_plugin_lists_its_parameters",
             lists_its_parameters,
         ),
+        (
+            "values_set_together_are_reported_once_the_plugin_has_them",
+            values_set_together_are_reported,
+        ),
+        (
+            "a_reading_is_reported_with_what_was_set",
+            a_reading_has_what_was_set,
+        ),
+        (
+            "nothing_is_set_together_with_a_value_that_cannot_be",
+            nothing_is_set_together,
+        ),
     ];
     if format == Format::Au {
         // In process an Audio Unit's parameter is set at the call. A server adds the case it leaves out.
@@ -111,6 +125,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
         // VST 3 has no plain range that could have equal ends.
         Format::Clap => vec![("a_range_of_one_value_sends_it", a_range_of_one_value)],
         Format::Vst3 => vec![
+            (
+                "an_edit_is_reported_before_a_reading_that_has_it",
+                an_edit_comes_before_the_reading,
+            ),
             (
                 "a_knob_turned_after_a_restore_stands_over_its_values",
                 a_knob_turned_after_a_restore,
@@ -152,6 +170,120 @@ fn start_with(
 
 fn start(context: &CaseContext<'_>, word: u32) -> (Controller, Processor<f32>) {
     start_with(context, word, |_| {})
+}
+
+/// The reports up to the first that `is_last` says yes to, waiting for it.
+fn reports_until(controller: &mut Controller, is_last: impl Fn(&Report) -> bool) -> Vec<Report> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut reports = Vec::new();
+    loop {
+        reports.extend(controller.reports());
+        if reports.iter().any(&is_last) {
+            return reports;
+        }
+        assert!(Instant::now() < deadline, "no such report: {reports:?}");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn values_set_together_are_reported(context: &CaseContext<'_>) {
+    let [gain, tone] = [spec::id::GAIN, spec::id::TONE].map(id);
+    let (mut controller, mut processor) = start(context, 0);
+    let is_taken =
+        |report: &Report, given| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
+    let given = controller
+        .set_all(&[(gain, n(0.25)), (tone, n(0.75))])
+        .expect("set");
+    let early = controller.reports();
+    assert!(
+        !early.iter().any(|report| is_taken(report, given)),
+        "no block has run: {early:?}"
+    );
+    run(&mut processor);
+    let reports = reports_until(&mut controller, |report| is_taken(report, given));
+    let taken = reports
+        .iter()
+        .filter(|report| is_taken(report, given))
+        .count();
+    assert_eq!(taken, 1, "{reports:?}");
+    assert_eq!(pending(&controller), []);
+    // Said once.
+    run(&mut processor);
+    let again = controller.reports();
+    assert!(
+        !again.iter().any(|report| is_taken(report, given)),
+        "{again:?}"
+    );
+    end(controller, processor);
+}
+
+fn a_reading_has_what_was_set(context: &CaseContext<'_>) {
+    let gain = id(spec::id::GAIN);
+    let (mut controller, processor) = start(context, 0);
+    set(&mut controller, spec::id::GAIN, 0.25);
+    let first = controller.read_values().expect("asked");
+    let asked = controller.read_values().expect("asked");
+    assert!(asked > first);
+    let is_answer =
+        |report: &Report| matches!(report, Report::ValuesRead { at, .. } if *at >= asked);
+    let reports = reports_until(&mut controller, is_answer);
+    let Some(Report::ValuesRead { values, .. }) = reports.iter().find(|r| is_answer(r)) else {
+        unreachable!("it was waited for");
+    };
+    let values = values.as_ref().expect("read");
+    assert!(values.contains(&(gain, n(0.25))), "{values:?}");
+    end(controller, processor);
+}
+
+fn nothing_is_set_together(context: &CaseContext<'_>) {
+    let gain = id(spec::id::GAIN);
+    let (mut controller, processor) = start(context, 0);
+    let before = value(&mut controller, spec::id::GAIN);
+    let error = controller
+        .set_all(&[(gain, n(0.25)), (id(spec::id::METER), n(0.5))])
+        .expect_err("a meter takes no value");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert_eq!(pending(&controller), []);
+    assert_eq!(value(&mut controller, spec::id::GAIN), before);
+    end(controller, processor);
+}
+
+/// What the plugin's user changed comes before the answer to a reading asked after it, and the
+/// answer has it. A notice given as a report is not given by a take again.
+fn an_edit_comes_before_the_reading(context: &CaseContext<'_>) {
+    let gain = id(spec::id::GAIN);
+    let (mut controller, processor) = start(context, 0);
+    trigger_controller(&mut controller, 0, trigger::EDIT_AT_TRACK, None);
+    let _ = controller.reports();
+    controller
+        .set_track(&TrackInfo::default())
+        .expect("a track");
+    let asked = controller.read_values().expect("asked");
+    let is_edit = |report: &Report| {
+        matches!(
+            report,
+            Report::Notice(Notice::Edit { id, kind: EditKind::Value(to) })
+                if *id == gain && *to == n(0.125)
+        )
+    };
+    let is_answer =
+        |report: &Report| matches!(report, Report::ValuesRead { at, .. } if *at >= asked);
+    let reports = reports_until(&mut controller, is_answer);
+    let edit = reports.iter().position(is_edit);
+    let answer = reports.iter().position(is_answer);
+    assert!(edit.is_some() && edit < answer, "{reports:?}");
+    let Some(Report::ValuesRead { values, .. }) = reports.iter().find(|r| is_answer(r)) else {
+        unreachable!("it was waited for");
+    };
+    assert!(values.as_ref().expect("read").contains(&(gain, n(0.125))));
+    let again = controller.take_notices();
+    assert!(
+        !again
+            .iter()
+            .any(|notice| matches!(notice, Notice::Edit { .. })),
+        "{again:?}"
+    );
+    end(controller, processor);
 }
 
 /// The plugin's user turns a knob after a restore: it stands over the value that came with the state.

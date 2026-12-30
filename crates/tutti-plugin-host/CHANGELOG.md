@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `Controller::set_all`, `Controller::read_values` and `Controller::try_next_report`: what a
+  plugin in a server has, for one in this process. `try_next_report` gives notices, the answers to
+  readings and `Report::ValuesTaken` as one stream, and `Host::with_notify`'s function also runs
+  when the plugin has what `set_all` gave it. `Report` and `ValueMark` are
+  `tutti_plugin_types`'.
 - A value is pending until the plugin has it, parameter by parameter: one that went with a block
   is no longer pending while others wait for room.
 - A pushed change outlasts an older value of its parameter that the block had no room for, or for

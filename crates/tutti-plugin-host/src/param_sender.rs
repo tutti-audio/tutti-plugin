@@ -326,6 +326,11 @@ impl ParamSender {
             .then_some(set.value)
     }
 
+    /// The parameters' ids, in slot order.
+    pub(crate) fn ids(&self) -> Vec<ParamId> {
+        self.params.iter().map(|p| p.id).collect()
+    }
+
     /// How many slots there are.
     pub(crate) fn len(&self) -> usize {
         self.params.len()

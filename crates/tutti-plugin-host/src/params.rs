@@ -279,6 +279,11 @@ impl Controller {
         Ok(delivery)
     }
 
+    /// Fails as [`set`](Self::set) does for a parameter that takes no value.
+    pub(crate) fn check_settable(&self, call: &str, id: ParamId) -> Result<(), Error> {
+        self.writable(call, id).map(drop)
+    }
+
     /// The slot of the parameter `id`, which takes a value.
     fn writable(&self, call: &str, id: ParamId) -> Result<(usize, Param), Error> {
         let (slot, param) = self.inner.sender.find(call, id)?;

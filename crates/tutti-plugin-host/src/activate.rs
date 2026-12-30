@@ -134,7 +134,7 @@ impl Plugin {
         );
         // What was read while the plugin was inactive is older than what it has raised since.
         controller.keep_edits(*edits);
-        let (turn_table, blocks) = controller.ordering();
+        let (turn_table, blocks, progress) = controller.ordering();
         Ok((
             controller,
             Processor::new(
@@ -143,6 +143,7 @@ impl Plugin {
                 instance,
                 turn_table,
                 blocks,
+                progress,
             ),
         ))
     }

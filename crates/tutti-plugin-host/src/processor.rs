@@ -13,6 +13,7 @@ use tutti_units::{Losses, Normalized, Samples};
 
 use crate::ara;
 use crate::input::BlockInput;
+use crate::reports::ValueProgress;
 use tutti_plugin_types::{ProcessError, PushError};
 
 /// What a format does on the audio thread for one activation: its half of [`Processor`], which
@@ -73,6 +74,10 @@ struct ProcessorState {
     blocks: Arc<Blocks>,
     /// The turn of the next block's pushed changes, when a server's client drew it.
     pushed_at: Option<u64>,
+    /// How far the app has asked this processor to get with its values.
+    progress: Arc<ValueProgress>,
+    /// The mark it has said it got to.
+    told: u64,
 }
 
 /// The audio-thread half of an active plugin.
@@ -129,6 +134,7 @@ impl<F: Float> Processor<F> {
         instance: InstanceId,
         turn_table: TurnTable,
         blocks: Arc<Blocks>,
+        progress: Arc<ValueProgress>,
     ) -> Processor<F> {
         Processor {
             state: Box::new(ProcessorState {
@@ -136,6 +142,8 @@ impl<F: Float> Processor<F> {
                 turn_table,
                 blocks,
                 pushed_at: None,
+                progress,
+                told: 0,
             }),
             binding,
             input: Box::new(input),
@@ -494,7 +502,9 @@ impl<F: Float> Processor<F> {
         out: &mut Output,
     ) -> Result<ProcessStatus, ProcessError> {
         out.clear();
-        let _running = self.state.blocks.enter();
+        let running = self.state.blocks.enter();
+        // Read before the block takes anything.
+        let asked = self.state.progress.asked();
         // Drawn before the block takes anything, so that a value set from now on is the newer.
         let pushed_at = self.state.pushed_at.take();
         if !self.input.params.changes().is_empty() {
@@ -522,10 +532,20 @@ impl<F: Float> Processor<F> {
             binding.process(block, input, out)
         });
         self.input.end(result.is_ok());
-        if result.is_err() {
-            self.state.counts.blocks_lost += Losses::refused(1);
+        drop(running);
+        match result {
+            Ok(_) => self.say_taken(asked),
+            Err(_) => self.state.counts.blocks_lost += Losses::refused(1),
         }
         result
+    }
+
+    /// Says the plugin has every value up to `asked`, if nothing waits for it.
+    fn say_taken(&mut self, asked: u64) {
+        if asked > self.state.told && !self.binding.has_pending_values() {
+            self.state.told = asked;
+            self.state.progress.take_up_to(asked);
+        }
     }
 
     /// Delivers parameter values to the plugin without processing audio.
@@ -588,12 +608,16 @@ impl<F: Float> Processor<F> {
     /// ```
     pub fn flush(&mut self, out: &mut Output) -> Result<(), ProcessError> {
         out.clear();
-        let _running = self.state.blocks.enter();
+        let running = self.state.blocks.enter();
+        let asked = self.state.progress.asked();
         let binding = &mut *self.binding;
         let input = &mut *self.input;
         in_plugin(&mut self.state.counts.ara_reads_refused, move || {
             binding.flush(input, out)
-        })
+        })?;
+        drop(running);
+        self.say_taken(asked);
+        Ok(())
     }
 
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays.

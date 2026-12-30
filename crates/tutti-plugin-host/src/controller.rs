@@ -8,6 +8,7 @@ use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::turn_table::{Blocks, TurnTable};
 
 use crate::plugin::Identity;
+use crate::reports::{Reporting, ValueProgress};
 use tutti_buffers::Float;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
@@ -270,6 +271,8 @@ pub(crate) struct Inner {
     pub(crate) edits: Vec<Notice>,
     /// Whether a values change was raised that the controller's values have not been followed for.
     pub(crate) is_value_sync_pending: bool,
+    /// What [`try_next_report`](Controller::try_next_report) has gathered and waits for.
+    pub(crate) reporting: Reporting,
 }
 
 impl Controller {
@@ -293,6 +296,7 @@ impl Controller {
             resize,
             inner: Box::new(Inner {
                 menus,
+                reporting: Reporting::new(ValueProgress::new(identity.notify.clone())),
                 is_value_sync_pending: notices.values,
                 activation,
                 instance,
@@ -534,6 +538,8 @@ impl Controller {
         } = self;
         match binding.deactivate() {
             Ok(mut deactivated) => {
+                // Those gathered for the stream and not given came first.
+                let gathered = inner.reporting.drain_notices();
                 let mut pending: BTreeMap<_, _> = inner.sender.pending().collect();
                 pending.extend(untaken);
                 deactivated.pending = pending.into_iter().collect();
@@ -541,7 +547,8 @@ impl Controller {
                 let notices_lost = inner.notices_lost + inner.notices.param_clears.losses();
                 // An inactive plugin's flush is the layer's to run, not the app's to answer.
                 let flush = std::mem::take(&mut inner.notices.flush);
-                deactivated.notices = inner.notices.notices(None);
+                deactivated.notices = gathered;
+                deactivated.notices.extend(inner.notices.notices(None));
                 deactivated.notices.extend(inner.edits);
                 let menus = inner.menus;
                 let identity = inner.identity;
@@ -593,10 +600,11 @@ impl Controller {
 
 impl Controller {
     /// The table and the block count the processor shares with this controller.
-    pub(crate) fn ordering(&self) -> (TurnTable, Arc<Blocks>) {
+    pub(crate) fn ordering(&self) -> (TurnTable, Arc<Blocks>, Arc<ValueProgress>) {
         (
             self.inner.sender.turn_table().clone(),
             self.inner.sender.blocks(),
+            Arc::clone(&self.inner.reporting.progress),
         )
     }
 
