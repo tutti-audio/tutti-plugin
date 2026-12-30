@@ -131,18 +131,18 @@ bitflags = { version = "2", default-features = false }
 rgb = { version = "0.8", default-features = false }
 
 # The unit, parameter and buffer crates, at the revisions the format bindings pin.
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "765206c9556367797281fd84a41c139a659fa195", version = "0.1.0" }
-tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "24ba525b9a434a57e5b8e8b2bfd4e7b78acabacd", version = "0.1.0" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2", version = "0.1.0" }
+tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "24ba525b9a434a57e5b8e8b2bfd4e7b78acabacd", version = "0.1.0" }
 
 # Timed events in a block, MIDI 1.0 messages and musical values, at the same revisions.
-tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "765206c9556367797281fd84a41c139a659fa195", version = "0.1.0" }
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c6425e6bbc525d5c8528a6f0a3ff0339cd94ae9d", version = "0.1.0" }
-tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0" }
+tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2", version = "0.1.0" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d5e171b00a231a020f82a92f3f7d9082c81333ef", version = "0.1.0" }
+tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "24ba525b9a434a57e5b8e8b2bfd4e7b78acabacd", version = "0.1.0" }
 # Universal MIDI Packets and the per-note state of a receiver, at the revision of `tutti-midi1`.
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c6425e6bbc525d5c8528a6f0a3ff0339cd94ae9d", version = "0.1.0" }
-tutti-midi-receiver = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c6425e6bbc525d5c8528a6f0a3ff0339cd94ae9d", version = "0.1.0" }
-tutti-midi-ci-profiles = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c6425e6bbc525d5c8528a6f0a3ff0339cd94ae9d", version = "0.1.0" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d5e171b00a231a020f82a92f3f7d9082c81333ef", version = "0.1.0" }
+tutti-midi-receiver = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d5e171b00a231a020f82a92f3f7d9082c81333ef", version = "0.1.0" }
+tutti-midi-ci-profiles = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d5e171b00a231a020f82a92f3f7d9082c81333ef", version = "0.1.0" }
 # Messages between a host process and the plugin server it spawns, at a pinned revision until it is on crates.io.
 tutti-ipc-channel = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "8ddccee65b52245a41f4e8bbb9985014a86b27d0", version = "0.1.0" }
 tutti-ipc-exchange = { git = "https://github.com/tutti-audio/tutti-ipc", rev = "8ddccee65b52245a41f4e8bbb9985014a86b27d0", version = "0.1.0" }
@@ -168,7 +168,7 @@ rustix = { version = "1", default-features = false, features = ["std", "process"
 zbus = { version = "6.11", default-features = false, features = ["default-rt"] }
 zruntime = { version = "0.3", default-features = false, features = ["helper"] }
 # The range contract a range-checked type is tested against.
-tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.0.0" }
+tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "24ba525b9a434a57e5b8e8b2bfd4e7b78acabacd", version = "0.0.0" }
 serde_bytes = { version = "0.11", default-features = false }
 # A saved state in a format for people, where bytes would be a list of numbers.
 base64 = { version = "0.23", default-features = false, features = ["std"] }
@@ -252,14 +252,14 @@ trybuild = "1"
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "99e5b301f088c6fa2b1d6ed13c72d1462827e587", version = "0.1.0" }
-tutti-au = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "99e5b301f088c6fa2b1d6ed13c72d1462827e587", version = "0.1.0" }
-tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "99e5b301f088c6fa2b1d6ed13c72d1462827e587", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "99e5b301f088c6fa2b1d6ed13c72d1462827e587", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "99e5b301f088c6fa2b1d6ed13c72d1462827e587" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "99e5b301f088c6fa2b1d6ed13c72d1462827e587" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "0614a70fce34402430e7cc17a50675c9e9aeec56", version = "0.1.0" }
+tutti-au = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "0614a70fce34402430e7cc17a50675c9e9aeec56", version = "0.1.0" }
+tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "0614a70fce34402430e7cc17a50675c9e9aeec56", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "0614a70fce34402430e7cc17a50675c9e9aeec56", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "0614a70fce34402430e7cc17a50675c9e9aeec56" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "0614a70fce34402430e7cc17a50675c9e9aeec56" }
 # The ARA test plugin in its CLAP and VST 3 shells and its Audio Unit, which the contract's ARA tests load.
-tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "99e5b301f088c6fa2b1d6ed13c72d1462827e587" }
+tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "0614a70fce34402430e7cc17a50675c9e9aeec56" }
 dpi = "0.1"
 raw-window-handle = { version = "0.6", features = ["std"] }
 # A key press, as VST 3's binding takes it.
