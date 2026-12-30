@@ -92,7 +92,8 @@ struct OutgoingMessage(wire::Numbered, Vec<OwnedHandle>);
 struct State {
     queue: Option<Sender<OutgoingMessage>>,
     last_call: u64,
-    calls: HashMap<u64, PendingCall>,
+    /// The calls on their way, by number. A server that ends fails them in that order.
+    calls: BTreeMap<u64, PendingCall>,
     plugins: HashMap<InstanceId, Plugin>,
     exchanges: Vec<(DisconnectHandle, Weak<()>)>,
     end_flags: Vec<Weak<AtomicBool>>,
@@ -113,7 +114,7 @@ impl State {
         State {
             queue: Some(queue),
             last_call: 0,
-            calls: HashMap::new(),
+            calls: BTreeMap::new(),
             plugins: HashMap::new(),
             exchanges: Vec::new(),
             end_flags: Vec::new(),

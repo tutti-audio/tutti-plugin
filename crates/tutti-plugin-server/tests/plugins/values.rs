@@ -181,7 +181,9 @@ impl Active {
     fn read(&mut self) -> Vec<(ParamId, Normalized)> {
         let asked = self.controller.read_values().expect("asked");
         self.until(|report| match report {
-            Report::ValuesRead { at, values } if *at == asked => Some(values.clone()),
+            Report::ValuesRead { at, values } if *at == asked => {
+                Some(values.clone().expect("read"))
+            }
             _ => None,
         })
     }

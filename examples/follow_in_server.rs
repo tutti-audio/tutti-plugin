@@ -68,7 +68,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Report::Notice(Notice::ParamsChanged { values: true, .. }) | Report::Lost(_) => {
                     controller.read_values()?;
                 }
-                Report::ValuesRead { values, .. } => println!("{} values", values.len()),
+                Report::ValuesRead { values, .. } => match values {
+                    Ok(values) => println!("{} values", values.len()),
+                    // If the server ended, the report of how comes next.
+                    Err(error) => println!("the values were not read: {error}"),
+                },
                 Report::Ended(exit) => return Err(format!("the server ended: {exit:?}").into()),
                 other => println!("{other:?}"),
             }

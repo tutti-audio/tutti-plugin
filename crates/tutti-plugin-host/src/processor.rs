@@ -499,7 +499,8 @@ impl<F: Float> Processor<F> {
     ///
     /// # Examples
     ///
-    /// Deliver what was set while playback is stopped:
+    /// Deliver what was set while playback is stopped. An Audio Unit takes nothing with a flush:
+    /// there [`has_pending_values`](Self::has_pending_values) stays `true` until a block has run.
     ///
     /// ```no_run
     /// use tutti_plugin_host::{Output, ProcessError, Processor};
