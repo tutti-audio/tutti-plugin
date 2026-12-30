@@ -182,7 +182,7 @@ fn a_block_past_its_limit_ends_the_server() {
 
 /// Who asked for the values hears that the reading failed, before it hears of the end.
 #[test]
-fn a_reading_that_fails_is_reported_with_its_error() {
+fn of_readings_that_fail_the_newest_is_reported_with_its_error() {
     for format in FORMATS {
         let (plugin_files, server) = (PluginFiles::new(), server());
         let (mut plugin, mut reports) = reported(&server, &plugin_files.shared(format), &host());
@@ -196,6 +196,7 @@ fn a_reading_that_fails_is_reported_with_its_error() {
         // Its load never ends, so the reading is not answered before the server is gone.
         let fault = plugin_files.fault(format, "hangs", "hang");
         let _loading = server.load(fault.source(), &host());
+        controller.read_values().expect("asked");
         let asked = controller.read_values().expect("asked");
         server.kill();
 
@@ -208,7 +209,8 @@ fn a_reading_that_fails_is_reported_with_its_error() {
                 None => panic!("the stream ended without saying how the server did"),
             }
         }
-        let [(at, Err(error))] = &readings[..] else {
+        // The first may have been taken before the second took its place, but never after it.
+        let Some((at, Err(error))) = readings.last() else {
             panic!("{format}: {readings:?}");
         };
         assert_eq!((*at, error.kind()), (asked, ErrorKind::Gone), "{format}");

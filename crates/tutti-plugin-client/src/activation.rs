@@ -708,8 +708,10 @@ impl Controller {
     /// changed, such as when a preset is loaded in the plugin's window, and after
     /// [`Report::Lost`](crate::Report::Lost).
     ///
-    /// A reading that fails is reported too, with its error, unless the report that the server
-    /// ended came first.
+    /// A reading that fails is reported too, with its error. No report comes once
+    /// [`Report::Ended`](crate::Report::Ended) has, or after the plugin was dropped or closed. A
+    /// later reading may take the place of this one in [`Reports`](crate::Reports), so wait for a
+    /// mark of this one or greater.
     ///
     /// # Errors
     ///

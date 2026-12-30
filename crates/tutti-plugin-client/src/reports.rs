@@ -48,9 +48,12 @@ pub enum Report {
     /// The answer to [`Controller::read_values`](crate::Controller::read_values).
     ///
     /// Of several you have not taken, a reading with values replaces all before it. One that failed
-    /// replaces only others that failed.
+    /// replaces only others that failed. So a reading you asked for may be reported as a later one:
+    /// wait for `at >= asked`, not for `at == asked`.
+    ///
+    /// None comes after [`Ended`](Self::Ended), nor after the plugin was dropped or closed.
     ValuesRead {
-        /// What `read_values` returned.
+        /// What `read_values` returned for this reading.
         at: ValueMark,
         /// Each parameter that could be read and its value, with those still on their way to the
         /// plugin in their place. Or why the values were not read, which is [`ErrorKind::Gone`] if
@@ -91,7 +94,15 @@ impl PartialEq for Report {
             (Report::ValuesTaken(a), Report::ValuesTaken(b)) => a == b,
             (Report::Lost(a), Report::Lost(b)) => a == b,
             (Report::Ended(a), Report::Ended(b)) => a == b,
-            _ => false,
+            // Each variant by name, so that a new one does not compile until it equals itself.
+            (
+                Report::Notice(_)
+                | Report::ValuesRead { .. }
+                | Report::ValuesTaken(_)
+                | Report::Lost(_)
+                | Report::Ended(_),
+                _,
+            ) => false,
         }
     }
 }
