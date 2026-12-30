@@ -84,6 +84,14 @@ pub(super) fn activate<F: SampleWidth>(
         Ok(opened) => opened,
         Err(error) => return (Some(State::Inactive(plugin)), Err(error)),
     };
+    let mut plugin = plugin;
+    // Answered before the plugin is activated, so that it sees one activation. Where its list is
+    // another once it is, it is asked about again below.
+    let declared = plugin.params().map_or(0, |params| params.len());
+    if declared > turn_table.len() {
+        let needed = Answer::NeedsRoom(u32::try_from(declared).unwrap_or(u32::MAX));
+        return (Some(State::Inactive(plugin)), Ok(needed));
+    }
     let (mut controller, mut processor) = match plugin.activate::<F>(setup.clone()) {
         Ok(halves) => halves,
         Err(failed) => {

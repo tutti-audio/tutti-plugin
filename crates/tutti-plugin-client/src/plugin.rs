@@ -617,6 +617,13 @@ impl Plugin {
         activation::activate(self, setup)
     }
 
+    /// [`activate`](Self::activate) with a first table of parameters for `room` of them, for a
+    /// test of the second ask.
+    #[doc(hidden)]
+    pub fn activate_with_table_room<F: Float>(self, setup: Setup, room: usize) -> Activate<F> {
+        activation::activate_with_room(self, setup, room)
+    }
+
     /// Gives up this handle for another of the same instance.
     pub(crate) fn into_parts(mut self) -> (Arc<Connection>, InstanceId, Arc<Identity>, bool) {
         self.moved = true;

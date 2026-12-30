@@ -52,6 +52,14 @@ const EXCHANGE_DEPTH: usize = 2;
 const FIRST_ROOM: usize = 1024;
 
 pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
+    activate_with_room(plugin, setup, FIRST_ROOM)
+}
+
+pub(crate) fn activate_with_room<F: Float>(
+    plugin: Plugin,
+    setup: Setup,
+    room: usize,
+) -> Activate<F> {
     let (connection, instance, identity, has_editor) = plugin.into_parts();
     let (sender, reply) = hosting::channel_or(<Failed<Option<Plugin>>>::no_answer);
     let activation = PendingActivation::<F> {
@@ -62,7 +70,7 @@ pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
         setup,
         sender,
     };
-    activation.ask(FIRST_ROOM);
+    activation.ask(room);
     hosting::with_owner(reply, connection as _)
 }
 /// An activation that is asked for.
@@ -1068,7 +1076,8 @@ impl Controller {
     ///
     /// The load waits for the block that runs. If that block takes longer than two seconds, the
     /// load goes on, and the plugin can end with a value from before the state: you then get
-    /// [`Notice::ParamsChanged`], so read the values again.
+    /// [`Notice::ParamsChanged`], so read the values again. The server waits on the thread that
+    /// serves its requests: for that long it answers none, about this plugin or another.
     ///
     /// An Audio Unit has one value for its window and its audio, and the server sets them on it as
     /// soon as the state is loaded: it plays with them, and no block brings them to it again. A
