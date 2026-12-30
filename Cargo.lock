@@ -1748,7 +1748,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "x11rb",
  "zbus",
- "zruntime 0.2.5",
+ "zruntime",
 ]
 
 [[package]]
@@ -2320,7 +2320,7 @@ dependencies = [
  "zbus_utils",
  "zcheapstr",
  "zocket",
- "zruntime 0.3.1",
+ "zruntime",
 ]
 
 [[package]]
@@ -2371,18 +2371,6 @@ checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "zruntime"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23"
-dependencies = [
- "futures-core",
- "futures-io",
- "libc",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
