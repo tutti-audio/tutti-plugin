@@ -747,3 +747,52 @@ fn a_value_read_right_after_a_block_is_the_blocks() {
     }
     drop(controller);
 }
+
+/// An Audio Unit has a value once the server has set it, so a flush, which gives such a unit
+/// nothing, still brings the mark: an app that runs no block is not left flushing.
+#[cfg(all(target_os = "macos", feature = "au"))]
+#[test]
+fn a_flush_brings_the_mark_of_an_audio_units_value() {
+    use tutti_plugin_client::Report;
+    use tutti_plugin_client::tutti_plugin_types::Setup;
+    use tutti_plugin_client::tutti_units::SampleRate;
+    use tutti_plugin_db::PluginId;
+
+    let server = server();
+    // Apple's delay, a version 2 unit.
+    let id: PluginId = "au:aufx/dely/appl".parse().expect("an id");
+    let (mut unit, mut reports) = get(server.load(id, &host()));
+    let ports = get(unit.ports());
+    let setup = Setup::new(
+        SampleRate::HZ_44100,
+        MaxBlock::new(Samples::new(64)).expect("a block size"),
+        Layout::default_for(&ports),
+    );
+    let (mut controller, mut processor) = get(unit.activate::<f32>(setup));
+    let param = controller
+        .check_writable()
+        .into_iter()
+        .find_map(|(id, can)| can.is_ok().then_some(id))
+        .expect("a writable parameter");
+    let given = controller.set(param, Normalized::MIN).expect("set");
+
+    processor.flush().expect("sent");
+    let mut out = Output::new(&Default::default());
+    processor
+        .recv_deadline(Instant::now() + LIMIT, &mut [], &mut out)
+        .expect("a reply");
+
+    let until = Instant::now() + LIMIT;
+    let mut seen = Vec::new();
+    while !seen
+        .iter()
+        .any(|report| matches!(report, Report::ValuesTaken(mark) if *mark >= given))
+    {
+        assert!(Instant::now() < until, "not among {seen:?}");
+        match reports.try_next() {
+            Some(report) => seen.push(report),
+            None => thread::yield_now(),
+        }
+    }
+    assert_eq!(get(controller.value(param)), Normalized::MIN);
+}

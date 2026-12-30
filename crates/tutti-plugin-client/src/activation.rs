@@ -607,11 +607,19 @@ impl Controller {
     /// Returns a mark for everything given to the plugin so far, and gives it nothing.
     ///
     /// A [`Report::ValuesTaken`](crate::Report::ValuesTaken) with a mark at least as great follows
-    /// once blocks or [flushes](Processor::flush) sent after this call have carried everything
-    /// given before it. One may not be enough: each carries at most as many values as the
-    /// [`Capacity`](crate::Capacity) says. So keep sending until the `ValuesTaken` comes. The
-    /// plugin then has what was pushed to the blocks sent before, and what it reported while it
-    /// took them came before the `ValuesTaken`.
+    /// a block or [flush](Processor::flush), sent after this call, that the plugin runs and that
+    /// leaves no value waiting for it, one given later included. One may not be enough, so keep
+    /// sending until the `ValuesTaken` comes. The plugin then has what was pushed to the blocks
+    /// sent before, and what it reported while it took them came before the `ValuesTaken`.
+    ///
+    /// A block carries at most as many values as the [`Capacity`](crate::Capacity) says, and
+    /// pushed changes and modulations take of the same room: an app that fills
+    /// [`param_changes`](crate::Capacity::param_changes) in every block gets no `ValuesTaken`
+    /// while a value waits. So leave room, or send a flush.
+    ///
+    /// An Audio Unit has a value when the server has set it, and hears it in the next block. Its
+    /// `ValuesTaken` waits for no block to take the value, only for a block or flush to have
+    /// arrived.
     ///
     /// A [`restore`](Self::restore) is the exception. No `ValuesTaken` for a later mark comes until
     /// its reply has arrived, however many blocks are sent, and it drops the values set before

@@ -33,7 +33,7 @@ fn values_taken_before_a_restore_that_has_run_are_given_to_nobody() {
     let id = ParamId::new(3);
     let value = Normalized::new(0.25).expect("in range");
     let header = Header {
-        mark: 0,
+        mark: 7,
         flush: false,
         reset: false,
         frames: 0,
@@ -49,14 +49,16 @@ fn values_taken_before_a_restore_that_has_run_are_given_to_nobody() {
     let given = |restores| {
         let mut given = Vec::new();
         let mut get = Get::new(&bytes[..len]);
-        apply_request_values(&mut get, &header, restores, |v| given.push((v.id, v.value)))
-            .expect("read");
+        let mark =
+            apply_request_values(&mut get, &header, restores, |v| given.push((v.id, v.value)))
+                .expect("read");
         // The values are read either way, so that what follows them is.
         assert!(get.rest().is_empty());
-        given
+        (given, mark)
     };
-    assert_eq!(given(1), [(id, value)]);
-    assert_eq!(given(2), []);
+    assert_eq!(given(1), (vec![(id, value)], Some(7)));
+    // Nor does the request's mark count: the plugin never has what it stands for.
+    assert_eq!(given(2), (vec![], None));
 }
 
 /// With room for one a reply, a second changed parameter goes with the next reply, and one that changed again before

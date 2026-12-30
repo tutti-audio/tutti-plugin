@@ -117,6 +117,44 @@ impl Active {
             .expect("a reply");
     }
 
+    /// Sends a flush, or a block of silence, and returns whether the plugin ran it.
+    fn runs(&mut self, is_flush: bool) -> bool {
+        let mut out = Output::new(&Capacity::default());
+        if is_flush {
+            self.processor.flush().expect("sent");
+            return self
+                .processor
+                .recv_deadline(Instant::now() + LIMIT, &mut [], &mut out)
+                .is_ok();
+        }
+        let block = Process::new(Samples::new(64));
+        let layout = self.controller.activation().layout().clone();
+        let silence = [0.0_f32; 64 * 8];
+        let inputs: Vec<_> = layout
+            .inputs()
+            .iter()
+            .flatten()
+            .map(|map| {
+                let channels = map.channels();
+                Planes::new(&silence[..64 * channels.count()], channels).expect("planes")
+            })
+            .collect();
+        let mut audio: Vec<_> = layout
+            .outputs()
+            .iter()
+            .flatten()
+            .map(|map| (vec![0.0_f32; 64 * map.channels().count()], map.channels()))
+            .collect();
+        let mut outputs: Vec<_> = audio
+            .iter_mut()
+            .map(|(samples, channels)| PlanesMut::new(samples, *channels).expect("planes"))
+            .collect();
+        self.processor.send(block.audio_in(&inputs)).expect("sent");
+        self.processor
+            .recv_deadline(Instant::now() + LIMIT, &mut outputs, &mut out)
+            .is_ok()
+    }
+
     /// Reads reports until `is_last` finds one, which it returns.
     #[track_caller]
     fn until<T>(&mut self, mut is_last: impl FnMut(&Report) -> Option<T>) -> T {
@@ -220,6 +258,84 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
         let given = active.controller.value_mark().expect("a mark");
         active.flush();
         active.until_reached(given);
+    }
+}
+
+/// A value that waits for room, behind the changes pushed to a block, is not one the plugin has.
+#[test]
+fn a_mark_is_not_reached_while_a_value_waits_for_room() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let capacity = Capacity {
+            param_changes: NonZeroU32::new(1).expect("one"),
+            ..Capacity::default()
+        };
+        let (_server, mut active) = activate_with_capacity(format, &plugin_files, capacity);
+        let mut writable = active
+            .controller
+            .check_writable()
+            .into_iter()
+            .filter_map(|(id, can)| can.is_ok().then_some(id))
+            .filter(|&id| id != GAIN);
+        let other = writable.next().expect("a second parameter");
+        let given = active.controller.set(GAIN, value(0.25)).expect("set");
+        let is_reached =
+            |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
+        // The pushed change has the block's one place. The second block is answered after the
+        // server has noted the first.
+        active.push_and_run(Some((other, value(0.25))));
+        active.push_and_run(Some((other, value(0.75))));
+        // Answered after what the server had to say of the values.
+        active.read_of(GAIN);
+        assert!(!active.seen.iter().any(is_reached), "{format}");
+        while let Some(report) = active.reports.try_next() {
+            assert!(!is_reached(&report), "{format}: the value still waits");
+        }
+
+        active.push_and_run(None);
+        active.until_reached(given);
+        assert_eq!(active.processors(GAIN), 0.25, "{format}");
+    }
+}
+
+/// A block that the plugin refuses gives it nothing: the values wait, and no mark is reached.
+#[test]
+fn a_mark_is_not_reached_by_a_block_that_failed() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        // The test plugin refuses `process` from now.
+        get(active
+            .controller
+            .restore(&state(1 << 18, VALUES), StatePurpose::Project));
+        let given = active.controller.set(GAIN, value(0.125)).expect("set");
+        let is_reached =
+            |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
+        assert!(!active.runs(false), "{format}: the block fails");
+        // Answered after what the server had to say of the values.
+        active.read_of(GAIN);
+        while let Some(report) = active.reports.try_next() {
+            assert!(
+                !is_reached(&report),
+                "{format}: the plugin refused the block"
+            );
+        }
+        assert!(!active.seen.iter().any(is_reached), "{format}");
+
+        // A CLAP flush is not a `process` call, and brings the value; a VST 3 flush is one.
+        assert_eq!(active.runs(true), format == Format::Clap, "{format}");
+        if format == Format::Clap {
+            active.until_reached(given);
+            assert_eq!(active.processors(GAIN), 0.125);
+        } else {
+            active.read_of(GAIN);
+            while let Some(report) = active.reports.try_next() {
+                assert!(
+                    !is_reached(&report),
+                    "{format}: the plugin refused the flush"
+                );
+            }
+        }
     }
 }
 
