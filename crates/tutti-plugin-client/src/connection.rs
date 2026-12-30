@@ -32,7 +32,9 @@ use crate::group::{Group, Leader};
 use crate::limit_thread;
 use crate::notice_tracker::NoticeTracker;
 use crate::reply;
-use crate::reports::{Exit, ExitCause, Report, ReportQueue, ValueMark};
+use tutti_plugin_types::{Exit, ExitCause, Report, ValueMark};
+
+use crate::reports::ReportQueue;
 use crate::watchdog::{CallKind, Timeouts, is_past_limit};
 use tutti_plugin_types::Notify;
 use tutti_plugin_types::hosting::{self, NoAnswer, ReplySender};
@@ -75,14 +77,12 @@ impl Shared {
     }
 
     fn server_exit(&self) -> Exit {
-        Exit {
-            status: self.exit_status(),
-            cause: match self.kill_cause.load(Ordering::Acquire) {
-                CAUSE_KILLED => ExitCause::Killed,
-                CAUSE_TIMED_OUT => ExitCause::TimedOut,
-                _ => ExitCause::Exited,
-            },
-        }
+        let cause = match self.kill_cause.load(Ordering::Acquire) {
+            CAUSE_KILLED => ExitCause::Killed,
+            CAUSE_TIMED_OUT => ExitCause::TimedOut,
+            _ => ExitCause::Exited,
+        };
+        Exit::new(self.exit_status(), cause)
     }
 }
 
@@ -468,7 +468,7 @@ impl Connection {
 
     /// Why a server that sent no first message is gone.
     pub(crate) fn start_error(&self) -> Error {
-        match self.shared.server_exit().cause {
+        match self.shared.server_exit().cause() {
             ExitCause::TimedOut => Error::new(
                 ErrorKind::TimedOut,
                 "spawn: the server sent no first message in time",
@@ -1057,7 +1057,7 @@ fn handle_message(shared: &Shared, message: Message) {
                 .get(&plugin)
                 .map(|entry| (Arc::clone(&entry.reports), entry.notify.clone()));
             if let Some((reports, notify)) = to {
-                reports.push(Report::ValuesTaken(ValueMark(mark)));
+                reports.push(Report::ValuesTaken(ValueMark::new(mark)));
                 call_notify(notify);
             }
         }

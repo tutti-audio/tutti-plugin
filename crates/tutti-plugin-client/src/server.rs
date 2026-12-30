@@ -12,7 +12,9 @@ use crate::connection::Connection;
 use crate::connection::ServerKiller;
 use crate::plugin::Identity;
 use crate::reply::{another, ready};
-use crate::reports::{Exit, Reports};
+use tutti_plugin_types::Exit;
+
+use crate::reports::Reports;
 use crate::watchdog::Timeouts;
 use crate::{Plugin, Reply};
 use tutti_plugin_types::hosting::{self, NoAnswer};

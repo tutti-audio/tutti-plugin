@@ -19,7 +19,9 @@ use tutti_plugin_types::{
 use tutti_units::{Losses, Samples, Tail};
 
 use crate::gestures::Gestures;
-use crate::reports::{ReportQueue, ValueMark};
+use tutti_plugin_types::ValueMark;
+
+use crate::reports::ReportQueue;
 use crate::values::UnsentValues;
 use input::BlockInput;
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
@@ -245,7 +247,7 @@ impl<F: Float> Processor<F> {
     /// ```
     #[must_use]
     pub fn value_mark(&self) -> Option<ValueMark> {
-        (self.mark > 0).then_some(ValueMark(self.mark))
+        (self.mark > 0).then_some(ValueMark::new(self.mark))
     }
 
     /// Returns the plugin's tail as the server last reported it, without waiting for a block. An

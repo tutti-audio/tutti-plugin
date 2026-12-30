@@ -4,163 +4,14 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::mem;
 use std::pin::Pin;
-use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use futures_core::Stream;
-use tutti_plugin_types::{EditKind, Error, Notice, Notices, ParamId};
+use tutti_plugin_types::{EditKind, Notice, Notices, ParamId, Report};
 use tutti_rt_notify::Notifier;
-use tutti_units::{Losses, Normalized, Samples, Tail};
-
-/// A place in the order of what you give a plugin and what it says.
-///
-/// [`Controller::set_all`](crate::Controller::set_all),
-/// [`ValueSetter::set_all`](crate::ValueSetter::set_all) and
-/// [`Controller::read_values`](crate::Controller::read_values) return one, and a later one is
-/// greater.
-///
-/// # Examples
-///
-/// ```no_run
-/// use tutti_plugin_client::{ValueMark, Report, Reports};
-///
-/// /// Returns whether the plugin has what was given at `given`.
-/// fn has_arrived(reports: &mut Reports, given: ValueMark) -> bool {
-///     std::iter::from_fn(|| reports.try_next())
-///         .any(|report| matches!(report, Report::ValuesTaken(mark) if mark >= given))
-/// }
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ValueMark(pub(crate) u64);
-
-/// One thing a server says of a plugin.
-///
-/// See [`Reports`].
-///
-/// Two readings that failed are equal if they failed with the same [kind](Error::kind) and message.
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub enum Report {
-    /// What the plugin reports.
-    Notice(Notice),
-    /// The answer to [`Controller::read_values`](crate::Controller::read_values).
-    ///
-    /// Of several you have not taken, a reading with values replaces all before it. One that failed
-    /// replaces only others that failed. So a reading you asked for may be reported as a later one:
-    /// wait for `at >= asked`, not for `at == asked`.
-    ///
-    /// None comes after [`Ended`](Self::Ended), nor after the plugin was dropped or closed.
-    ValuesRead {
-        /// What `read_values` returned for this reading.
-        at: ValueMark,
-        /// Each parameter that could be read and its value, with those still on their way to the
-        /// plugin in their place. Or why the values were not read, which is [`ErrorKind::Gone`] if
-        /// the server ended first.
-        ///
-        /// [`ErrorKind::Gone`]: crate::ErrorKind::Gone
-        values: Result<Vec<(ParamId, Normalized)>, Error>,
-    },
-    /// The plugin has every value given up to this mark, but those a restore asked for since has
-    /// dropped. What it reported before it had them came before this.
-    ValuesTaken(ValueMark),
-    /// So many reports did not fit and were dropped. Only gestures, groups of edits and requests to
-    /// clear a parameter are ever dropped: take a gesture you saw begin as ended, and read the
-    /// values again.
-    Lost(Losses),
-    /// The server ended. Nothing follows.
-    Ended(Exit),
-}
-
-impl PartialEq for Report {
-    fn eq(&self, other: &Report) -> bool {
-        match (self, other) {
-            (Report::Notice(a), Report::Notice(b)) => a == b,
-            (
-                Report::ValuesRead { at, values },
-                Report::ValuesRead {
-                    at: other_at,
-                    values: other_values,
-                },
-            ) => {
-                let is_same = match (values, other_values) {
-                    (Ok(a), Ok(b)) => a == b,
-                    (Err(a), Err(b)) => a.kind() == b.kind() && a.reason() == b.reason(),
-                    _ => false,
-                };
-                at == other_at && is_same
-            }
-            (Report::ValuesTaken(a), Report::ValuesTaken(b)) => a == b,
-            (Report::Lost(a), Report::Lost(b)) => a == b,
-            (Report::Ended(a), Report::Ended(b)) => a == b,
-            // Each variant by name, so that a new one does not compile until it equals itself.
-            (
-                Report::Notice(_)
-                | Report::ValuesRead { .. }
-                | Report::ValuesTaken(_)
-                | Report::Lost(_)
-                | Report::Ended(_),
-                _,
-            ) => false,
-        }
-    }
-}
-
-/// How a server ended.
-///
-/// See [`Server::ended`](crate::Server::ended).
-///
-/// # Examples
-///
-/// ```no_run
-/// use tutti_plugin_client::{Exit, ExitCause};
-///
-/// fn report(exit: Exit) {
-///     match exit.cause() {
-///         ExitCause::TimedOut => println!("a plugin hung"),
-///         ExitCause::Killed => println!("you killed the server"),
-///         _ => println!("the server ended: {:?}", exit.status()),
-///     }
-/// }
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Exit {
-    pub(crate) status: Option<ExitStatus>,
-    pub(crate) cause: ExitCause,
-}
-
-impl Exit {
-    /// Returns the status of the process, or `None` if the system did not give one.
-    ///
-    /// See [`Exit`]'s [examples](Exit#examples).
-    #[must_use]
-    pub fn status(&self) -> Option<ExitStatus> {
-        self.status
-    }
-
-    /// Returns why the process ended.
-    ///
-    /// See [`Exit`]'s [examples](Exit#examples).
-    #[must_use]
-    pub fn cause(&self) -> ExitCause {
-        self.cause
-    }
-}
-
-/// Why a server ended.
-///
-/// See [`Exit`]'s [examples](Exit#examples).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ExitCause {
-    /// It ended by itself, as when a plugin crashes it.
-    Exited,
-    /// You killed it.
-    Killed,
-    /// It was killed for passing one of its [`Timeouts`](crate::Timeouts).
-    TimedOut,
-}
+use tutti_units::{Losses, Samples, Tail};
 
 /// The number of the last mark given. One for the process, so that no two are the same.
 static LAST_MARK: AtomicU64 = AtomicU64::new(0);
@@ -272,7 +123,8 @@ impl QueuedReports {
                 self.append(report);
             }
             Report::Lost(lost) => self.add_loss_report(lost),
-            Report::Ended(_) => self.append(report),
+            // The end, after everything else.
+            report => self.append(report),
         }
     }
 

@@ -23,7 +23,9 @@ use crate::gestures::Gestures;
 use crate::notice_tracker::NoticeTracker;
 use crate::plugin::Identity;
 use crate::reply::{another, lost, ready};
-use crate::reports::{Report, ReportQueue, ValueMark, next_mark};
+use tutti_plugin_types::{Report, ValueMark};
+
+use crate::reports::{ReportQueue, next_mark};
 use crate::values::{self, SharedValues, merge_values};
 use crate::{Editor, Plugin, Processor, Reply};
 use tutti_plugin_types::hosting::{self, NoAnswer, ReplySender};
@@ -477,7 +479,7 @@ impl Controller {
                 let turn = self.values.store(id, value)?;
                 let mark = self.values.new_written_mark();
                 send_to_controller(mark, &[(id, value, turn)]);
-                Ok(ValueMark(mark))
+                Ok(ValueMark::new(mark))
             })
     }
 
@@ -665,7 +667,7 @@ impl Controller {
             .record_values(self.id, takes_values_at_once, |send_to_controller| {
                 let (mark, written) = self.values.store_values(values)?;
                 send_to_controller(mark, &written);
-                Ok(ValueMark(mark))
+                Ok(ValueMark::new(mark))
             })
     }
 
@@ -732,7 +734,7 @@ impl Controller {
                 if takes_values_at_once {
                     send_to_controller(mark, &[]);
                 }
-                Ok(ValueMark(mark))
+                Ok(ValueMark::new(mark))
             })
     }
 
@@ -807,7 +809,7 @@ impl Controller {
     /// ```
     pub fn read_values(&mut self) -> Result<ValueMark, Error> {
         self.check_server_running("read_values")?;
-        let mark = ValueMark(next_mark());
+        let mark = ValueMark::new(next_mark());
         let before = self.values.lock_table().snapshot();
         let values = Arc::clone(&self.values);
         let reports = Arc::clone(&self.reports);
@@ -1331,7 +1333,7 @@ impl ValueSetter {
         connection.record_values(self.id, self.takes_values_at_once, |send_to_controller| {
             let (mark, written) = self.values.store_values(values)?;
             send_to_controller(mark, &written);
-            Ok(ValueMark(mark))
+            Ok(ValueMark::new(mark))
         })
     }
 }
