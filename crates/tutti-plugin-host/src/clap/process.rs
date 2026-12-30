@@ -10,6 +10,7 @@ use tutti_clap::{
     AudioBufferMut, AudioInput, Event, EventCapacity, OutEvents, Process as Block, Processor,
 };
 use tutti_plugin_types::MAX_AUDIO_PORTS;
+use tutti_plugin_types::applied::Applied;
 use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Setup};
 use tutti_units::{Losses, Normalized, SampleRate, Samples};
 
@@ -153,7 +154,8 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
                 return Err(error);
             }
         };
-        self.params.delivered(delivered);
+        self.params
+            .delivered(delivered, input.params.changes(), input.params.turn);
         events_out::take(&self.out, &mut self.params, input.note_table(), output);
         Ok(status(answer))
     }
@@ -183,7 +185,7 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
         drop(audio);
         self.list.clear();
         result?;
-        self.params.delivered(delivered);
+        self.params.delivered(delivered, &[], 0);
         events_out::take(&self.out, &mut self.params, input.note_table(), output);
         Ok(())
     }
@@ -208,8 +210,12 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
         self.params.take_gestures(changed);
     }
 
-    fn set(&mut self, slot: usize, value: Normalized) {
-        self.params.put(slot, value);
+    fn share(&mut self, applied: &Applied) {
+        self.params.share(applied);
+    }
+
+    fn set(&mut self, slot: usize, value: Normalized, turn: u64) {
+        self.params.put(slot, value, turn);
     }
 
     fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)> {

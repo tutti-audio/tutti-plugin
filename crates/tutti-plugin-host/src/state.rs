@@ -1,5 +1,7 @@
 //! Saving and restoring a plugin's state, inactive and active.
 
+use tutti_plugin_types::applied::STEP;
+use tutti_plugin_types::{EditKind, Notice};
 use tutti_plugin_types::{Error, ParamId, State, StatePurpose};
 
 use crate::format::{FormatPlugin, Loaded, each_format};
@@ -164,32 +166,63 @@ impl Controller {
     ///   before this call are still returned by the next [`take_notices`](Self::take_notices).
     /// - What the plugin itself reports while it loads the state, such as
     ///   [`Notice::StateDirty`](crate::Notice::StateDirty), is in the next `take_notices` too.
+    /// - An edit the plugin makes while it loads the state is reported there, and then replaced
+    ///   by the value [`State::pending`] has for that parameter, if it has one.
     pub fn restore(
         &mut self,
         state: &State,
         purpose: StatePurpose,
+    ) -> Result<Vec<(ParamId, Error)>, Error> {
+        let turn = self.inner.sender.applied().draw();
+        self.restore_at(state, purpose, turn)
+    }
+
+    /// [`restore`](Self::restore) as the act of `turn`, which a plugin server's client drew when
+    /// it was asked: a value set since is newer than those of the state.
+    #[doc(hidden)]
+    pub fn restore_at(
+        &mut self,
+        state: &State,
+        purpose: StatePurpose,
+        turn: u64,
     ) -> Result<Vec<(ParamId, Error)>, Error> {
         // Edits are read first, so that their values are the state's to replace and their notices are kept.
         if self.binding.separate_controller() {
             self.collect_edits();
         }
         self.binding.check_state(state)?;
-        // No block that starts during the load gives an earlier value over the restored one.
+        // No block that starts during the load gives an earlier value over the restored one, and none gives the
+        // state's values before all of them are written.
         let loading = self.inner.sender.loading();
         self.binding.load_state(state, purpose)?;
+        let before = self.begin_load(turn);
         self.inner.sender.new_epoch();
-        drop(loading);
+        let told = self.inner.edits.len();
         if self.binding.separate_controller() {
             self.follow_controller();
         }
-        // What the plugin edited or reported during the load is newer than the state and older than the values set
-        // next, so it is taken now and not at the next take.
+        // What the plugin edited or reported during the load is taken now and not at the next take.
         self.sync_controller();
+        // Every parameter's value now comes from the state, whatever the load itself reported.
+        self.inner.sender.applied().replace_all(turn);
+        let mut index = 0;
+        self.inner.edits.retain(|notice| {
+            index += 1;
+            // The state's pending value stands over what the plugin said of it while it loaded.
+            index <= told
+                || !matches!(*notice, Notice::Edit { id, kind: EditKind::Value(_) }
+                    if state.pending.iter().any(|&(pending, _)| pending == id))
+        });
+        let of_the_values = turn.saturating_add(STEP / 2);
         let refused = state
             .pending
             .iter()
-            .filter_map(|&(id, value)| Some((id, self.set(id, value).err()?)))
+            .filter_map(|&(id, value)| {
+                Some((id, self.set_after_load(id, value, of_the_values).err()?))
+            })
             .collect();
+        self.end_load(turn, before);
+        drop(loading);
         Ok(refused)
     }
 }

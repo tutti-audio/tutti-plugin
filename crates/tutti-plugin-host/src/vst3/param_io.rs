@@ -16,6 +16,7 @@ use tutti_plugin_db::non_blank;
 use tutti_plugin_types::rgb::RGBA8;
 
 use tutti_events::Timed;
+use tutti_plugin_types::applied::Applied;
 use tutti_plugin_types::{
     AutomationState, Closed, ControlPage, ControllerCounts, EditKind, Error, ErrorKind, EventPort,
     Failed, MenuAction, MenuItem, NoteName, Notice, ParamAccepts, ParamFlags, ParamId, ParamInfo,
@@ -237,11 +238,16 @@ impl ProcessorParams {
         count
     }
 
+    /// Takes `applied` as the table, which a server shares with its client.
+    pub(crate) fn share(&mut self, applied: &Applied) {
+        self.receiver.share(applied);
+    }
+
     /// Takes a value given on the audio side, over what the carrier has brought by now.
-    pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+    pub(crate) fn put(&mut self, slot: usize, value: Normalized, turn: u64) {
         let last = &mut self.last;
         self.receiver.sweep(|slot, value| last[slot] = Some(value));
-        self.receiver.put(slot, value);
+        self.receiver.put(slot, value, turn);
     }
 
     /// Every value set that the plugin has not taken, in id order.
@@ -262,8 +268,9 @@ impl ProcessorParams {
     }
 
     /// The plugin took the block: its parameters have the last values they were given.
-    pub(crate) fn delivered(&mut self, count: usize) {
-        self.receiver.delivered(count);
+    pub(crate) fn delivered(&mut self, count: usize, pushed: &[Timed<ValueChange>], turn: u64) {
+        self.receiver
+            .delivered(count, pushed.iter().map(|change| change.value.slot), turn);
         let seen = self.receiver.swept();
         for (slot, points) in self.queues.iter() {
             if let Some(point) = points.last() {
@@ -300,6 +307,8 @@ impl ProcessorParams {
         for (id, points) in changes {
             if let (Ok(slot), Some(point)) = (self.params.binary_search(&id), points.last()) {
                 self.last[slot] = Some(point.value);
+                // The plugin has a value of its own, newer than what it was given.
+                self.receiver.plugin_wrote(slot);
                 if !self.receiver.is_waiting(slot) {
                     self.changed.write(slot, change(point.value, seen, true));
                     self.told = true;

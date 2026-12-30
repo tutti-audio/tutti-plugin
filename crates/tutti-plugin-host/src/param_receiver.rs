@@ -6,7 +6,7 @@
 //! block or flush the plugin did not take keeps them for the one after. Nothing here allocates:
 //! every list is sized at activation.
 
-use tutti_rt_metrics::GaugeWriter;
+use tutti_plugin_types::applied::Applied;
 use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader, WriteGuards};
 use tutti_units::Normalized;
 
@@ -14,7 +14,8 @@ use crate::param_sender::{ParamWord, SET_AT_THE_CALL, TO_GIVE};
 
 pub(crate) struct ParamReceiver {
     carrier: SeqSlotsReader<ParamWord>,
-    applied: GaugeWriter<Generation>,
+    /// What each parameter's value in the plugin comes from, which this side advances.
+    applied: Applied,
     pending: Pending,
     /// In force while the main thread loads a state or a preset, which may replace every value
     /// here.
@@ -26,7 +27,7 @@ pub(crate) struct ParamReceiver {
 
 /// The values taken from the carrier and not yet given to the plugin, the latest per slot.
 struct Pending {
-    values: Box<[Option<Normalized>]>,
+    values: Box<[Option<(Normalized, u64)>]>,
     /// The slots that have a value, oldest first: each at most once, so never longer than `values`,
     /// which is the room it was allocated with.
     order: Vec<usize>,
@@ -51,17 +52,35 @@ impl Pending {
         }
     }
 
-    fn put(&mut self, slot: usize, value: Normalized) {
-        if self.values[slot].replace(value).is_none() && self.order.len() < self.values.len() {
+    /// Keeps `value` for the plugin, unless a newer one waits.
+    fn put(&mut self, slot: usize, value: Normalized, turn: u64) {
+        if self.values[slot].is_some_and(|(_, waiting)| waiting > turn) {
+            return;
+        }
+        if self.values[slot].replace((value, turn)).is_none()
+            && self.order.len() < self.values.len()
+        {
             self.order.push(slot);
         }
+    }
+
+    /// Drops the values the plugin has something newer than.
+    fn retain_current(&mut self, applied: &Applied) {
+        let values = &mut self.values;
+        self.order.retain(|&slot| {
+            let is_current = values[slot].is_some_and(|(_, turn)| turn >= applied.turn_of(slot));
+            if !is_current {
+                values[slot] = None;
+            }
+            is_current
+        });
     }
 }
 
 impl ParamReceiver {
     pub(crate) fn new(
         carrier: SeqSlotsReader<ParamWord>,
-        applied: GaugeWriter<Generation>,
+        applied: Applied,
         loads: WriteGuards,
         slots: usize,
     ) -> ParamReceiver {
@@ -99,26 +118,40 @@ impl ParamReceiver {
 
     fn drain(&mut self, mut synced: impl FnMut(&mut Pending, usize, Normalized, u64)) {
         let pending = &mut self.pending;
-        self.loading = self
-            .carrier
-            .drain_guarded(&self.loads, |slot, [bits, what], epoch| {
-                pending.enter(epoch);
-                // The writer stores what a `Normalized` holds, so nothing is changed here.
-                let value = Normalized::clamped(f64::from_bits(bits));
-                if what == TO_GIVE {
-                    pending.put(slot, value);
-                } else {
-                    synced(pending, slot, value, what);
-                }
-            });
+        self.loading =
+            self.carrier
+                .drain_guarded(&self.loads, |slot, [bits, turn, what], epoch| {
+                    pending.enter(epoch);
+                    // The writer stores what a `Normalized` holds, so nothing is changed here.
+                    let value = Normalized::clamped(f64::from_bits(bits));
+                    if what == TO_GIVE {
+                        pending.put(slot, value, turn);
+                    } else {
+                        synced(pending, slot, value, what);
+                    }
+                });
         // With nothing written since the epoch ended, the drain yields nothing that says so.
         pending.enter(self.carrier.epoch());
+        pending.retain_current(&self.applied);
     }
 
-    /// Takes a value given on the audio side, over those swept so far and in the carrier's epoch.
-    pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+    /// Takes a value given on the audio side, the act of `turn`, over those swept so far and in
+    /// the carrier's epoch. One the plugin has something newer than is dropped.
+    pub(crate) fn put(&mut self, slot: usize, value: Normalized, turn: u64) {
         self.pending.enter(self.carrier.epoch());
-        self.pending.put(slot, value);
+        if turn >= self.applied.turn_of(slot) {
+            self.pending.put(slot, value, turn);
+        }
+    }
+
+    /// The plugin wrote a value of the parameter in `slot` itself.
+    pub(crate) fn plugin_wrote(&self, slot: usize) {
+        self.applied.advance(slot, self.applied.draw());
+    }
+
+    /// Takes `applied` as the table, which a server shares with its client.
+    pub(crate) fn share(&mut self, applied: &Applied) {
+        self.applied = applied.clone();
     }
 
     /// Whether any value still waits for a block.
@@ -144,24 +177,46 @@ impl ParamReceiver {
             .order
             .iter()
             .take(most)
-            .filter_map(|&slot| Some((slot, self.pending.values[slot]?)))
+            .filter_map(|&slot| Some((slot, self.pending.values[slot]?.0)))
     }
 
     /// Every value the plugin has not taken, as `(slot, value)` in slot order.
     pub(crate) fn untaken(&self) -> impl Iterator<Item = (usize, Normalized)> + '_ {
         let values = self.pending.values.iter().enumerate();
-        values.filter_map(|(slot, value)| Some((slot, (*value)?)))
+        values.filter_map(|(slot, value)| Some((slot, (*value)?.0)))
     }
 
-    /// The plugin took the first `count` of what was waiting. With nothing left, everything the
-    /// carrier was swept up to is applied.
-    pub(crate) fn delivered(&mut self, count: usize) {
+    /// The plugin took the first `count` of what was waiting: it now has those values. It also
+    /// took pushed changes of the slots `pushed`, the act of `turn`, which replace an older value
+    /// that had no room.
+    pub(crate) fn delivered(
+        &mut self,
+        count: usize,
+        pushed: impl Iterator<Item = usize>,
+        turn: u64,
+    ) {
         let count = count.min(self.pending.order.len());
         for slot in self.pending.order.drain(..count) {
-            self.pending.values[slot] = None;
+            if let Some((_, turn)) = self.pending.values[slot].take() {
+                self.applied.advance(slot, turn);
+            }
         }
-        if self.pending.order.is_empty() {
-            self.applied.set(self.carrier.swept());
+        let mut is_replaced = false;
+        for slot in pushed {
+            // In a block that began while a state loaded, the plugin may load over the change: the
+            // table does not say it has it, and a server's client sends it again.
+            if !self.loading {
+                self.applied.advance(slot, turn);
+            }
+            if self.pending.values[slot].is_some_and(|(_, waiting)| waiting < turn) {
+                self.pending.values[slot] = None;
+                is_replaced = true;
+            }
+        }
+        // In one pass: there may be many of both.
+        if is_replaced {
+            let values = &self.pending.values;
+            self.pending.order.retain(|&slot| values[slot].is_some());
         }
     }
 }

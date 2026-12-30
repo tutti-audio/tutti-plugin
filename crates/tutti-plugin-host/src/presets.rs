@@ -91,11 +91,25 @@ impl Controller {
         location: impl Into<PresetLocation>,
         key: Option<&str>,
     ) -> Result<(), Error> {
+        let turn = self.inner.sender.applied().draw();
+        self.load_preset_at(location, key, turn)
+    }
+
+    /// [`load_preset`](Self::load_preset) as the act of `turn`, which a plugin server's client
+    /// drew when it was asked.
+    #[doc(hidden)]
+    pub fn load_preset_at(
+        &mut self,
+        location: impl Into<PresetLocation>,
+        key: Option<&str>,
+        turn: u64,
+    ) -> Result<(), Error> {
         let location = location.into();
         // No block that starts during the load gives an earlier value over the preset's.
         let loading = self.inner.sender.loading();
         self.binding.load_preset(&location, key)?;
         self.inner.sender.new_epoch();
+        self.inner.sender.applied().replace_all(turn);
         drop(loading);
         // A values change the load reported is taken now, not at a take after the values set next.
         self.sync_controller();

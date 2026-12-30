@@ -14,6 +14,7 @@ use tutti_clap::{
     Active, Cookie, Event, EventBody, EventCapacity, Inactive, Main as MainState, OutEvents,
     ParamMod, ParamValue, Plugin, PluginParams,
 };
+use tutti_plugin_types::applied::Applied;
 use tutti_plugin_types::{
     AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts, EditKind, Error,
     ErrorKind, Failed, MenuAction, MenuItem, NoteName, Notice, ParamAccepts, ParamChange,
@@ -36,7 +37,7 @@ use crate::clap::track;
 use crate::controller::{ControllerBinding, ValueDelivery, ValueReading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
-use crate::input::BlockInput;
+use crate::input::{BlockInput, ValueChange};
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
 use crate::param_receiver::ParamReceiver;
@@ -387,10 +388,20 @@ impl ProcessorParams {
         self.params.binary_search_by_key(&id, |p| p.id).ok()
     }
 
+    /// The plugin wrote a value of the parameter in `slot` itself.
+    pub(crate) fn plugin_wrote(&self, slot: usize) {
+        self.receiver.plugin_wrote(slot);
+    }
+
+    /// Takes `applied` as the table, which a server shares with its client.
+    pub(crate) fn share(&mut self, applied: &Applied) {
+        self.receiver.share(applied);
+    }
+
     /// Takes a value given on the audio side, over what the carrier has brought by now.
-    pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+    pub(crate) fn put(&mut self, slot: usize, value: Normalized, turn: u64) {
         self.receiver.sweep(|_, _| {});
-        self.receiver.put(slot, value);
+        self.receiver.put(slot, value, turn);
     }
 
     pub(crate) fn take_gestures(&mut self, changed: &mut dyn FnMut(ParamId, bool)) {
@@ -414,8 +425,9 @@ impl ProcessorParams {
         self.receiver.any_waiting()
     }
 
-    pub(crate) fn delivered(&mut self, count: usize) {
-        self.receiver.delivered(count);
+    pub(crate) fn delivered(&mut self, count: usize, pushed: &[Timed<ValueChange>], turn: u64) {
+        self.receiver
+            .delivered(count, pushed.iter().map(|change| change.value.slot), turn);
     }
 }
 

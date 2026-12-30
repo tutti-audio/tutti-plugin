@@ -187,6 +187,8 @@ pub(crate) struct BlockParams {
     /// How many of `changes` are of pushed controllers.
     controllers: usize,
     changed: ChangedParams,
+    /// The turn of this block's pushed changes, set when there are any.
+    pub(crate) turn: u64,
 }
 
 impl BlockParams {
@@ -196,6 +198,7 @@ impl BlockParams {
             changes: Vec::with_capacity(most),
             modulations: Vec::with_capacity(most),
             most,
+            turn: 0,
             last_change: None,
             last_modulation: None,
             controllers: 0,

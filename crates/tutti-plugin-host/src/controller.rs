@@ -3,6 +3,8 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
+use tutti_plugin_types::applied::{Applied, Blocks};
 use tutti_plugin_types::rgb::RGBA8;
 
 use crate::plugin::Identity;
@@ -248,6 +250,12 @@ pub(crate) struct Inner {
     instance: InstanceId,
     identity: Rc<Identity>,
     pub(crate) sender: ParamSender,
+    /// In a plugin server, the turn of the last request heard from the client: see
+    /// [`Controller::heard`].
+    pub(crate) heard: Option<u64>,
+    /// The plugin is in a call, during which its edits are older than any request the server has
+    /// not heard.
+    pub(crate) is_in_call: bool,
     pub(crate) values_clamped: u64,
     /// The notices dropped for want of room since the plugin was loaded, but for those still
     /// counted in [`notices`](Self::notices).
@@ -286,6 +294,8 @@ impl Controller {
                 instance,
                 identity,
                 sender,
+                heard: None,
+                is_in_call: false,
                 values_clamped: 0,
                 notices_lost,
                 notices,
@@ -572,6 +582,62 @@ impl Controller {
                 inner,
             })
         })
+    }
+}
+
+impl Controller {
+    /// The table and the block count the processor shares with this controller.
+    pub(crate) fn ordering(&self) -> (Applied, Arc<Blocks>) {
+        (
+            self.inner.sender.applied().clone(),
+            self.inner.sender.blocks(),
+        )
+    }
+
+    /// Takes `applied` as the table, which a plugin server shares with its client. Only before the
+    /// first block, and with [`Processor::share`](crate::Processor::share).
+    #[doc(hidden)]
+    pub fn share(&mut self, applied: &Applied) {
+        self.inner.sender.share(applied);
+    }
+
+    /// A plugin server has heard of the act of `turn` from its client: an edit of the plugin's
+    /// read from now on was made after it, and before what the server has yet to hear of.
+    #[doc(hidden)]
+    pub fn heard(&mut self, turn: u64) {
+        self.inner.heard = self.inner.heard.max(Some(turn));
+    }
+}
+
+impl Controller {
+    /// A plugin server is about to call into the plugin for its client: what the plugin edits
+    /// from here until [`end_call`](Self::end_call) was done before the client asked for anything
+    /// the server has not heard of.
+    #[doc(hidden)]
+    pub fn begin_call(&mut self) {
+        // What was edited before the call is ordered as any edit is.
+        self.collect_edits();
+        self.inner.is_in_call = true;
+    }
+
+    #[doc(hidden)]
+    pub fn end_call(&mut self) {
+        self.collect_edits();
+        self.inner.is_in_call = false;
+    }
+
+    /// Edits read until [`end_load`](Self::end_load) were made while the plugin loaded what the
+    /// act of `turn` asked for. Returns what is to be given back to it.
+    pub(crate) fn begin_load(&mut self, turn: u64) -> (bool, Option<u64>) {
+        let was_in_call = std::mem::replace(&mut self.inner.is_in_call, true);
+        (was_in_call, self.inner.heard.replace(turn))
+    }
+
+    pub(crate) fn end_load(&mut self, turn: u64, (was_in_call, before): (bool, Option<u64>)) {
+        self.inner.is_in_call = was_in_call;
+        // A server has heard of the load, and what is edited from here on is newer than the values
+        // it set.
+        self.inner.heard = before.map(|before| before.max(turn.saturating_add(1)));
     }
 }
 

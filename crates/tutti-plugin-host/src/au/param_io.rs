@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_au::tutti_events::Timed;
 use tutti_au::{Active, Event, ParameterAddress, ParameterEvent};
+use tutti_plugin_types::applied::Applied;
 use tutti_plugin_types::{
     Closed, ControlPage, ControllerCounts, Deactivated, EditKind, Error, Failed, MenuAction,
     MenuItem, NoteName, Notice, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State,
@@ -26,7 +27,7 @@ use crate::controller::{ControllerBinding, ValueDelivery, ValueReading};
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::format::Loaded;
-use crate::input::BlockInput;
+use crate::input::{BlockInput, ValueChange};
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
 use crate::param_receiver::ParamReceiver;
@@ -130,9 +131,14 @@ impl ProcessorParams {
         listed
     }
 
-    pub(crate) fn put(&mut self, slot: usize, value: Normalized) {
+    /// Takes `applied` as the table, which a server shares with its client.
+    pub(crate) fn share(&mut self, applied: &Applied) {
+        self.receiver.share(applied);
+    }
+
+    pub(crate) fn put(&mut self, slot: usize, value: Normalized, turn: u64) {
         self.sweep();
-        self.receiver.put(slot, value);
+        self.receiver.put(slot, value, turn);
     }
 
     pub(crate) fn has_pending_values(&mut self) -> bool {
@@ -149,9 +155,10 @@ impl ProcessorParams {
     }
 
     /// A block ran, with the first `count` of the waiting values.
-    pub(crate) fn delivered(&mut self, count: usize) {
+    pub(crate) fn delivered(&mut self, count: usize, pushed: &[Timed<ValueChange>], turn: u64) {
         self.has_unplayed_value = false;
-        self.receiver.delivered(count);
+        self.receiver
+            .delivered(count, pushed.iter().map(|change| change.value.slot), turn);
     }
 
     pub(crate) fn in_gesture(&self, id: ParamId) -> bool {

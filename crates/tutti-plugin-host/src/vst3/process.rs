@@ -6,6 +6,7 @@ use std::mem;
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_plugin_types::MAX_AUDIO_PORTS;
+use tutti_plugin_types::applied::Applied;
 use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Setup};
 use tutti_units::{Losses, Normalized};
 use tutti_vst3::tutti_events::{Events, Timed};
@@ -142,7 +143,8 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
         self.queues = emptied(queues);
         self.list = emptied(list);
         result?;
-        self.params.delivered(delivered);
+        self.params
+            .delivered(delivered, input.params.changes(), input.params.turn);
         self.params.follow(&self.changes);
         events_out::take(&self.events, &self.changes, &self.params, output);
         // `IAudioProcessor::process` answers only whether the block ran.
@@ -169,7 +171,7 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
             });
         self.queues = emptied(queues);
         if result.is_ok() {
-            self.params.delivered(delivered);
+            self.params.delivered(delivered, &[], 0);
             self.params.follow(&self.changes);
             events_out::take_params(&self.changes, &self.params, output);
         }
@@ -195,8 +197,12 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
         self.params.in_gesture(id)
     }
 
-    fn set(&mut self, slot: usize, value: Normalized) {
-        self.params.put(slot, value);
+    fn share(&mut self, applied: &Applied) {
+        self.params.share(applied);
+    }
+
+    fn set(&mut self, slot: usize, value: Normalized, turn: u64) {
+        self.params.put(slot, value, turn);
     }
 
     fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)> {

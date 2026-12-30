@@ -100,11 +100,16 @@ fn edit(body: EventBody<'_>, params: &mut ProcessorParams, output: &mut Output) 
             };
             // A value for one note, or outside the range, is no edit of the parameter.
             match params.change(&value) {
-                Some(change) if params.edits.open(slot) => {
-                    params.edits.value(slot, change.value);
-                    return true;
+                Some(change) => {
+                    // The plugin has a value of its own, newer than what was set before this block.
+                    params.plugin_wrote(slot);
+                    if params.edits.open(slot) {
+                        params.edits.value(slot, change.value);
+                        return true;
+                    }
+                    return false;
                 }
-                _ => return false,
+                None => return false,
             }
         }
         _ => return false,

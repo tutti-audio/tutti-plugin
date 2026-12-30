@@ -4,6 +4,7 @@
 //! and turns them into [`Notice`]s. The layer keeps nothing but the flags an activation took and
 //! could not satisfy.
 
+use tutti_plugin_types::applied::STEP;
 use tutti_plugin_types::{
     ControlPageId, ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
 };
@@ -324,6 +325,10 @@ impl Controller {
     ///   [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
+        // A block that a load did not wait for may have given the plugin an older value.
+        if self.inner.sender.take_late_block() {
+            self.inner.notices.values = true;
+        }
         crate::reply::drop_abandoned_entries();
         // Asked again from inside the call: left to the next take, so this one ends.
         self.collect_notices();
@@ -398,6 +403,8 @@ impl Controller {
                 // The new values took effect at once (for CLAP, `params.h`): a value set before and not yet taken is
                 // older.
                 self.inner.sender.new_epoch();
+                let applied = self.inner.sender.applied();
+                applied.advance_all(applied.draw());
             }
         }
     }
@@ -409,11 +416,22 @@ impl Controller {
         self.keep_edits(edits);
     }
 
+    /// The turn of an edit read now.
+    fn edit_turn(&self) -> u64 {
+        match self.inner.heard {
+            // In a plugin server, during a call: the edit was made before the client asked for
+            // anything the server has not heard of.
+            Some(turn) if self.inner.is_in_call => turn.saturating_add(STEP / 2),
+            _ => self.inner.sender.applied().draw(),
+        }
+    }
+
     /// [`collect_edits`](Self::collect_edits) for what is read already.
     pub(crate) fn keep_edits(&mut self, edits: Edits) {
         for (id, value) in edits.values {
             if let Some(slot) = self.inner.sender.slot(id) {
-                self.inner.sender.store(slot, value);
+                let turn = self.edit_turn();
+                self.inner.sender.store_edit(slot, value, turn);
             }
         }
         for (id, value) in edits.taken {
