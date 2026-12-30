@@ -708,6 +708,9 @@ impl Controller {
     /// changed, such as when a preset is loaded in the plugin's window, and after
     /// [`Report::Lost`](crate::Report::Lost).
     ///
+    /// A reading that fails is reported too, with its error, unless the report that the server
+    /// ended came first.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Gone`] if the server has ended.
@@ -721,7 +724,7 @@ impl Controller {
     /// while let Some(report) = reports.try_next() {
     ///     if let Report::ValuesRead { at, values } = report {
     ///         assert!(at >= asked);
-    ///         println!("{values:?}");
+    ///         println!("{:?}", values?);
     ///     }
     /// }
     /// # Ok(())
@@ -733,11 +736,7 @@ impl Controller {
         let before = self.values.lock_table().pending_with_replacement_counts();
         let values = Arc::clone(&self.values);
         let reports = Arc::clone(&self.reports);
-        let answered = move |answer: Result<Answer, Error>| {
-            let mut read = match answer? {
-                Answer::Values(read) => read,
-                _ => Vec::new(),
-            };
+        let merged = move |mut read: Vec<(ParamId, Normalized)>| {
             let set = values.lock_table();
             // Not those the plugin has replaced meanwhile: a notice before this answer said so.
             let before = before
@@ -747,7 +746,13 @@ impl Controller {
                 .collect();
             merge_values(&mut read, before);
             merge_values(&mut read, set.pending());
-            drop(set);
+            read
+        };
+        let answered = move |answer: Result<Answer, Error>| {
+            let read = answer.and_then(|answer| match answer {
+                Answer::Values(read) => Ok(merged(read)),
+                _ => Err(another("read_values")),
+            });
             reports.push(Report::ValuesRead {
                 at: mark,
                 values: read,

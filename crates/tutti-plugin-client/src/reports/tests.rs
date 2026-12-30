@@ -1,4 +1,5 @@
 use super::*;
+use tutti_plugin_types::ErrorKind;
 
 fn value(id: u32, of: f64) -> Report {
     Report::Notice(Notice::Edit {
@@ -66,7 +67,7 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
         queue.push(Report::ValuesTaken(ValueMark(u64::from(step))));
         queue.push(Report::ValuesRead {
             at: ValueMark(u64::from(step)),
-            values: Vec::new(),
+            values: Ok(Vec::new()),
         });
     }
     let why = tutti_plugin_types::RestartReasons::LATENCY;
@@ -87,6 +88,28 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
     // The last value, whose gesture's markers were dropped.
     assert!(reports.contains(&value(1, 0.99)), "{reports:?}");
     assert_eq!(reports.last(), Some(&Report::Ended(exit())));
+}
+
+#[test]
+fn a_reading_that_failed_keeps_the_last_values_read() {
+    let queue = ReportQueue::default();
+    let reading = |at, values| Report::ValuesRead {
+        at: ValueMark(at),
+        values,
+    };
+    let failed = || Err(tutti_plugin_types::Error::new(ErrorKind::Gone, "gone"));
+    queue.push(reading(1, Ok(Vec::new())));
+    queue.push(reading(2, failed()));
+    queue.push(reading(3, failed()));
+    assert_eq!(
+        all(&queue),
+        [reading(1, Ok(Vec::new())), reading(3, failed())]
+    );
+
+    queue.push(reading(4, Ok(Vec::new())));
+    queue.push(reading(5, failed()));
+    queue.push(reading(6, Ok(Vec::new())));
+    assert_eq!(all(&queue), [reading(6, Ok(Vec::new()))]);
 }
 
 /// A loss is counted after what it cut, not where an earlier one is counted.

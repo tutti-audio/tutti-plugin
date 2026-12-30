@@ -68,7 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Report::Notice(Notice::ParamsChanged { values: true, .. }) | Report::Lost(_) => {
                     controller.read_values()?;
                 }
-                Report::ValuesRead { values, .. } => println!("{} values", values.len()),
+                Report::ValuesRead { values, .. } => println!("{} values", values?.len()),
                 Report::Ended(exit) => return Err(format!("the server ended: {exit:?}").into()),
                 other => println!("{other:?}"),
             }

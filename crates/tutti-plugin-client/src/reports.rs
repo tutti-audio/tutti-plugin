@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use futures_core::Stream;
-use tutti_plugin_types::{EditKind, Notice, Notices, ParamId};
+use tutti_plugin_types::{EditKind, Error, Notice, Notices, ParamId};
 use tutti_rt_notify::Notifier;
 use tutti_units::{Losses, Normalized, Samples, Tail};
 
@@ -38,20 +38,26 @@ pub struct ValueMark(pub(crate) u64);
 /// One thing a server says of a plugin.
 ///
 /// See [`Reports`].
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Two readings that failed are equal if they failed with the same [kind](Error::kind) and message.
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Report {
     /// What the plugin reports.
     Notice(Notice),
-    /// The answer to [`Controller::read_values`](crate::Controller::read_values): the values the
-    /// plugin had, with those still on their way to it in their place.
+    /// The answer to [`Controller::read_values`](crate::Controller::read_values).
     ///
-    /// Of several you have not taken, only the last comes.
+    /// Of several you have not taken, a reading with values replaces all before it. One that failed
+    /// replaces only others that failed.
     ValuesRead {
         /// What `read_values` returned.
         at: ValueMark,
-        /// Each parameter that could be read, and its value.
-        values: Vec<(ParamId, Normalized)>,
+        /// Each parameter that could be read and its value, with those still on their way to the
+        /// plugin in their place. Or why the values were not read, which is [`ErrorKind::Gone`] if
+        /// the server ended first.
+        ///
+        /// [`ErrorKind::Gone`]: crate::ErrorKind::Gone
+        values: Result<Vec<(ParamId, Normalized)>, Error>,
     },
     /// The plugin has every value given up to this mark, but those a restore asked for since has
     /// dropped. What it reported before it had them came before this.
@@ -62,6 +68,32 @@ pub enum Report {
     Lost(Losses),
     /// The server ended. Nothing follows.
     Ended(Exit),
+}
+
+impl PartialEq for Report {
+    fn eq(&self, other: &Report) -> bool {
+        match (self, other) {
+            (Report::Notice(a), Report::Notice(b)) => a == b,
+            (
+                Report::ValuesRead { at, values },
+                Report::ValuesRead {
+                    at: other_at,
+                    values: other_values,
+                },
+            ) => {
+                let is_same = match (values, other_values) {
+                    (Ok(a), Ok(b)) => a == b,
+                    (Err(a), Err(b)) => a.kind() == b.kind() && a.reason() == b.reason(),
+                    _ => false,
+                };
+                at == other_at && is_same
+            }
+            (Report::ValuesTaken(a), Report::ValuesTaken(b)) => a == b,
+            (Report::Lost(a), Report::Lost(b)) => a == b,
+            (Report::Ended(a), Report::Ended(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 /// How a server ended.
@@ -207,14 +239,6 @@ impl QueuedReports {
         removed
     }
 
-    /// Removes the report `is_old` finds, which `new` replaces at the end.
-    fn append_replacing(&mut self, is_old: impl Fn(&Report) -> bool, new: Report) {
-        if let Some(at) = self.reports.iter().rposition(|(_, old)| is_old(old)) {
-            self.remove(at);
-        }
-        self.append(new);
-    }
-
     fn push(&mut self, report: Report) {
         match report {
             Report::Notice(notice) => self.push_notice(notice),
@@ -223,8 +247,18 @@ impl QueuedReports {
                 Some((_, Report::ValuesTaken(last))) => *last = mark.max(*last),
                 _ => self.append(Report::ValuesTaken(mark)),
             },
-            Report::ValuesRead { .. } => {
-                self.append_replacing(|old| matches!(old, Report::ValuesRead { .. }), report)
+            Report::ValuesRead { ref values, .. } => {
+                // A failure keeps the last values that were read.
+                let is_failure = values.is_err();
+                let is_replaced = |(_, old): &(u64, Report)| match old {
+                    Report::ValuesRead { values, .. } => !is_failure || values.is_err(),
+                    _ => false,
+                };
+                // Twice at most: values may have a failure behind them.
+                while let Some(at) = self.reports.iter().rposition(is_replaced) {
+                    self.remove(at);
+                }
+                self.append(report);
             }
             Report::Lost(lost) => self.add_loss_report(lost),
             Report::Ended(_) => self.append(report),
