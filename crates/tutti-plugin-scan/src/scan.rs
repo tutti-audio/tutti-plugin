@@ -105,6 +105,8 @@ pub struct Scan<'a> {
     unsaved_results: Vec<Pending>,
     skipped: Vec<Skipped>,
     remaining: usize,
+    /// The waker of the last task that polled: a wait that blocks takes its place.
+    task: Option<Waker>,
 }
 
 /// How far a scan has got.
@@ -195,6 +197,7 @@ impl<'a> Scan<'a> {
             unsaved_results: Vec::new(),
             skipped: Vec::new(),
             remaining: 0,
+            task: None,
         }
     }
 
@@ -219,6 +222,9 @@ impl<'a> Scan<'a> {
     /// Waits for the next step, or returns `None` when the scan has ended. It blocks, so call it
     /// on another thread than the one that draws your user interface.
     ///
+    /// A task that polled the scan is woken when this returns, so that it polls again: the wait
+    /// took its place.
+    ///
     /// # Examples
     ///
     /// Saving after each step, before the next is asked for:
@@ -235,16 +241,25 @@ impl<'a> Scan<'a> {
         let waker = Waker::from(Arc::new(UnparkThread(thread::current())));
         loop {
             if let Poll::Ready(step) = self.poll_step(Some(&waker)) {
+                self.wake_task();
                 return step;
             }
             thread::park();
         }
     }
 
+    /// Has a task that polled do so again: a wait that blocked took its place.
+    fn wake_task(&self) {
+        if let Some(task) = &self.task {
+            task.wake_by_ref();
+        }
+    }
+
     /// Waits up to `timeout` for the next step.
     ///
     /// It blocks the thread, as [`wait_next`](Self::wait_next) does. Use it when your app has
-    /// something else to do while no step comes, such as drawing progress.
+    /// something else to do while no step comes, such as drawing progress. As `wait_next` does, it
+    /// wakes a task that polled the scan when it returns.
     ///
     /// # Errors
     ///
@@ -278,10 +293,14 @@ impl<'a> Scan<'a> {
         let deadline = Instant::now().checked_add(timeout);
         loop {
             if let Poll::Ready(step) = self.poll_step(Some(&waker)) {
+                self.wake_task();
                 return step.ok_or(RecvTimeoutError::Disconnected);
             }
             match deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())) {
-                Some(Duration::ZERO) => return Err(RecvTimeoutError::Timeout),
+                Some(Duration::ZERO) => {
+                    self.wake_task();
+                    return Err(RecvTimeoutError::Timeout);
+                }
                 Some(left) => thread::park_timeout(left),
                 None => thread::park(),
             }
@@ -490,6 +509,10 @@ impl Stream for Scan<'_> {
     type Item = Scanned;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Scanned>> {
+        match &mut self.task {
+            Some(task) => task.clone_from(cx.waker()),
+            none => *none = Some(cx.waker().clone()),
+        }
         self.poll_step(Some(cx.waker()))
     }
 }
