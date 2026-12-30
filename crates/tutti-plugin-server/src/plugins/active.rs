@@ -191,6 +191,13 @@ impl Active {
         self.controller.as_mut().ok_or_else(|| closed("controller"))
     }
 
+    /// Whether something newer than the edit of `id` has been given the plugin.
+    pub(super) fn is_edit_replaced(&self, id: ParamId) -> bool {
+        self.controller
+            .as_ref()
+            .is_some_and(|controller| controller.is_edit_replaced(id))
+    }
+
     /// The notices, and the controller's counts when they have changed.
     pub(super) fn take_notices_and_counts(&mut self) -> (Vec<Notice>, Option<ControllerCounts>) {
         let Some(controller) = &mut self.controller else {

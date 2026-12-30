@@ -1344,3 +1344,33 @@ fn a_value_of_a_block_a_restore_did_not_wait_for_is_the_one_read() {
     assert_eq!(get(active.controller.value(GAIN)).get(), plays);
     assert_eq!(active.read_of(GAIN), plays);
 }
+
+/// A change in the plugin's window whose notice the app has not taken, then a push that a block
+/// ran: a new activation has the pushed value, not the window's.
+#[test]
+fn an_edit_replaced_by_a_push_does_not_return_at_activation() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+    get(active.controller.set_track(&TrackInfo::default()));
+    active.push_and_run(Some((GAIN, value(0.75))));
+    let Active {
+        controller,
+        processor,
+        mut reports,
+        ..
+    } = active;
+    let layout = controller.activation().layout().clone();
+    let plugin = get(controller.deactivate(processor)).plugin;
+    let setup = Setup::new(
+        SampleRate::HZ_44100,
+        MaxBlock::new(Samples::new(64)).expect("a block size"),
+        layout,
+    );
+    let (mut controller, _processor) = get(plugin.activate::<f32>(setup));
+    assert_eq!(get(controller.value(GAIN)), value(0.75));
+    assert_eq!(controller.pending(), []);
+    while reports.try_next().is_some() {}
+}

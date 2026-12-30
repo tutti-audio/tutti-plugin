@@ -204,6 +204,18 @@ impl Controller {
         Ok(())
     }
 
+    /// Whether the plugin has been given something newer than the last edit of the parameter `id`,
+    /// for a plugin server, which then gives a new activation the plugin's own value.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_edit_replaced(&self, id: ParamId) -> bool {
+        let sender = &self.inner.sender;
+        sender.slot(id).is_some_and(|slot| {
+            let edited = sender.turn_edited(slot);
+            edited > 0 && sender.turn_table().turn_of(slot) > edited
+        })
+    }
+
     /// The turn of the value the processor is to have of the parameter `id`: the last set or
     /// edited, for an activation's answer.
     #[doc(hidden)]

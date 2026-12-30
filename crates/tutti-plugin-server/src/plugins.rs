@@ -439,11 +439,18 @@ impl Plugins {
             state: State::Active(active),
             window,
             ara,
-            edits,
+            mut edits,
         }) = self.plugins.remove(&id)
         else {
             return;
         };
+        // An edit that something newer has replaced is not given again to the next activation: the
+        // plugin's own value is.
+        for (&param, value) in &mut edits {
+            if active.is_edit_replaced(param) {
+                *value = None;
+            }
+        }
         let Some(ended) = active.finish() else {
             return;
         };
