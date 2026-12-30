@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A value is pending until the plugin has it, parameter by parameter: one that went with a block
+  is no longer pending while others wait for room.
+- A pushed change outlasts an older value of its parameter that the block had no room for, or for
+  which there was no queue: that value is no longer given by a later block. So does a value the
+  plugin writes itself.
+- A value set while a block runs is kept when that block also had a change pushed for its
+  parameter.
+- A restore and a preset wait for the block that runs, up to two seconds. If they go on without it
+  and it ends later, `take_notices` says the values changed.
 - `Plugin` and `Controller` have `vendor` and `version`, the plugin's own, `None` when it gives none
   or a blank one.
 - An Audio Unit is given nothing of a Data Entry LSB sent with no parameter selected, and it is now
