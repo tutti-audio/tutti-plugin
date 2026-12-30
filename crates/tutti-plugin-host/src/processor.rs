@@ -151,6 +151,18 @@ impl<F: Float> Processor<F> {
         self.state.turn_table = turn_table.clone();
     }
 
+    /// A plugin server's client sent with a block the value of the act of `turn` for a parameter
+    /// the plugin takes on its main thread alone. The server gives it there, from the same
+    /// request the client sent before this block, so the block's answer leaves it pending no
+    /// longer.
+    #[doc(hidden)]
+    pub fn given_by_the_main_thread(&mut self, id: ParamId, turn: u64) {
+        let params = &self.accepts().params;
+        if let Ok(slot) = params.binary_search_by_key(&id, |p| p.id) {
+            self.state.turn_table.advance(slot, turn);
+        }
+    }
+
     /// The next block's pushed changes are the act of `turn`, which a plugin server's client drew.
     #[doc(hidden)]
     pub fn pushed_at(&mut self, turn: u64) {

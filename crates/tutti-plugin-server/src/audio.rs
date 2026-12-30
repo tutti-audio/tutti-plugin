@@ -452,9 +452,12 @@ impl<F: Float> BlockRunner<F> {
         let mut get = Get::new(&request[..len.min(request.len())]);
         let header = Header::get(&mut get).ok_or(BlockFailure::Request)?;
         apply_request_values(&mut get, |value, turn| {
-            // The unit already has a value that only its main thread can give it. Another that the plugin does not take
-            // is counted by the processor. One the plugin has something newer than is dropped there.
-            if processor.accepts().check_change(value.id) != Err(PushErrorKind::NotAutomatable) {
+            // Only the main thread can give the unit a value of some parameters, and the client has
+            // asked it to. Another that the plugin does not take is counted by the processor. One
+            // the plugin has something newer than is dropped there.
+            if processor.accepts().check_change(value.id) == Err(PushErrorKind::NotAutomatable) {
+                processor.given_by_the_main_thread(value.id, turn);
+            } else {
                 let _ = processor.set_value_at(value, turn);
             }
         })
