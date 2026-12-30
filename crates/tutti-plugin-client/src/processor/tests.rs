@@ -4,6 +4,7 @@ use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_param::ParamId;
 use tutti_plugin_types::turn_table::TurnTable;
+use tutti_plugin_types::{ParamAccepts, ParamFlags};
 use tutti_units::{Normalized, Velocity};
 
 use super::*;
@@ -462,4 +463,55 @@ fn a_note_of_a_late_block_from_before_a_reset_does_not_come_after_it() {
         })
         .collect();
     assert_eq!(got, [("off", 60), ("on", 61), ("off", 61)]);
+}
+
+/// A block that could not be sent because the server has ended carried its push nowhere.
+#[test]
+fn a_push_of_a_block_not_sent_is_not_pending() {
+    let shape = Shape {
+        max_block: 64,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        events: 4,
+        param_changes: 4,
+        out_events: 4,
+        out_sysex_bytes: 8,
+        out_param_changes: 4,
+        sample: size_of::<f32>(),
+    };
+    let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
+    let (exchange, peer) = Requester::create(slots).expect("an exchange");
+    let server = Responder::open_owned(peer.into(), slots).expect("the other end");
+    let disconnect = exchange.disconnect_handle();
+    let id = ParamId::new(1);
+    let (values, waiting) = values::channel(vec![(id, None)], TurnTable::new(1));
+    let gestures = Arc::new(Gestures::new(waiting.ids()));
+    let mut processor = Processor::<f32>::new(
+        InstanceId(1),
+        exchange,
+        shape,
+        waiting,
+        Accepts {
+            event_inputs: Vec::new(),
+            params: vec![ParamAccepts::new(id, ParamFlags::AUTOMATABLE)],
+            most_params_changed: 4,
+        },
+        gestures,
+        Arc::default(),
+        Arc::new(()),
+        Arc::default(),
+    );
+    disconnect.disconnect();
+    drop(server);
+    let change = ParamChange {
+        id,
+        value: Normalized::MAX,
+    };
+    processor
+        .push_param(Timed::new(Samples::ZERO, change))
+        .expect("pushed");
+    processor
+        .send(Process::new(Samples::new(64)))
+        .expect_err("the server has ended");
+    assert_eq!(values.lock_table().pending(), []);
 }

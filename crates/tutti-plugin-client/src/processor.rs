@@ -799,7 +799,10 @@ impl<F: Float> Processor<F> {
         };
         let seq = match self.exchange.send(&self.request[..len]) {
             Ok(seq) => seq,
-            Err(SendError::Disconnected) => return Err(call.gone_error()),
+            Err(SendError::Disconnected) => {
+                self.values.take_back_pushed(header.pushed_at);
+                return Err(call.gone_error());
+            }
             Err(_) => {
                 self.values.take_back_pushed(header.pushed_at);
                 return Err(ProcessError::new(
