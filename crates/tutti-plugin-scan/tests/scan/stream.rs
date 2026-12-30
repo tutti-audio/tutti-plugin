@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Duration;
@@ -12,7 +13,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tutti_plugin_scan::futures_core::Stream;
 use tutti_plugin_scan::tutti_plugin_db::{Database, FailureKind, Format, Status};
-use tutti_plugin_scan::{Limits, Scan, Scanned, Scanner};
+use tutti_plugin_scan::{CancelHandle, Limits, Scan, Scanned, Scanner};
 
 use crate::tree::{Plugin, Tree, formats, until};
 
@@ -121,6 +122,85 @@ fn dropping_a_scan_leaves_no_child() {
         until("the child", || a_child_runs(&folder));
         drop(scan);
         assert!(!a_child_runs(&folder), "{format}");
+    }
+}
+
+/// A wait with a limit returns without a step while the one file is being opened, and says that the
+/// scan has ended once it has.
+#[test]
+fn a_wait_with_a_limit_tells_no_step_yet_from_no_step_ever() {
+    for format in formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_plugin, scanner) = hanging(&folder, format, Duration::from_secs(600));
+        let cancel = CancelHandle::new();
+        let scanner = scanner.with_cancel(cancel.clone());
+        let mut database = Database::new();
+        let mut scan = scanner.scan(&mut database);
+        assert_eq!(
+            scan.wait_next_timeout(Duration::MAX),
+            Ok(Scanned::Folders { files: 1 })
+        );
+        // The child hangs until its limit, far past this one.
+        assert_eq!(
+            scan.wait_next_timeout(Duration::from_millis(1)),
+            Err(RecvTimeoutError::Timeout)
+        );
+        assert!(!scan.is_finished());
+        cancel.cancel();
+        // The limit only guards a hang.
+        assert_eq!(
+            scan.wait_next_timeout(Duration::from_secs(120)),
+            Err(RecvTimeoutError::Disconnected),
+            "{format}"
+        );
+        assert!(scan.is_finished());
+    }
+}
+
+/// A wait of no time takes the steps that are there, so a loop of them gets the next one.
+#[test]
+fn waits_of_no_time_reach_the_next_step() {
+    for format in formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let plugins = folder.path().join("plugins");
+        let _plugin = Tree::new(&plugins).test_plugin(format, "own");
+        let scanner = Scanner::new(CHILD, folder.path().join("state"))
+            .unwrap()
+            .with_folder(plugins);
+        let mut database = Database::new();
+        let mut scan = scanner.scan(&mut database);
+        let mut step = None;
+        until("the folders", || {
+            step = scan.wait_next_timeout(Duration::ZERO).ok();
+            step.is_some()
+        });
+        assert_eq!(step, Some(Scanned::Folders { files: 1 }), "{format}");
+    }
+}
+
+/// A wait that blocks takes a polling task's place. When it gives up, the task is woken, and polls
+/// again.
+#[test]
+fn a_task_is_woken_after_a_wait_that_gave_up() {
+    for format in formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_plugin, scanner) = hanging(&folder, format, Duration::from_secs(600));
+        let cancel = CancelHandle::new();
+        let scanner = scanner.with_cancel(cancel.clone());
+        let mut database = Database::new();
+        let mut scan = scanner.scan(&mut database);
+        assert!(matches!(next(&mut scan), Some(Scanned::Folders { .. })));
+        let woken = Arc::new(Woken(AtomicBool::new(false), thread::current()));
+        let waker = Waker::from(Arc::clone(&woken));
+        let polled = Pin::new(&mut scan).poll_next(&mut Context::from_waker(&waker));
+        assert!(polled.is_pending(), "{polled:?}");
+        assert_eq!(
+            scan.wait_next_timeout(Duration::from_millis(1)),
+            Err(RecvTimeoutError::Timeout)
+        );
+        assert!(woken.0.load(Ordering::Acquire), "{format}");
+        cancel.cancel();
+        assert_eq!(scan.wait_next(), None);
     }
 }
 
