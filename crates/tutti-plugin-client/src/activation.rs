@@ -1008,6 +1008,10 @@ impl Controller {
     /// call until a block or flush sent after the reply has come back, and a [`save`](Self::save)
     /// asked for before the reply is there has them.
     ///
+    /// An Audio Unit has one value for its window and its audio, and the server sets them on it as
+    /// soon as the state is loaded: it plays with them, and no block brings them to it again. A
+    /// flush gives a unit nothing, so for it they are pending until a block has come back.
+    ///
     /// To have no block play the state without its values,
     /// [receive](crate::Processor::recv_deadline) the block that is out, then
     /// [send](crate::Processor::send) and [flush](crate::Processor::flush) none from before this

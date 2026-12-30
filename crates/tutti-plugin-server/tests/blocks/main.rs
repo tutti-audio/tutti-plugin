@@ -789,3 +789,41 @@ fn a_flush_brings_the_mark_of_an_audio_units_value() {
     }
     assert_eq!(get(controller.value(param)), Normalized::MIN);
 }
+
+/// Apple's own delay has the pending value of a restored state, over what the state's bytes hold.
+#[cfg(all(target_os = "macos", feature = "au"))]
+#[test]
+fn an_audio_unit_has_the_pending_value_of_a_restored_state() {
+    use tutti_plugin_client::tutti_plugin_types::Setup;
+    use tutti_plugin_client::tutti_units::SampleRate;
+    use tutti_plugin_db::PluginId;
+
+    let server = server();
+    let id: PluginId = "au:aufx/dely/appl".parse().expect("an id");
+    let (mut unit, _reports) = get(server.load(id, &host()));
+    let ports = get(unit.ports());
+    let setup = Setup::new(
+        SampleRate::HZ_44100,
+        MaxBlock::new(Samples::new(64)).expect("a block size"),
+        Layout::default_for(&ports),
+    );
+    let (mut controller, mut processor) = get(unit.activate::<f32>(setup));
+    let param = controller
+        .check_writable()
+        .into_iter()
+        .find_map(|(id, can)| can.is_ok().then_some(id))
+        .expect("a writable parameter");
+
+    // A state whose bytes hold the one end of the range and whose pending value is the other.
+    controller.set(param, Normalized::MAX).expect("set");
+    run_block(&mut processor);
+    let mut state = get(controller.save(StatePurpose::Project));
+    state.pending = vec![(param, Normalized::MIN)];
+    let refused = get(controller.restore(&state, StatePurpose::Project));
+    assert!(refused.is_empty(), "{refused:?}");
+
+    run_block(&mut processor);
+    // Nothing is pending, so the answer is the unit's own.
+    assert_eq!(controller.pending(), []);
+    assert_eq!(get(controller.value(param)), Normalized::MIN);
+}

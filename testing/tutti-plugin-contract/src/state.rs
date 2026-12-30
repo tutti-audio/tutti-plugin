@@ -6,15 +6,16 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::hosting::{Controller, Plugin, Processor};
-use tutti_plugin_types::{ErrorKind, Notice, ParamChange, ParamId, State, StatePurpose};
+use tutti_plugin_host::Output;
+use tutti_plugin_types::{Capacity, ErrorKind, Notice, ParamChange, ParamId, State, StatePurpose};
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
 
 use crate::cases::{
     Case, CaseContext, close, controller_transcripts, load, loads, transcripts, trigger_controller,
     trigger_plugin,
 };
-use crate::events::{n, param_changes, run, start, start_with};
-use crate::process::{Audio, block_here, end, layout, main_signal, setup};
+use crate::events::{FRAMES, n, param_changes, run, start, start_with};
+use crate::process::{Audio, block_here, end, layout, main_signal, on_audio_thread, setup};
 use crate::spec::{STATE_VALUES, id, script, trigger};
 use crate::{Format, spec};
 
@@ -23,6 +24,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("a_saved_state_restores_into_a_second_plugin", inactive),
         ("a_saved_state_restores_into_a_second_active_plugin", active),
         ("a_pending_value_is_saved", pending_saved),
+        (
+            "a_restore_gives_the_plugin_its_pending_values",
+            pending_restored,
+        ),
         (
             "pending_values_are_set_after_an_inactive_restore",
             pending_after_activation,
@@ -431,14 +436,49 @@ fn pending_saved(context: &CaseContext<'_>) {
     assert_eq!(pending(&second), waiting);
     assert_value(&mut second, id::GAIN, 0.25);
     run(&mut processor);
-    let sent: Vec<_> = waiting
-        .iter()
-        .map(|&(param, value)| (param, spec::sent(context.format, param, value)))
-        .collect();
+    // An Audio Unit was set by the restore, in a server too, so its block is given nothing.
+    let sent: Vec<_> = match context.format {
+        Format::Au => Vec::new(),
+        Format::Clap | Format::Vst3 => waiting
+            .iter()
+            .map(|&(param, value)| (param, spec::sent(context.format, param, value)))
+            .collect(),
+    };
     assert_eq!(given(&mut second), sent);
     assert_eq!(pending(&second), []);
     end(first, first_processor);
     end(second, processor);
+}
+
+/// The plugin gets the pending value of a restored state over what the state's own bytes hold: the first block plays
+/// it, and the plugin saves it.
+fn pending_restored(context: &CaseContext<'_>) {
+    let mut values = STATE_VALUES;
+    values[id::GAIN as usize] = DEFAULT_GAIN;
+    let mut state = State::new(bytes(context.format, blob(script::LEVEL, values)));
+    state.pending = pairs(&[(id::GAIN, 0.25)]);
+    let (mut controller, mut processor) = start(context, 0);
+    restore(&mut controller, &state);
+    if context.format == Format::Au {
+        // The unit has it before any block.
+        let saved = controller.save(StatePurpose::Project).expect("a save");
+        assert_eq!(has(context.format, &saved).1[id::GAIN as usize], 0.25);
+        // A flush gives a unit nothing, so a server still lists the value: only a block ends that.
+        let mut out = Output::new(&Capacity::default());
+        on_audio_thread(|| processor.flush(&mut out)).expect("a flush");
+        let listed = match context.sets_at_the_call() {
+            true => Vec::new(),
+            false => vec![(id::GAIN, 0.25)],
+        };
+        assert_eq!(pending(&controller), listed);
+    }
+    assert_eq!(run(&mut processor), vec![-9.0; FRAMES]);
+    assert_eq!(pending(&controller), []);
+    assert_value(&mut controller, id::GAIN, 0.25);
+    let saved = controller.save(StatePurpose::Project).expect("a save");
+    assert_eq!(has(context.format, &saved).1[id::GAIN as usize], 0.25);
+    assert_eq!(saved.pending, []);
+    end(controller, processor);
 }
 
 fn pending_after_activation(context: &CaseContext<'_>) {

@@ -27,7 +27,7 @@ use crate::process::{Audio, block, end, layout, main_signal, on_audio_thread, se
 use crate::spec::trigger;
 use crate::{Format, spec};
 
-const FRAMES: usize = 64;
+pub(crate) const FRAMES: usize = 64;
 
 /// The cases of the events.
 pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
