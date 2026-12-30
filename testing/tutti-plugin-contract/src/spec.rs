@@ -658,6 +658,7 @@ pub mod trigger {
     pub const EDIT_AGAIN: u8 = 27;
     /// `Gain` is performed at 0.125 with no gesture.
     pub const EDIT_LONE: u8 = 28;
+    pub const EDIT_AT_SET: u8 = 122;
     /// Two gestures on `Gain`, at 0.25 and at 0.5.
     pub const EDIT_TWICE: u8 = 29;
     /// `Tone`'s gesture begins, then `Gain`'s; `Tone` is performed at 0.25 and `Gain` at 0.75; `Gain`'s ends first.

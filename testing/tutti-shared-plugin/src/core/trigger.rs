@@ -164,6 +164,7 @@
 //! | [`EDIT_AT_TRACK`] | when told the track, after 20 ms: as [`EDIT_LONE`] (VST 3) |
 //! | [`EDIT_AT_FLUSH`] | CLAP asks for a flush, and each flush of no events gives [`EDIT_GESTURE`]; VST 3 as [`EDIT_GESTURE`] |
 //! | [`EDIT_THEN_VALUES`] | as [`EDIT_LONE`] (CLAP: from a flush it asks for); when told the track, as [`VALUES_AT_TRACK`] |
+//! | [`EDIT_AT_SET`] | when the host sets `Script` on a running plugin: as [`EDIT_LONE`] (VST 3's `setParamNormalized`, the Audio Unit's parameter) |
 
 use super::spec::{GAIN, HIDDEN, METER, TONE};
 
@@ -322,7 +323,7 @@ pub(crate) fn edits(told: u8) -> &'static [Edit] {
         EDIT_OPEN => &[Begin(GAIN), Value(GAIN, 0.75)],
         EDIT_END => &[End(GAIN)],
         EDIT_AGAIN => &[End(GAIN), Begin(GAIN), Value(GAIN, 0.125)],
-        EDIT_LONE | EDIT_THEN_VALUES => &[Value(GAIN, 0.125)],
+        EDIT_LONE | EDIT_THEN_VALUES | EDIT_AT_SET => &[Value(GAIN, 0.125)],
         EDIT_TWICE => &[
             Begin(GAIN),
             Value(GAIN, 0.25),
@@ -381,6 +382,7 @@ pub(crate) const EDIT_AT_FLUSH: u8 = 100;
 pub(crate) const VALUES_AT_TRACK: u8 = 101;
 pub(crate) const EDIT_AT_TRACK: u8 = 102;
 pub(crate) const EDIT_THEN_VALUES: u8 = 115;
+pub(crate) const EDIT_AT_SET: u8 = 122;
 
 /// More commands than either binding's queue holds.
 pub(crate) const FLOOD_COMMANDS: u32 = 300;

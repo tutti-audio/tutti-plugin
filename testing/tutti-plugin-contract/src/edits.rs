@@ -65,6 +65,7 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 "an_edited_value_reaches_the_processor",
                 reaches_the_processor,
             ),
+            ("an_edit_made_while_it_plays_is_delivered", while_it_plays),
             (
                 "an_edit_of_a_read_only_parameter_is_delivered",
                 hidden_and_read_only,
@@ -88,6 +89,7 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 "an_edited_value_reaches_the_processor",
                 reaches_the_processor,
             ),
+            ("an_edit_made_while_it_plays_is_delivered", while_it_plays),
             (
                 "an_edit_of_a_read_only_parameter_is_delivered",
                 hidden_and_read_only,
@@ -292,6 +294,20 @@ fn a_lone_value(context: &CaseContext<'_>) {
         }
         None => assert_eq!(controller.take_notices(), [value(gain, 0.125)]),
     }
+    end(controller, processor);
+}
+
+/// The way of a user's edit: made while the plugin plays, and not while a host loads a state.
+fn while_it_plays(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
+    let gain = id::GAIN;
+    script(&mut controller, trigger::EDIT_AT_SET);
+    run(&mut processor);
+    assert_eq!(controller.take_notices(), [value(gain, 0.125)]);
+    run(&mut processor);
+    assert_eq!(controller.pending(), []);
+    let has = controller.value(ParamId::new(gain)).expect("a value");
+    assert_eq!(has, n(0.125));
     end(controller, processor);
 }
 

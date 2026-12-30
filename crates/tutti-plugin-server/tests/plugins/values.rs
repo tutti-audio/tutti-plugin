@@ -30,7 +30,8 @@ const EDIT_HIDDEN: u8 = 32;
 const VALUES_CHANGED: u8 = 8;
 const VALUES_AT_TRACK: u8 = 101;
 const EDIT_AT_TRACK: u8 = 102;
-const REFUSE_FLUSH: u8 = 47;
+/// The script word with which every block fails.
+const REFUSE_PROCESS: u32 = 1 << 18;
 const EDIT_THEN_VALUES: u8 = 115;
 
 fn value(of: f64) -> Normalized {
@@ -1145,23 +1146,24 @@ fn a_pushed_value_is_pending_until_the_plugin_has_run_its_block() {
 
 /// A pushed change whose block the plugin did not run is not pending: it is lost with the block.
 #[test]
-fn a_pushed_value_of_a_failed_flush_is_not_pending() {
-    let plugin_files = PluginFiles::new();
-    let (_server, mut active) = active(Format::Vst3, &plugin_files);
-    get(active
-        .controller
-        .restore(&telling(REFUSE_FLUSH), StatePurpose::Project));
-    active.push_and_run(None);
-    let change = ParamChange {
-        id: GAIN,
-        value: value(0.75),
-    };
-    active
-        .processor
-        .push_param(Timed::new(Samples::ZERO, change))
-        .expect("pushed");
-    assert!(!active.runs(true), "the flush is refused");
-    assert_eq!(active.controller.pending(), []);
+fn a_pushed_value_of_a_failed_block_is_not_pending() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        get(active
+            .controller
+            .restore(&state(REFUSE_PROCESS, VALUES), StatePurpose::Project));
+        let change = ParamChange {
+            id: GAIN,
+            value: value(0.75),
+        };
+        active
+            .processor
+            .push_param(Timed::new(Samples::ZERO, change))
+            .expect("pushed");
+        assert!(!active.runs(false), "{format}: the block fails");
+        assert_eq!(active.controller.pending(), [], "{format}");
+    }
 }
 
 /// A value the plugin's window gave after one the app set, with no block between, is the one a
