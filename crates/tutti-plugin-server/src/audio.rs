@@ -44,7 +44,9 @@ pub(crate) struct AudioSignals {
     is_stopped: AtomicBool,
     /// The restores the main thread has run in this activation.
     restore_count: AtomicU32,
-    /// The mark of the last values the processor has been given.
+    /// The mark of the last values that have arrived in a request.
+    received_mark: AtomicU64,
+    /// The mark of the last values the processor has given the plugin, all that wait in it included.
     reached_mark: AtomicU64,
     /// When the block it is in began, in nanoseconds after `created_at`, or 0.
     block_start_nanos: AtomicU64,
@@ -60,6 +62,7 @@ impl AudioSignals {
             is_in_block: AtomicBool::new(false),
             is_stopped: AtomicBool::new(false),
             restore_count: AtomicU32::new(0),
+            received_mark: AtomicU64::new(0),
             reached_mark: AtomicU64::new(0),
             block_start_nanos: AtomicU64::new(0),
             created_at: Instant::now(),
@@ -97,7 +100,12 @@ impl AudioSignals {
     pub(crate) fn reset_for_activation(&self) {
         self.is_stopped.store(false, Ordering::Release);
         self.restore_count.store(0, Ordering::Release);
+        self.received_mark.store(0, Ordering::Release);
         self.reached_mark.store(0, Ordering::Release);
+    }
+
+    pub(crate) fn received_mark(&self) -> u64 {
+        self.received_mark.load(Ordering::Acquire)
     }
 
     pub(crate) fn reached_mark(&self) -> u64 {
@@ -303,9 +311,16 @@ fn run_audio_thread<F: SampleWidth>(
             drop(realtime);
             // After the block's notices have gone to the controller, which the main thread sends
             // ahead of the mark.
-            let has_reached_further =
-                signal.reached_mark.fetch_max(answer.mark, Ordering::AcqRel) < answer.mark;
-            wake || has_reached_further
+            // Both are stored, whether or not the first says the mark has gone further.
+            let has_arrived_further = signal
+                .received_mark
+                .fetch_max(answer.received, Ordering::AcqRel)
+                < answer.received;
+            let has_reached_further = signal
+                .reached_mark
+                .fetch_max(answer.reached, Ordering::AcqRel)
+                < answer.reached;
+            wake || has_arrived_further || has_reached_further
         });
         signal.block_start_nanos.store(0, Ordering::Release);
         signal.is_in_block.store(false, Ordering::SeqCst);
@@ -333,14 +348,14 @@ fn priority_refused(e: impl std::error::Error + Send + Sync + 'static) -> Error 
 }
 
 /// Reads a request's values and gives each to `set`. Ones the client took before a restore that has
-/// run since are what the state replaced, and are given to nobody. Returns whether they were given,
-/// which is whether the request's mark counts.
+/// run since are what the state replaced, and are given to nobody. Returns the mark the request's
+/// values have then, or `None` for ones that were dropped.
 fn apply_request_values(
     get: &mut Get<'_>,
     header: &Header,
     restores: u32,
     mut set: impl FnMut(ParamChange),
-) -> Option<bool> {
+) -> Option<Option<u64>> {
     let current = header.restores >= restores;
     for _ in 0..get.count()? {
         let value = block::get_value(get)?;
@@ -348,7 +363,7 @@ fn apply_request_values(
             set(value);
         }
     }
-    Some(current)
+    Some(current.then_some(header.mark))
 }
 
 /// Why a request failed.
@@ -385,8 +400,10 @@ struct BlockAnswer {
     frames: usize,
     /// A gesture began or ended in it.
     has_gesture: bool,
-    /// The mark of the request's values, once the plugin has them, or 0.
-    mark: u64,
+    /// The mark of the request's values, or 0 for ones that were dropped.
+    received: u64,
+    /// The same once the processor has nothing waiting, or 0.
+    reached: u64,
 }
 
 impl<F: Float> BlockRunner<F> {
@@ -423,9 +440,14 @@ impl<F: Float> BlockRunner<F> {
             len: put.written().unwrap_or(0),
             frames,
             has_gesture,
+            received: mark,
             // While a value waits for room, or a block failed with it, the plugin does not have
             // all that the mark stands for. A later request carries a mark at least as great.
-            mark: if head.settled { mark } else { 0 },
+            reached: if self.processor.has_pending_values() {
+                0
+            } else {
+                mark
+            },
         }
     }
 
@@ -449,7 +471,7 @@ impl<F: Float> BlockRunner<F> {
         out.clear();
         let mut get = Get::new(&request[..len.min(request.len())]);
         let header = Header::get(&mut get).ok_or(BlockFailure::Request)?;
-        let is_current = apply_request_values(&mut get, &header, restores, |value| {
+        let taken = apply_request_values(&mut get, &header, restores, |value| {
             // The unit already has a value that only its main thread can give it. Another that the plugin does not take
             // is counted by the processor.
             if processor.accepts().check_change(value.id) != Err(PushErrorKind::NotAutomatable) {
@@ -457,9 +479,7 @@ impl<F: Float> BlockRunner<F> {
             }
         })
         .ok_or(BlockFailure::Request)?;
-        if is_current {
-            *mark = header.mark;
-        }
+        *mark = taken.unwrap_or(0);
         let reset = match header.reset {
             true => processor.reset().map_err(BlockFailure::Reset),
             false => Ok(()),

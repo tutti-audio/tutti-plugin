@@ -45,6 +45,9 @@ pub(super) struct Active {
     sent_counts: ControllerCounts,
     /// Whether the controller is told each value beside the processor (VST 3 and Audio Units).
     takes_values_at_once: bool,
+    /// An Audio Unit: it has a value once the main thread has set it. Its processor keeps one for
+    /// the next block, which is when it is heard, and a flush gives it nothing.
+    has_values_from_the_call: bool,
     /// The mark of the last values the controller was told.
     pub(super) controller_mark: u64,
     sent_mark: u64,
@@ -119,6 +122,7 @@ pub(super) fn activate<F: SampleWidth>(
         }
     };
     let takes_values_at_once = matches!(controller.plugin_id().format(), Format::Vst3 | Format::Au);
+    let has_values_from_the_call = controller.plugin_id().format() == Format::Au;
     let answer = Answer::Activated {
         activation: Box::new(controller.activation().clone()),
         params,
@@ -135,6 +139,7 @@ pub(super) fn activate<F: SampleWidth>(
         is_abandoned: false,
         sent_counts: ControllerCounts::default(),
         takes_values_at_once,
+        has_values_from_the_call,
         controller_mark: 0,
         sent_mark: 0,
     };
@@ -164,9 +169,13 @@ impl Active {
     /// The mark the client is now to hear of, if it is further than the last one. Asked before the
     /// notices are taken, so that it goes after all that was reported before it.
     pub(super) fn newly_reached_mark(&mut self, signal: &AudioSignals) -> Option<u64> {
-        let mark = match self.takes_values_at_once {
-            true => signal.reached_mark().min(self.controller_mark),
+        let processor_mark = match self.has_values_from_the_call {
+            true => signal.received_mark(),
             false => signal.reached_mark(),
+        };
+        let mark = match self.takes_values_at_once {
+            true => processor_mark.min(self.controller_mark),
+            false => processor_mark,
         };
         (mark > self.sent_mark).then(|| {
             self.sent_mark = mark;
