@@ -164,7 +164,7 @@
 //! | [`EDIT_AT_TRACK`] | when told the track, after 20 ms: as [`EDIT_LONE`] (VST 3) |
 //! | [`EDIT_AT_FLUSH`] | CLAP asks for a flush, and each flush of no events gives [`EDIT_GESTURE`]; VST 3 as [`EDIT_GESTURE`] |
 //! | [`EDIT_THEN_VALUES`] | as [`EDIT_LONE`] (CLAP: from a flush it asks for); when told the track, as [`VALUES_AT_TRACK`] |
-//! | [`EDIT_AT_SET`] | when the host sets `Script` on a running plugin: as [`EDIT_LONE`] (VST 3's `setParamNormalized`, the Audio Unit's parameter) |
+//! | [`EDIT_AT_SET`] | nothing at a restore; then, each time the host sets `Mode` (VST 3's `setParamNormalized`, the Audio Unit's parameter): as [`EDIT_LONE`] |
 
 use super::spec::{GAIN, HIDDEN, METER, TONE};
 
@@ -370,11 +370,11 @@ pub(crate) fn edits(told: u8) -> &'static [Edit] {
     }
 }
 
-/// Whether `told` is told when the plugin is activated, not when its state is restored.
+/// Whether `told` is told at a time of its own, not when its state is restored.
 pub(crate) fn at_activation(told: u8) -> bool {
     matches!(
         told,
-        AT_ACTIVATION | REMAP_AT_ACTIVATION | EDIT_AT_ACTIVATION
+        AT_ACTIVATION | REMAP_AT_ACTIVATION | EDIT_AT_ACTIVATION | EDIT_AT_SET
     )
 }
 

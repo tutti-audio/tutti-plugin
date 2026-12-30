@@ -355,7 +355,7 @@ impl IEditControllerTrait for Controller {
                     gate::at("set");
                 }
                 self.core.set_normalized(id, value);
-                if id == spec::SCRIPT && self.core.trigger() == trigger::EDIT_AT_SET {
+                if id == spec::MODE && self.core.trigger() == trigger::EDIT_AT_SET {
                     self.tell(trigger::EDIT_AT_SET);
                 }
                 if self.core.trigger() == trigger::EDIT_ECHO && id != spec::SCRIPT {

@@ -483,7 +483,7 @@ impl SharedUnit {
         params::tree(shared, declared, move || {
             if let Some(unit) = unit.load() {
                 let told = unit.core().trigger();
-                if !trigger::at_activation(told) {
+                if !trigger::at_activation(told) || told == trigger::EDIT_AT_SET {
                     unit.tell(told);
                 }
             }

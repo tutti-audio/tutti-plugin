@@ -243,6 +243,11 @@ impl ParamSender {
         self.tell(slot, value, turn, SYNCED);
     }
 
+    /// Forgets the edit the plugin had in `slot`: a load under way is to give it another value.
+    pub(crate) fn forget_edit(&mut self, slot: usize) {
+        self.had[slot] = 0;
+    }
+
     /// The plugin has what the load of `turn` asked for, in place of everything from before it.
     /// An edit it had that is newer, made while it loaded, stands.
     pub(crate) fn mark_load(&mut self, turn: u64) {
@@ -336,6 +341,19 @@ mod tests {
         assert_eq!(sender.applied().turn_of(0), load + STEP / 2);
         sender.mark_load(load + STEP);
         assert_eq!(sender.applied().turn_of(0), load + STEP);
+    }
+
+    /// What the unit told of while it loaded, of a parameter the state has a pending value for,
+    /// marks nothing: the value is pending until a block has run.
+    #[test]
+    fn an_edit_of_a_pending_value_marks_nothing_over_the_load() {
+        let (mut sender, _receiver) = one_param();
+        let load = sender.applied().draw();
+        sender.sync_edit(0, Normalized::MIN, load + STEP / 2);
+        sender.forget_edit(0);
+        sender.mark_load(load);
+        sender.set_at_the_call(0, Normalized::MAX, load + STEP / 2, false);
+        assert_eq!(sender.applied().turn_of(0), load);
     }
 
     /// An edit read late does not take the place of a value set since.

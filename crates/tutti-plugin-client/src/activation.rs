@@ -562,6 +562,10 @@ impl Controller {
     /// may be before you receive it. A value you [push](Processor::push_param) is listed from the
     /// send of its block until the plugin has run it, and not at all if the block fails.
     ///
+    /// An automatable parameter of an Audio Unit is given to it by a block and not by a flush: in
+    /// a server, a value set or restored stays listed until a block has run, though the unit may
+    /// hold it already.
+    ///
     /// For a VST 3 plugin this includes values your user changed in the plugin's window. The values
     /// of a state you have asked to [restore](Self::restore) are included from that call on, except
     /// those the plugin takes no value for. If the restore fails they leave the list, and those from

@@ -301,7 +301,12 @@ fn a_lone_value(context: &CaseContext<'_>) {
 fn while_it_plays(context: &CaseContext<'_>) {
     let (mut controller, mut processor) = start(context, 0);
     let gain = id::GAIN;
-    script(&mut controller, trigger::EDIT_AT_SET);
+    // Restoring the script edits nothing: the set of `Mode` does, with the plugin running.
+    trigger_controller(&mut controller, 0, trigger::EDIT_AT_SET, None);
+    assert_eq!(controller.take_notices(), []);
+    controller
+        .set(ParamId::new(id::MODE), n(1.0 / 3.0))
+        .expect("a value");
     run(&mut processor);
     assert_eq!(controller.take_notices(), [value(gain, 0.125)]);
     run(&mut processor);

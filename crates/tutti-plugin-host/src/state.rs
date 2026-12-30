@@ -204,6 +204,13 @@ impl Controller {
         // What the plugin edited or reported during the load is taken now and not at the next take.
         self.sync_controller();
         // Every parameter's value now comes from the state, whatever the load itself reported.
+        // What the plugin said while it loaded of a value the state has pending is not its
+        // having that one, which is given to it next.
+        for &(id, _) in &state.pending {
+            if let Some(slot) = self.inner.sender.slot(id) {
+                self.inner.sender.forget_edit(slot);
+            }
+        }
         self.inner.sender.mark_load(turn);
         let mut index = 0;
         self.inner.edits.retain(|notice| {
