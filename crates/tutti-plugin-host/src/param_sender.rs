@@ -231,6 +231,12 @@ impl ParamSender {
         is_over
     }
 
+    /// The processor may have something older than what the controller has, and playing it: the
+    /// controller takes whatever the processor says next.
+    pub(crate) fn forget_controller(&mut self) {
+        self.controller.fill(0);
+    }
+
     /// Ends the epoch: nothing set or [synced](Self::sync) before, here or by the processor,
     /// reaches a block or flush that starts after this, and no value is waiting.
     pub(crate) fn new_epoch(&mut self) {

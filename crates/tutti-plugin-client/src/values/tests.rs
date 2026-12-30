@@ -1,3 +1,7 @@
+use std::sync::atomic::Ordering;
+
+use tutti_plugin_types::turn_table::{Cell, Cells};
+
 use super::*;
 
 fn value(value: f64) -> Normalized {
@@ -179,9 +183,11 @@ fn a_save_during_a_restore_has_the_values_it_leaves() {
 /// The counter is in memory the server writes: a turn far from the last one drawn here is not taken.
 #[test]
 fn a_turn_far_from_the_last_is_not_believed() {
-    let (values, _waiting, turn_table) = ends(vec![(ParamId::new(1), None)]);
+    let cells: Arc<Box<[Cell]>> = Arc::new(Box::new([Cell::new(0), Cell::new(0)]));
+    let shared = TurnTable::over(Arc::clone(&cells) as Arc<dyn Cells>);
+    let (values, _waiting) = channel(vec![(ParamId::new(1), None)], shared);
     let first = values.draw();
-    turn_table.start_at(u64::MAX / 2);
+    cells[0].store(u64::MAX / 2, Ordering::Relaxed);
     assert_eq!(values.draw(), first + STEP);
 }
 

@@ -1,6 +1,6 @@
 //! Saving and restoring a plugin's state, inactive and active.
 
-use tutti_plugin_types::turn_table::STEP;
+use tutti_plugin_types::turn_table;
 use tutti_plugin_types::{EditKind, Notice};
 use tutti_plugin_types::{Error, ParamId, State, StatePurpose};
 
@@ -220,7 +220,7 @@ impl Controller {
                 || !matches!(*notice, Notice::Edit { id, kind: EditKind::Value(_) }
                     if state.pending.iter().any(|&(pending, _)| pending == id))
         });
-        let of_the_values = turn.saturating_add(STEP / 2);
+        let of_the_values = turn_table::in_load(turn);
         let refused = state
             .pending
             .iter()

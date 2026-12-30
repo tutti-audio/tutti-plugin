@@ -3,9 +3,10 @@
 use std::num::NonZeroU32;
 use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tutti_plugin_client::Timed;
+use tutti_plugin_client::WaitTimeoutError;
 use tutti_plugin_client::tutti_buffers::{MaxBlock, Planes, PlanesMut};
 use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{
@@ -1239,4 +1240,107 @@ fn a_save_right_after_an_edit_has_the_edited_value() {
     get(active.controller.set_track(&TrackInfo::default()));
     let saved = get(active.controller.save(StatePurpose::Project));
     assert_eq!(saved.pending, [(GAIN, value(0.125))]);
+}
+
+/// A server whose plugin has more parameters than the first table says so before it activates it,
+/// and the plugin sees one activation.
+#[test]
+fn a_table_too_small_is_asked_for_again_before_the_plugin_is_activated() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let server = server();
+        let (mut plugin, _reports) = reported(&server, &plugin_files.shared(format), &host());
+        let ports = get(plugin.ports());
+        let setup = Setup::new(
+            SampleRate::HZ_44100,
+            MaxBlock::new(Samples::new(64)).expect("a block size"),
+            Layout::default_for(&ports),
+        );
+        let (mut controller, _processor) = get(plugin.activate_with_table_room::<f32>(setup, 1));
+        assert!(get(controller.params()).len() > 1, "{format}");
+        let saved = get(controller.save(StatePurpose::Project));
+        let saved = transcript::parse(&saved.component).expect("a transcript");
+        assert_eq!(saved.of(transcript::Kind::Activate).count(), 1, "{format}");
+        let _ = controller.set(GAIN, value(0.75)).expect("set");
+        assert_eq!(get(controller.value(GAIN)), value(0.75), "{format}");
+    }
+}
+
+/// A CLAP value set goes to the server only ahead of a request: a save is one.
+#[test]
+fn a_value_set_with_no_request_after_it_is_what_a_save_has() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+        let saved = get(active.controller.save(StatePurpose::Project));
+        assert_eq!(saved.pending, [(GAIN, value(0.75))], "{format}");
+        active.flush();
+        assert_eq!(active.processors(GAIN), 0.75, "{format}");
+    }
+}
+
+/// A value set just before a call the app gives up on, or during which the server ends, leaves
+/// no two sides apart: the plugin has it when the call ends, and a server that ended has no side
+/// left but the app's, which still lists it.
+#[test]
+fn a_value_set_before_a_call_that_is_given_up_reaches_both_sides() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let gate = Gate::install(format, &plugin_files, "track");
+        let (server, mut active) = active(format, &plugin_files);
+        gate.shut();
+        let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+        let mut told = active.controller.set_track(&TrackInfo::default());
+        gate.wait_for_the_plugin();
+        let given_up = told.wait_timeout(Duration::from_millis(20));
+        assert!(
+            matches!(given_up, Err(WaitTimeoutError::Timeout)),
+            "{format}"
+        );
+        gate.open();
+        get(told);
+        active.push_and_run(None);
+        assert_eq!(get(active.controller.value(GAIN)), value(0.75), "{format}");
+        assert_eq!(active.processors(GAIN), 0.75, "{format}");
+        assert_eq!(active.controller.pending(), [], "{format}");
+
+        gate.shut();
+        let _ = active.controller.set(GAIN, value(0.25)).expect("set");
+        let told = active.controller.set_track(&TrackInfo::default());
+        gate.wait_for_the_plugin();
+        server.killer().kill();
+        assert!(answer(told).is_err(), "{format}");
+        assert_eq!(
+            active.controller.pending(),
+            [(GAIN, value(0.25))],
+            "{format}"
+        );
+    }
+}
+
+/// A restore that goes on without a block that takes more than 2 s: the plugin's audio side can
+/// end with that block's value, and `value` then says so.
+#[test]
+fn a_value_of_a_block_a_restore_did_not_wait_for_is_the_one_read() {
+    let plugin_files = PluginFiles::new();
+    let gate = Gate::install(Format::Vst3, &plugin_files, "block");
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    let _ = active.controller.set(GAIN, value(0.25)).expect("set");
+    active.push_and_run(None);
+    let state = get(active.controller.save(StatePurpose::Project));
+    let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+    gate.shut();
+    active.send_silence();
+    gate.wait_for_the_plugin();
+    get(active.controller.restore(&state, StatePurpose::Project));
+    gate.open();
+    active.receive();
+    active.push_and_run(None);
+    active.until(|report| {
+        matches!(report, Report::Notice(Notice::ParamsChanged { .. })).then_some(())
+    });
+    let plays = active.processors(GAIN);
+    assert_eq!(get(active.controller.value(GAIN)).get(), plays);
+    assert_eq!(active.read_of(GAIN), plays);
 }

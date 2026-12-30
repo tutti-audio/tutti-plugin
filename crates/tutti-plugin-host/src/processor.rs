@@ -292,6 +292,8 @@ impl<F: Float> Processor<F> {
     /// - A value from [`Controller::set`](crate::Controller::set) arrives at the start of the
     ///   block. If you also push a change at offset 0, the pushed one wins.
     /// - [`flush`](Self::flush) does not deliver pushed changes; they stay for the next block.
+    /// - A change in a VST 3 plugin's window is ordered when the controller reads it, so it wins
+    ///   over a value pushed between the change and that read.
     /// - [`Controller::value`](crate::Controller::value) returns a pushed value once the plugin
     ///   reports it. For a VST 3 plugin that is after the block and the next
     ///   [`Controller::take_notices`](crate::Controller::take_notices).

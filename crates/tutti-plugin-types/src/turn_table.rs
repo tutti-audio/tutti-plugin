@@ -22,10 +22,33 @@ use std::sync::atomic::{AtomicU64, Ordering, fence};
 /// The atomic a cell of the table is.
 pub type Cell = AtomicU64;
 
-/// The space between two turns. The numbers between are free for what has no turn of its own: the
-/// values of a loaded state come two after the state, an edit replaces what is up to one before it,
-/// and what a plugin says during a call comes three after the newest thing it can know of.
+/// The space between two turns. An act draws the first of its step; the three after it are for
+/// what has no turn of its own:
+///
+/// | turn | whose |
+/// |---|---|
+/// | +0 | a turn drawn: a set, a push, a restore or preset load, and what the plugin says between calls |
+/// | +1 | nothing's own: what an edit made while a state loaded replaces before the plugin has it |
+/// | +2 | the values set on top of a loaded state, and what the plugin says while it loads |
+/// | +3 | what the plugin says during another call into it |
+///
+/// An edit of the turn `t` marks `t - 1` until the plugin has it, which is the row above it. No
+/// row is free: a fifth kind of thing does not fit, and needs a longer step.
 pub const STEP: u64 = 4;
+
+/// The turn of the values set on top of the state loaded as the act of `load`, and of what the
+/// plugin says while it loads it: after the load, before anything said during a later call.
+#[must_use]
+pub fn in_load(load: u64) -> u64 {
+    load.saturating_add(2)
+}
+
+/// The turn of what a plugin says during a call, the newest thing it can know of being the act of
+/// `newest`: the last of that step, after what a load there gives and before the next act.
+#[must_use]
+pub fn in_call(newest: u64) -> u64 {
+    (newest - newest % STEP).saturating_add(STEP - 1)
+}
 
 /// Where a table lies: the counter's cell first, then one cell per parameter.
 pub trait Cells: Send + Sync {
@@ -74,14 +97,6 @@ impl TurnTable {
     #[must_use]
     pub fn over(cells: Arc<dyn Cells>) -> TurnTable {
         TurnTable { cells }
-    }
-
-    /// Sets the counter and every parameter to `turn`, before the table is shared: no turn drawn
-    /// from it then is older than `turn`.
-    pub fn start_at(&self, turn: u64) {
-        for index in 0..self.cells.count() {
-            self.cells.cell(index).store(turn, Ordering::Release);
-        }
     }
 
     /// How many parameters the table has.
@@ -162,8 +177,6 @@ impl TurnTable {
     }
 }
 
-/// Counts the blocks and flushes of one processor, so that a load can wait for the one that runs.
-/// The count is odd while one does.
 /// The writing end of the last value pushed to a block for one parameter, with the block's turn:
 /// the audio thread's. It neither locks nor waits.
 #[derive(Debug)]
@@ -213,6 +226,8 @@ impl PushedReader {
     }
 }
 
+/// Counts the blocks and flushes of one processor, so that a load can wait for the one that runs.
+/// The count is odd while one does.
 #[derive(Debug, Default)]
 pub struct Blocks {
     count: AtomicU64,
@@ -293,6 +308,20 @@ mod tests {
         assert_eq!(reader.read(), None);
     }
 
+    /// The four places of a step, in their order.
+    #[test]
+    fn a_load_then_a_call_then_the_next_act() {
+        let table = TurnTable::new(1);
+        let act = table.draw();
+        let next = table.draw();
+        assert!(act < in_load(act) - 1);
+        assert!(in_load(act) < in_call(act));
+        assert!(in_load(act) < in_call(in_load(act)));
+        assert!(in_call(act) < next);
+        // What is said after something said in a call stays in its step.
+        assert_eq!(in_call(in_call(act)), in_call(act));
+    }
+
     #[test]
     fn a_slot_the_table_does_not_have_is_left_alone() {
         let table = TurnTable::new(1);
@@ -368,7 +397,7 @@ mod loom_tests {
         });
     }
 
-    /// Whoever sees a turn sees what was done before it was put there.
+    /// A pushed value is read whole, with its own turn, or not at all, also while it is taken back.
     #[test]
     fn a_pushed_value_is_read_with_its_own_turn() {
         loom::model(|| {

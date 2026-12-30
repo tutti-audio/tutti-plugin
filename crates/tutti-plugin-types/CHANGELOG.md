@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The module `turn_table`, hidden from the docs: how the plugin hosts order the values of the
+  parameters. The crate depends on `tutti-rt-seqlock` for it.
 - With `serde`, the crate builds for systems other than unix and Windows, such as
   `wasm32-unknown-unknown`. There a binary format reads a `PresetLocation` saved on unix or Windows
   if its path is text, and writes it as unix does. The saved form on unix and Windows is as before.

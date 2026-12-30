@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 use tutti_param::ParamId;
-use tutti_plugin_types::turn_table::{PushedReader, PushedWriter, STEP, TurnTable, pushed};
+use tutti_plugin_types::turn_table::{self, PushedReader, PushedWriter, STEP, TurnTable, pushed};
 use tutti_plugin_types::{Error, ErrorKind};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::{SeqSlotsReader, SeqSlotsWriter, WriteGuard, WriteGuards, seq_slots};
@@ -121,7 +121,7 @@ struct Load {
 impl Load {
     /// The turn of the values it sets.
     fn turn_of_values(&self) -> u64 {
-        self.turn.saturating_add(STEP / 2)
+        turn_table::in_load(self.turn)
     }
 }
 

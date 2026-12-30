@@ -4,7 +4,7 @@
 //! and turns them into [`Notice`]s. The layer keeps nothing but the flags an activation took and
 //! could not satisfy.
 
-use tutti_plugin_types::turn_table::STEP;
+use tutti_plugin_types::turn_table;
 use tutti_plugin_types::{
     ControlPageId, ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
 };
@@ -325,10 +325,6 @@ impl Controller {
     ///   [`RestartReasons::RELOAD`](crate::RestartReasons::RELOAD).
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        // A block that a load did not wait for may have given the plugin an older value.
-        if self.inner.sender.take_late_block() {
-            self.inner.notices.values = true;
-        }
         crate::reply::drop_abandoned_entries();
         // Asked again from inside the call: left to the next take, so this one ends.
         self.collect_notices();
@@ -387,6 +383,13 @@ impl Controller {
 
     /// [`sync_controller`](Self::sync_controller) for what is collected already.
     fn apply_notices(&mut self) {
+        // A block that a load did not wait for may have given the plugin an older value, over the
+        // state's: the app is told to read the values again, and the controller takes what that
+        // block says it gave.
+        if self.inner.sender.take_late_block() {
+            self.inner.notices.values = true;
+            self.inner.sender.forget_controller();
+        }
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
         self.apply_values_change();
@@ -423,19 +426,17 @@ impl Controller {
     /// The turn of what the plugin says now of the parameter in `slot`: an edit, or a value it
     /// changed by itself.
     fn said_turn(&self, slot: usize) -> u64 {
-        let turn_table = self.inner.sender.turn_table();
+        let table = self.inner.sender.turn_table();
         match self.inner.heard {
-            Some(load) if self.inner.is_loading => load.saturating_add(STEP / 2),
+            Some(load) if self.inner.is_loading => turn_table::in_load(load),
             // In a plugin server, during a call, which may be what made the plugin say it: after
             // all the server has heard and what the plugin had as the call began, and before what
-            // the client asks for from then on, which has a turn of its own, a step further.
+            // the client asks for from then on.
             Some(heard) if self.inner.is_in_call => {
                 let had = self.inner.had_at_call.get(slot).copied().unwrap_or(0);
-                let newest = heard.max(had);
-                // The last turn before the next: after the values of a loaded state, half way.
-                (newest - newest % STEP).saturating_add(STEP - 1)
+                turn_table::in_call(heard.max(had))
             }
-            _ => turn_table.draw(),
+            _ => table.draw(),
         }
     }
 

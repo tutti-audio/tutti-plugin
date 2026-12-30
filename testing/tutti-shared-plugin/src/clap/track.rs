@@ -6,6 +6,7 @@ use crate::core::spec::GAIN;
 use crate::core::trigger;
 use std::ffi::CStr;
 
+use crate::core::gate;
 use clap_sys::ext::track_info::{
     CLAP_EXT_TRACK_INFO, clap_host_track_info, clap_plugin_track_info, clap_track_info,
 };
@@ -71,4 +72,5 @@ pub(super) fn read(instance: &Instance, every_answer: bool) {
         u32::from_be_bytes([color.alpha, color.red, color.green, color.blue]),
         f64::from(info.audio_channel_count),
     );
+    gate::at("track");
 }
