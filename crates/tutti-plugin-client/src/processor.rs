@@ -16,7 +16,6 @@ use tutti_plugin_types::{
     Accepts, Capacity, ErrorKind, Event, InstanceId, OutEvent, Output, ParamChange, ParamId,
     ParamModulation, Process, ProcessError, ProcessStatus, ProcessorCounts, PushError,
 };
-use tutti_rt_seqlock::Generation;
 use tutti_units::{Losses, Samples, Tail};
 
 use crate::gestures::Gestures;
@@ -41,8 +40,6 @@ struct PendingBlock {
     frames: usize,
     /// A wait for it ran out: nothing takes its audio any more.
     is_past_deadline: bool,
-    /// What is applied if the server says the plugin has taken every value.
-    values: Option<Generation>,
     /// It asked the plugin to reset.
     reset: bool,
 }
@@ -398,7 +395,7 @@ impl<F: Float> Processor<F> {
                 reset: self.reset,
                 // Checked to be no longer than the largest block.
                 frames: u32::try_from(block.frames.get()).unwrap_or(u32::MAX),
-                restores: 0,
+                pushed_at: 0,
                 mark: 0,
                 steady_time: block.steady_time,
                 transport: block.transport,
@@ -431,7 +428,7 @@ impl<F: Float> Processor<F> {
             flush: true,
             reset: self.reset,
             frames: 0,
-            restores: 0,
+            pushed_at: 0,
             mark: 0,
             steady_time: None,
             transport: None,
@@ -550,7 +547,7 @@ impl<F: Float> Processor<F> {
                 ));
             }
         };
-        let values = self.take_pending_block();
+        self.take_pending_block();
         // What late answers wrote is older than this one.
         let late_output = &mut self.late_output;
         for (nth, event) in late_output.out.events().enumerate() {
@@ -567,7 +564,7 @@ impl<F: Float> Processor<F> {
         out.add_lost(late_output.out.losses().saturating_sub(late_output.lost));
         late_output.lost = late_output.out.losses();
         late_output.out.clear();
-        let Some((failure, status, rest)) = self.read_reply(len, values, Some(out)) else {
+        let Some((failure, status, rest)) = self.read_reply(len, Some(out)) else {
             return Err(self.unreadable_answer(flush));
         };
         // The server has counted this one.
@@ -629,7 +626,9 @@ impl<F: Float> Processor<F> {
     pub fn has_pending_values(&mut self) -> bool {
         self.values.collect_written();
         !self.has_ended.load(Ordering::Acquire)
-            && (!self.is_every_value_taken || self.values.has_unsent())
+            && (!self.is_every_value_taken
+                || self.values.has_unsent()
+                || self.values.has_server_values())
     }
 
     /// Returns how many blocks, events and values were lost or refused so far, here and in the
@@ -651,14 +650,15 @@ impl<F: Float> Processor<F> {
         }
     }
 
-    /// Forgets the request whose answer is here, and returns what it applied. Every event kept so
+    /// Forgets the request whose answer is here, Every event kept so
     /// far is from before it.
-    fn take_pending_block(&mut self) -> Option<Generation> {
-        let pending_block = self.pending_block.take()?;
+    fn take_pending_block(&mut self) {
+        let Some(pending_block) = self.pending_block.take() else {
+            return;
+        };
         if pending_block.reset {
             self.late_output.events_before_reset = self.late_output.out.events().count();
         }
-        pending_block.values
     }
 
     /// Takes the answer of a request that was given up, if it has arrived: its audio is dropped,
@@ -676,13 +676,13 @@ impl<F: Float> Processor<F> {
                 return Ok(());
             }
         };
-        let values = self.take_pending_block();
+        self.take_pending_block();
         // One that cannot be read says nothing.
-        let _ = self.read_reply(len, values, None);
+        let _ = self.read_reply(len, None);
         Ok(())
     }
 
-    /// Reads the answer of `len` bytes, whose request carried `values`: its events and parameter
+    /// Reads the answer of `len` bytes, its events and parameter
     /// values go into `out`, or, with `None`, are kept for the next one. Returns what failed and
     /// the bytes of the audio; `None` for an answer that cannot be read.
     #[allow(
@@ -692,7 +692,6 @@ impl<F: Float> Processor<F> {
     fn read_reply(
         &mut self,
         len: usize,
-        values: Option<Generation>,
         mut out: Option<&mut Output>,
     ) -> Option<(Option<ProcessError>, Option<ProcessStatus>, &[u8])> {
         let mut get = Get::new(&self.reply[..len.min(self.reply.len())]);
@@ -723,8 +722,8 @@ impl<F: Float> Processor<F> {
             None => late_output.out.add_lost(lost),
         }
         self.is_every_value_taken = head.settled;
-        if let Some(values) = values.filter(|_| head.settled) {
-            self.values.set_applied(values);
+        if self.is_every_value_taken {
+            self.values.confirm_server_values();
         }
         Some((head.failure, head.status, get.rest()))
     }
@@ -755,15 +754,20 @@ impl<F: Float> Processor<F> {
         inputs: &[tutti_buffers::Planes<'_, F>],
     ) -> Result<(), ProcessError> {
         self.values.collect_written();
-        // Of the values just taken, which the server drops if it has run a restore since.
-        header.restores = self.values.restore_count();
+        // Drawn before the values are sent, so that one set from now on is the newer.
+        if !header.flush && self.input.has_changes() {
+            header.pushed_at = self.values.draw();
+            for (id, value) in self.input.changed_params() {
+                self.values.mark_pushed(id, value, header.pushed_at);
+            }
+        }
         let values = self.values.sendable_count(self.shape.param_changes);
         header.mark = self.values.mark_of_request(values);
         let mut put = Put::new(&mut self.request);
         header.put(&mut put);
         put.count(values);
-        for (id, value) in self.values.first_unsent(values) {
-            block::put_value(&mut put, id, value);
+        for (id, value, turn) in self.values.first_unsent(values) {
+            block::put_value(&mut put, id, value, turn);
         }
         if header.flush {
             for _ in 0..3 {
@@ -797,13 +801,13 @@ impl<F: Float> Processor<F> {
         };
         self.mark = header.mark;
         let reset = std::mem::take(&mut self.reset);
+        self.values.mark_sent(values);
         self.is_every_value_taken &= values == 0;
         self.pending_block = Some(PendingBlock {
             seq,
             flush: header.flush,
             frames: usize::try_from(header.frames).unwrap_or(usize::MAX),
             is_past_deadline: false,
-            values: self.values.mark_sent(values),
             reset,
         });
         Ok(())

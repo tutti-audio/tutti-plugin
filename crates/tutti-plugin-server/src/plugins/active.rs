@@ -1,5 +1,6 @@
 //! One activation, from the main thread.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use tutti_ipc_channel::OwnedHandle;
@@ -7,7 +8,7 @@ use tutti_plugin_host::tutti_plugin_db::Format;
 use tutti_plugin_host::{Controller, Plugin};
 use tutti_plugin_types::ParamId;
 use tutti_plugin_types::{ControllerCounts, Error, ErrorKind, InstanceId, Notice, Setup};
-use tutti_plugin_wire::Answer;
+use tutti_plugin_wire::{Answer, table};
 use tutti_units::Normalized;
 
 use crate::audio::{self, AnyProcessor, AudioSignals, AudioThread, SampleWidth};
@@ -68,22 +69,39 @@ pub(super) fn activate<F: SampleWidth>(
     id: InstanceId,
     plugin: Plugin,
     setup: Setup,
-    handles: Vec<OwnedHandle>,
-    edits: &[(ParamId, Option<Normalized>)],
+    mut handles: Vec<OwnedHandle>,
+    (edits, room): (&[(ParamId, Option<Normalized>)], u32),
     signal: &Arc<AudioSignals>,
     workgroup: CurrentWorkgroup,
 ) -> (Option<State>, Result<Answer, Error>) {
-    let responder = match audio::open_responder::<F>(handles, &setup) {
-        Ok(responder) => responder,
+    // The table's handle comes last, after the exchange's.
+    let opened = handles
+        .pop()
+        .ok_or_else(|| Error::new(ErrorKind::Malformed, "activate: no table of parameters"))
+        .and_then(|handle| table::open(handle, room as usize))
+        .and_then(|applied| Ok((applied, audio::open_responder::<F>(handles, &setup)?)));
+    let (applied, responder) = match opened {
+        Ok(opened) => opened,
         Err(error) => return (Some(State::Inactive(plugin)), Err(error)),
     };
-    let (mut controller, processor) = match plugin.activate::<F>(setup.clone()) {
+    let (mut controller, mut processor) = match plugin.activate::<F>(setup.clone()) {
         Ok(halves) => halves,
         Err(failed) => {
             let (plugin, error) = failed.into_parts();
             return (Some(State::Inactive(plugin)), Err(error));
         }
     };
+    let count = controller.check_writable().len();
+    if count > applied.len() {
+        let needed = Answer::NeedsRoom(u32::try_from(count).unwrap_or(u32::MAX));
+        return match controller.deactivate(processor) {
+            Ok(deactivated) => (Some(State::Inactive(deactivated.plugin)), Ok(needed)),
+            Err(failed) => (None, Err(failed.into_parts().1)),
+        };
+    }
+    // Before anything is set, and before the first block.
+    controller.share(&applied);
+    processor.share(&applied);
     for &(param, value) in edits {
         // The processor has not had the edit. Where the plugin has changed its values since, it
         // gets the plugin's own.
@@ -92,11 +110,25 @@ pub(super) fn activate<F: SampleWidth>(
             let _ = controller.set(param, value);
         }
     }
+    // What the plugin edited as it was activated is read now, so that it is among what the
+    // processor has to give it, and newer than the edits above.
+    let set_by = applied.draw();
+    controller.end_call();
+    controller.heard(0);
     signal.reset_for_activation();
     let accepts = Box::new(processor.accepts().clone());
-    // The edits whose values the plugin was given: the client shows no other as pending.
-    let edits = edits.iter().filter(|(_, value)| value.is_some());
-    let edits = edits.map(|&(id, _)| id).collect();
+    // The edits whose values the plugin was given, and those made as it was activated: the client
+    // shows no other as pending.
+    let given = edits.iter().filter(|(_, value)| value.is_some());
+    let given = given.map(|&(id, _)| id);
+    let made_since = controller.pending().into_iter().map(|(id, _)| id);
+    let made_since = made_since.filter(|&id| controller.turn_of_value(id) > set_by);
+    let edits = given
+        .chain(made_since)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| (id, controller.turn_of_value(id)))
+        .collect();
     let name = format!("tp-audio-{}", id.0);
     let params: Vec<_> = controller
         .check_writable()

@@ -563,27 +563,11 @@ fn a_value_written_from_another_thread_during_a_restore_stays() {
     }
 }
 
-/// The recipe of `ParamWrites::stamp`, with a model of one cell: a value the plugin says unasked
-/// goes in with the stamp of the last mark reached, and if it is refused the value is asked for.
-/// The app writes 0.875 while the plugin's user has turned the knob, which the server reports
-/// before it has the app's value: the report is refused, and both sides end with the app's.
+/// The app writes 0.875 while the plugin's user has turned the knob, which the server hears of
+/// after the app's write was made: before it has the value. The app is not told the older edit, and
+/// both sides end with the app's.
 #[test]
-fn an_edit_that_crossed_a_value_is_refused_and_both_sides_agree() {
-    struct Cell {
-        value: f64,
-        /// The number of the drain that last took the app's write.
-        accepted: u32,
-    }
-    impl Cell {
-        fn follow(&mut self, value: f64, stamp: u32) -> bool {
-            let is_followed = self.accepted <= stamp;
-            if is_followed {
-                self.value = value;
-            }
-            is_followed
-        }
-    }
-
+fn an_edit_that_crossed_a_value_is_not_told() {
     let plugin_files = PluginFiles::new();
     let (_server, mut active) = active(Format::Vst3, &plugin_files);
     while active.reports.try_next().is_some() {}
@@ -592,44 +576,44 @@ fn an_edit_that_crossed_a_value_is_refused_and_both_sides_agree() {
     let turned = active
         .controller
         .restore(&telling(EDIT_LONE), StatePurpose::Project);
-    let mut cell = Cell {
-        value: 0.875,
-        accepted: 1,
-    };
     let given = active
         .controller
-        .set_all(&[(GAIN, value(cell.value))])
+        .set_all(&[(GAIN, value(0.875))])
         .expect("set");
     get(turned);
     active.flush();
+    active.until_reached(given);
 
-    let (mut caught_up, mut refused, mut heard) = (0, false, false);
-    active.until(|report| {
-        match report {
-            Report::ValuesTaken(mark) if *mark >= given => caught_up = 1,
+    assert_eq!(active.read_of(GAIN), 0.875);
+    assert_eq!(active.processors(GAIN), 0.875);
+    let told = active.seen.iter().any(|report| {
+        matches!(
+            report,
             Report::Notice(Notice::Edit {
                 id: GAIN,
-                kind: EditKind::Value(said),
-            }) => {
-                heard = true;
-                refused |= !cell.follow(said.get(), caught_up);
-            }
-            _ => {}
-        }
-        (caught_up == 1).then_some(())
+                kind: EditKind::Value(_),
+            })
+        )
     });
-    assert!(
-        heard,
-        "the edit was not said before the mark: {:?}",
-        active.seen
-    );
-    assert!(refused, "the edit was followed: {:?}", active.seen);
+    assert!(!told, "{:?}", active.seen);
+}
 
-    // Asked with the stamp of now.
-    let answer = active.read_of(GAIN);
-    assert!(cell.follow(answer, 1));
-    assert_eq!(cell.value, 0.875);
-    assert_eq!(active.processors(GAIN), 0.875);
+/// A value pushed while a restore is unanswered reaches the plugin after the state, whether its
+/// block ran before the state was loaded or after.
+#[test]
+fn a_value_pushed_during_a_restore_reaches_the_plugin_after_the_state() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        let state = get(active.controller.save(StatePurpose::Project));
+        let restored = active.controller.restore(&state, StatePurpose::Project);
+        active.push_and_run(Some((GAIN, value(0.875))));
+        answer(restored).expect("restored");
+        active.flush();
+        active.flush();
+        assert_eq!(active.processors(GAIN), 0.875, "{format}");
+        assert_eq!(active.read_of(GAIN), 0.875, "{format}");
+    }
 }
 
 /// Restores, values and edits asked for without waiting leave what they would one after the other, in the processor,
@@ -965,4 +949,109 @@ fn an_edit_from_before_a_failed_restore_that_changed_values_does_not_return() {
     assert_eq!(active.controller.pending(), []);
     active.flush();
     assert_eq!(active.processors(GAIN), 0.25);
+}
+
+/// A knob that the plugin's user turns after a restore stands over the values that came with the
+/// state, whether the app has the restore's answer before its next call or not. The report, the
+/// processor, the value, the reading and a save agree.
+#[test]
+fn a_knob_turned_after_a_restore_stands_over_its_values() {
+    for answered_first in [false, true] {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(Format::Vst3, &plugin_files);
+        let mut with_value = telling(EDIT_AT_TRACK);
+        with_value.pending = vec![(GAIN, value(0.5))];
+        let mut restored = Some(
+            active
+                .controller
+                .restore(&with_value, StatePurpose::Project),
+        );
+        if answered_first {
+            let _ = answer(restored.take().expect("asked"));
+        }
+        // The test plugin turns its knob to 0.125 when it is told the track.
+        let turned = active.controller.set_track(&TrackInfo::default());
+        if let Some(restored) = restored {
+            let _ = answer(restored);
+        }
+        let _ = answer(turned);
+        active.flush();
+        active.flush();
+
+        let read = active.read_of(GAIN);
+        let told: Vec<f64> = active
+            .seen
+            .iter()
+            .filter_map(|report| match report {
+                Report::Notice(Notice::Edit {
+                    id: GAIN,
+                    kind: EditKind::Value(told),
+                }) => Some(told.get()),
+                _ => None,
+            })
+            .collect();
+        let shown = get(active.controller.value(GAIN)).get();
+        let processor = active.processors(GAIN);
+        assert_eq!(
+            (told, shown, read, processor),
+            (vec![0.125], 0.125, 0.125, 0.125),
+            "answered first {answered_first}: told, shown, read, the processor"
+        );
+        assert_eq!(active.controller.pending(), [], "{answered_first}");
+    }
+}
+
+/// A value the app sets while a restore is on its way stands over the one the state came with.
+#[test]
+fn a_value_set_during_a_restore_stands_over_its_values() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        let mut with_value = telling(0);
+        with_value.pending = vec![(GAIN, value(0.5))];
+        let restored = active
+            .controller
+            .restore(&with_value, StatePurpose::Project);
+        let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+        let _ = answer(restored);
+        active.flush();
+        active.flush();
+        assert_eq!(
+            (
+                get(active.controller.value(GAIN)).get(),
+                active.read_of(GAIN),
+                active.processors(GAIN)
+            ),
+            (0.75, 0.75, 0.75),
+            "{format}: shown, read, the processor"
+        );
+    }
+}
+
+/// The values of a restored state wait like any other until a block has carried the plugin past
+/// them: in `pending`, in a save and for the processor's side to see.
+#[test]
+fn the_values_of_a_restored_state_wait_for_a_block() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        active.flush();
+        let mut with_value = telling(0);
+        with_value.pending = vec![(GAIN, value(0.25))];
+        let refused = get(active
+            .controller
+            .restore(&with_value, StatePurpose::Project));
+        assert_eq!(refused.len(), 0, "{format}");
+        let waiting = [(GAIN, value(0.25))];
+        assert_eq!(active.controller.pending(), waiting, "{format}");
+        assert!(active.processor.has_pending_values(), "{format}");
+        assert_eq!(get(active.controller.value(GAIN)).get(), 0.25, "{format}");
+        let saved = get(active.controller.save(StatePurpose::Project));
+        assert_eq!(saved.pending, waiting, "{format}");
+
+        active.flush();
+        assert_eq!(active.controller.pending(), [], "{format}");
+        assert!(!active.processor.has_pending_values(), "{format}");
+        assert_eq!(active.processors(GAIN), 0.25, "{format}");
+    }
 }

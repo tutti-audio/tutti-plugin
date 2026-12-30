@@ -14,9 +14,8 @@ pub struct Header {
     /// The plugin is reset first.
     pub reset: bool,
     pub frames: u32,
-    /// The restores the controller had been asked for when the values were taken: the server drops
-    /// the values of a request from before a restore it has run, which the state replaced.
-    pub restores: u32,
+    /// The turn of the changes pushed to this block, or 0 with none.
+    pub pushed_at: u64,
     /// The mark of the values this request and the ones before it carry: the client's count of
     /// the values it has given.
     pub mark: u64,
@@ -44,7 +43,7 @@ impl Header {
             | flag(self.steady_time.is_some(), STEADY)
             | flag(self.transport.is_some(), TRANSPORT));
         put.u32(self.frames);
-        put.u32(self.restores);
+        put.u64(self.pushed_at);
         put.u64(self.mark);
         if let Some(time) = self.steady_time {
             put.u64(time.get());
@@ -61,7 +60,7 @@ impl Header {
             flush: is(FLUSH),
             reset: is(RESET),
             frames: get.u32()?,
-            restores: get.u32()?,
+            pushed_at: get.u64()?,
             mark: get.u64()?,
             steady_time: if is(STEADY) {
                 Some(Frame::new(get.u64()?))

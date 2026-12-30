@@ -445,6 +445,7 @@ impl Plugin {
         let ask = Ask::LoadPreset {
             location: Cow::Owned(location.into()),
             key: key.map(Cow::Borrowed),
+            turn: 0,
         };
         self.connection.ask_for(self.id, ask)
     }
@@ -567,7 +568,7 @@ impl Plugin {
     /// See [`Plugin`]'s [examples](Plugin#examples).
     pub fn restore(&mut self, state: &State, purpose: StatePurpose) -> Reply<()> {
         self.connection
-            .ask_for(self.id, Ask::Restore(Cow::Borrowed(state), purpose))
+            .ask_for(self.id, Ask::Restore(Cow::Borrowed(state), purpose, 0))
     }
 
     /// Returns the plugin's editor, or `None` for a CLAP plugin that has no window for this

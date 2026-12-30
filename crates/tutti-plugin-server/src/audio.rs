@@ -10,7 +10,7 @@
 //! scope: the plugin runs without a pause, and may block.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -42,8 +42,6 @@ pub(crate) struct AudioSignals {
     /// A request is being run.
     is_in_block: AtomicBool,
     is_stopped: AtomicBool,
-    /// The restores the main thread has run in this activation.
-    restore_count: AtomicU32,
     /// The mark of the last values that have arrived in a request.
     received_mark: AtomicU64,
     /// The mark of the last values the processor has given the plugin, all that wait in it included.
@@ -61,7 +59,6 @@ impl AudioSignals {
             is_raised: AtomicBool::new(false),
             is_in_block: AtomicBool::new(false),
             is_stopped: AtomicBool::new(false),
-            restore_count: AtomicU32::new(0),
             received_mark: AtomicU64::new(0),
             reached_mark: AtomicU64::new(0),
             block_start_nanos: AtomicU64::new(0),
@@ -92,14 +89,9 @@ impl AudioSignals {
         self.is_stopped.load(Ordering::Acquire)
     }
 
-    pub(crate) fn count_restore(&self) {
-        self.restore_count.fetch_add(1, Ordering::AcqRel);
-    }
-
     /// An activation begins.
     pub(crate) fn reset_for_activation(&self) {
         self.is_stopped.store(false, Ordering::Release);
-        self.restore_count.store(0, Ordering::Release);
         self.received_mark.store(0, Ordering::Release);
         self.reached_mark.store(0, Ordering::Release);
     }
@@ -302,8 +294,7 @@ fn run_audio_thread<F: SampleWidth>(
         // What the plugin's Objective-C hands out unowned in a block is released with it.
         let wake = crate::os::pool(|| {
             let realtime = is_realtime.then(RealtimeScope::enter);
-            let answer =
-                runner.answer_block(received.len, signal.restore_count.load(Ordering::Acquire));
+            let answer = runner.answer_block(received.len);
             // A client that is gone is found by the next receive.
             let _ = responder.reply(received.seq, &runner.reply[..answer.len]);
             let left = runner.processor.take_for_controller();
@@ -347,23 +338,13 @@ fn priority_refused(e: impl std::error::Error + Send + Sync + 'static) -> Error 
     Error::new(ErrorKind::Refused, "activate: no real-time priority").with_source(e)
 }
 
-/// Reads a request's values and gives each to `set`. Ones the client took before a restore that has
-/// run since are what the state replaced, and are given to nobody. Returns the mark the request's
-/// values have then, or `None` for ones that were dropped.
-fn apply_request_values(
-    get: &mut Get<'_>,
-    header: &Header,
-    restores: u32,
-    mut set: impl FnMut(ParamChange),
-) -> Option<Option<u64>> {
-    let current = header.restores >= restores;
+/// Reads a request's values and gives each, with its turn, to `set`.
+fn apply_request_values(get: &mut Get<'_>, mut set: impl FnMut(ParamChange, u64)) -> Option<()> {
     for _ in 0..get.count()? {
-        let value = block::get_value(get)?;
-        if current {
-            set(value);
-        }
+        let (value, turn) = block::get_value(get)?;
+        set(value, turn);
     }
-    Some(current.then_some(header.mark))
+    Some(())
 }
 
 /// Why a request failed.
@@ -400,7 +381,7 @@ struct BlockAnswer {
     frames: usize,
     /// A gesture began or ended in it.
     has_gesture: bool,
-    /// The mark of the request's values, or 0 for ones that were dropped.
+    /// The mark of the request's values, or 0 for a request that cannot be read.
     received: u64,
     /// The same once the processor has nothing waiting, or 0.
     reached: u64,
@@ -408,9 +389,9 @@ struct BlockAnswer {
 
 impl<F: Float> BlockRunner<F> {
     /// Runs the request of `len` bytes and writes its reply.
-    fn answer_block(&mut self, len: usize, restores: u32) -> BlockAnswer {
+    fn answer_block(&mut self, len: usize) -> BlockAnswer {
         let mut mark = 0;
-        let done = self.process_request(len, restores, &mut mark);
+        let done = self.process_request(len, &mut mark);
         let (frames, status, failed) = match done {
             Ok((frames, status)) => (frames, status, None),
             Err(failed) => (0, None, Some(failed)),
@@ -456,7 +437,6 @@ impl<F: Float> BlockRunner<F> {
     fn process_request(
         &mut self,
         len: usize,
-        restores: u32,
         mark: &mut u64,
     ) -> Result<(usize, Option<ProcessStatus>), BlockFailure> {
         let BlockRunner {
@@ -471,15 +451,18 @@ impl<F: Float> BlockRunner<F> {
         out.clear();
         let mut get = Get::new(&request[..len.min(request.len())]);
         let header = Header::get(&mut get).ok_or(BlockFailure::Request)?;
-        let taken = apply_request_values(&mut get, &header, restores, |value| {
+        apply_request_values(&mut get, |value, turn| {
             // The unit already has a value that only its main thread can give it. Another that the plugin does not take
-            // is counted by the processor.
+            // is counted by the processor. One the plugin has something newer than is dropped there.
             if processor.accepts().check_change(value.id) != Err(PushErrorKind::NotAutomatable) {
-                let _ = processor.set_value(value);
+                let _ = processor.set_value_at(value, turn);
             }
         })
         .ok_or(BlockFailure::Request)?;
-        *mark = taken.unwrap_or(0);
+        *mark = header.mark;
+        if header.pushed_at > 0 {
+            processor.pushed_at(header.pushed_at);
+        }
         let reset = match header.reset {
             true => processor.reset().map_err(BlockFailure::Reset),
             false => Ok(()),

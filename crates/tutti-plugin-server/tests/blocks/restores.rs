@@ -11,6 +11,7 @@ use tutti_param::ParamId;
 use tutti_plugin_db::Format;
 use tutti_plugin_types::{InstanceId, PresetLocation, StatePurpose};
 use tutti_plugin_wire::block::{self, Header, Put, Shape};
+use tutti_plugin_wire::table;
 use tutti_plugin_wire::{
     Answer, Ask, Hello, MAX_MESSAGE, Message, Request, SERVER_FLAG, decode, encode,
 };
@@ -94,22 +95,22 @@ impl Drop for RawClient {
     }
 }
 
-/// A flush that gives `value` to the gain, saying its values were taken after `restores` restores.
-fn flush(exchange: &mut Requester, shape: &Shape, restores: u32, value: Normalized) {
+/// A flush that gives `value` to the gain, as the act of `turn`.
+fn flush(exchange: &mut Requester, shape: &Shape, turn: u64, value: Normalized) {
     let mut request = vec![0; shape.request_len()];
     let header = Header {
         mark: 0,
         flush: true,
         reset: false,
         frames: 0,
-        restores,
+        pushed_at: 0,
         steady_time: None,
         transport: None,
     };
     let mut put = Put::new(&mut request);
     header.put(&mut put);
     put.count(1);
-    block::put_value(&mut put, ParamId::new(GAIN), value);
+    block::put_value(&mut put, ParamId::new(GAIN), value, turn);
     for _ in 0..3 {
         put.count(0);
     }
@@ -124,7 +125,7 @@ fn flush(exchange: &mut Requester, shape: &Shape, restores: u32, value: Normaliz
 /// After what `replace` asks, a request from before it gives the plugin no value, and one from after it does.
 fn older_values_are_given_to_nobody(
     format: Format,
-    replace: impl FnOnce(&mut RawClient) -> Ask<'static>,
+    replace: impl FnOnce(&mut RawClient, u64) -> Ask<'static>,
 ) {
     let plugin_files = PluginFiles::new();
     // The setup of this plugin, read through the client.
@@ -149,41 +150,48 @@ fn older_values_are_given_to_nobody(
         setup,
         wide: false,
         edits: Vec::new(),
+        room: 64,
     };
-    raw_client.ask(activate, peer.into());
+    let (applied, table) = table::create(64).expect("a table");
+    let mut handles: Vec<OwnedHandle> = peer.into();
+    handles.push(table);
+    raw_client.ask(activate, handles);
 
-    let ask = replace(&mut raw_client);
+    let before = applied.draw();
+    let turn = applied.draw();
+    let ask = replace(&mut raw_client, turn);
     raw_client.ask(ask, Vec::new());
     let replaced = raw_client.gain();
     let other = Normalized::new(0.875).expect("in range");
     assert_ne!(replaced, other);
-    flush(&mut exchange, &shape, 0, other);
+    flush(&mut exchange, &shape, before, other);
     assert_eq!(
         raw_client.gain(),
         replaced,
         "taken before the values were replaced"
     );
-    flush(&mut exchange, &shape, 1, other);
+    flush(&mut exchange, &shape, applied.draw(), other);
     assert_eq!(raw_client.gain(), other);
 }
 
 #[test]
 fn values_taken_before_a_restore_are_not_set_over_the_state() {
     for format in FORMATS {
-        older_values_are_given_to_nobody(format, |raw_client| {
+        older_values_are_given_to_nobody(format, |raw_client, turn| {
             let saved = raw_client.ask(Ask::Save(StatePurpose::Project), Vec::new());
-            let Answer::Saved(state) = saved else {
+            let Answer::Saved { state, .. } = saved else {
                 panic!("not a state: {saved:?}")
             };
-            Ask::Restore(std::borrow::Cow::Owned(state), StatePurpose::Project)
+            Ask::Restore(std::borrow::Cow::Owned(state), StatePurpose::Project, turn)
         });
     }
 }
 
 #[test]
 fn values_taken_before_a_preset_load_are_not_set_over_the_preset() {
-    older_values_are_given_to_nobody(Format::Clap, |_| Ask::LoadPreset {
+    older_values_are_given_to_nobody(Format::Clap, |_, turn| Ask::LoadPreset {
         location: std::borrow::Cow::Owned(PresetLocation::Plugin),
         key: Some("pad".into()),
+        turn,
     });
 }

@@ -31,8 +31,8 @@ use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{Event, Layout, Notice, OutEvent, State};
 use tutti_plugin_client::tutti_units::{Losses, Normalized, Samples};
 use tutti_plugin_client::{
-    Controller, ErrorKind, ExitCause, Output, PresetLocation, Process, Processor, Reports, Server,
-    StatePurpose, Timeouts,
+    Controller, ErrorKind, ExitCause, Output, Process, Processor, Reports, Server, StatePurpose,
+    Timeouts,
 };
 use tutti_plugin_db::Format;
 use tutti_plugin_types::ProcessError;
@@ -361,7 +361,7 @@ fn an_activation_too_large_for_the_exchange_is_unsupported() {
 }
 
 #[test]
-fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() {
+fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_block_has_it() {
     let (plugin_files, server) = (PluginFiles::new(), server());
     let file = plugin_files.shared(Format::Clap);
     let mut plugin = load(&server, &file);
@@ -406,7 +406,6 @@ fn a_value_set_between_a_send_and_its_receive_is_pending_until_a_later_answer() 
     // The block that is answered was sent before the value was set.
     assert_eq!(controller.pending(), [(id, half)]);
     audio_thread(|| processor.send(block())).expect("sent");
-    assert_eq!(controller.pending(), [(id, half)], "sent and not answered");
     audio_thread(|| processor.recv_deadline(far(), &mut writable, &mut out)).expect("a block");
     assert_eq!(controller.pending(), []);
 }
@@ -473,26 +472,19 @@ fn a_value_the_edit_controller_refuses_is_a_notice() {
     get(controller.close(processor));
 }
 
-/// The values of a restore wait for the call after it, and that call's failure has them told to the edit controller,
-/// which refuses this one.
+/// The server sets the values of a restore itself, and the reply names one the edit controller refuses.
 #[test]
-fn a_restored_value_is_told_when_the_call_after_it_fails() {
+fn a_restored_value_the_edit_controller_refuses_is_in_the_reply() {
     let (plugin_files, server) = (PluginFiles::new(), server());
-    let (mut controller, processor, mut reports) =
+    let (mut controller, processor, _reports) =
         shared_reported(&server, &plugin_files, Format::Vst3);
     let id = ParamId::new(GAIN);
     let mut state = refusing(REFUSE_SET);
     state.pending = vec![(id, Normalized::new(0.5).expect("in range"))];
-    let restored = controller.restore(&state, StatePurpose::Project);
-    let mut failed = controller.load_preset(PresetLocation::Plugin, None);
-    get(restored);
-    failed
-        .wait_timeout(LIMIT)
-        .expect_err("a VST 3 plugin loads no preset");
-    // Answered after the value was told.
-    get(controller.save(StatePurpose::Project));
-    let notices = taken(&mut reports);
-    assert!(notices.contains(&Notice::SetRefused { id }), "{notices:?}");
+    let refused = get(controller.restore(&state, StatePurpose::Project));
+    let ids: Vec<ParamId> = refused.iter().map(|&(id, _)| id).collect();
+    assert_eq!(ids, [id]);
+    assert_eq!(controller.pending(), []);
     get(controller.close(processor));
 }
 
@@ -794,5 +786,43 @@ fn a_flush_brings_the_mark_of_an_audio_units_value() {
             None => thread::yield_now(),
         }
     }
+    assert_eq!(get(controller.value(param)), Normalized::MIN);
+}
+
+/// Apple's own delay has the pending value of a restored state, over what the state's bytes hold.
+#[cfg(all(target_os = "macos", feature = "au"))]
+#[test]
+fn an_audio_unit_has_the_pending_value_of_a_restored_state() {
+    use tutti_plugin_client::tutti_plugin_types::Setup;
+    use tutti_plugin_client::tutti_units::SampleRate;
+    use tutti_plugin_db::PluginId;
+
+    let server = server();
+    let id: PluginId = "au:aufx/dely/appl".parse().expect("an id");
+    let (mut unit, _reports) = get(server.load(id, &host()));
+    let ports = get(unit.ports());
+    let setup = Setup::new(
+        SampleRate::HZ_44100,
+        MaxBlock::new(Samples::new(64)).expect("a block size"),
+        Layout::default_for(&ports),
+    );
+    let (mut controller, mut processor) = get(unit.activate::<f32>(setup));
+    let param = controller
+        .check_writable()
+        .into_iter()
+        .find_map(|(id, can)| can.is_ok().then_some(id))
+        .expect("a writable parameter");
+
+    // A state whose bytes hold the one end of the range and whose pending value is the other.
+    controller.set(param, Normalized::MAX).expect("set");
+    run_block(&mut processor);
+    let mut state = get(controller.save(StatePurpose::Project));
+    state.pending = vec![(param, Normalized::MIN)];
+    let refused = get(controller.restore(&state, StatePurpose::Project));
+    assert!(refused.is_empty(), "{refused:?}");
+
+    run_block(&mut processor);
+    // Nothing is pending, so the answer is the unit's own.
+    assert_eq!(controller.pending(), []);
     assert_eq!(get(controller.value(param)), Normalized::MIN);
 }

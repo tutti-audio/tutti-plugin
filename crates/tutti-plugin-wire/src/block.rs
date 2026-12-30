@@ -33,8 +33,8 @@ pub use header::Header;
 const HEAD_ROOM: usize = 512;
 /// The longest record of an event, without a system exclusive message's bytes.
 const EVENT: usize = 24;
-/// The record of a value: id and value.
-const VALUE: usize = 12;
+/// The record of a value: id, value and turn.
+const VALUE: usize = 20;
 /// The record of a parameter change or a modulation: offset, id and value.
 const CHANGE: usize = 16;
 
@@ -162,16 +162,17 @@ pub fn get_gesture(get: &mut Get<'_>) -> Option<(ParamId, bool)> {
     Some((id, get.u8()? != 0))
 }
 
-/// Writes a value set for a parameter.
-pub fn put_value(put: &mut Put<'_>, id: ParamId, value: Normalized) {
+/// Writes a value set for a parameter, the act of `turn`.
+pub fn put_value(put: &mut Put<'_>, id: ParamId, value: Normalized, turn: u64) {
     put.u32(id.get());
     put.f64(value.get());
+    put.u64(turn);
 }
 
-pub fn get_value(get: &mut Get<'_>) -> Option<ParamChange> {
+pub fn get_value(get: &mut Get<'_>) -> Option<(ParamChange, u64)> {
     let id = ParamId::new(get.u32()?);
     let value = Normalized::new(get.f64()?)?;
-    Some(ParamChange { id, value })
+    Some((ParamChange { id, value }, get.u64()?))
 }
 
 /// Writes the first `frames` frames of each plane of `ports`. The views hold that many: the caller
