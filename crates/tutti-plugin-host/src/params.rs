@@ -191,12 +191,16 @@ impl Controller {
         turn: u64,
     ) -> Result<(), Error> {
         let (slot, param) = self.writable("set_controller_value", id)?;
+        // Read before the turns are compared, not after: a block that runs between the two has
+        // its value told the controller later. Read after, its value would be told now and this
+        // one over it.
+        self.sync_separate_controller();
         if turn < self.inner.sender.turn_table().turn_of(slot) {
             return Ok(());
         }
         self.inner.sender.controller_has(slot, turn);
         // With no block to bring it, this call is the value's one way to the plugin.
-        if self.tell_controller(id, value)? == ValueDelivery::Applied
+        if self.send_to_controller(slot, param, value)? == ValueDelivery::Applied
             && !param.flags.contains(ParamFlags::AUTOMATABLE)
         {
             self.inner.sender.turn_table().advance(slot, turn);
@@ -246,15 +250,30 @@ impl Controller {
 
     fn tell_controller(&mut self, id: ParamId, value: Normalized) -> Result<ValueDelivery, Error> {
         let (slot, param) = self.writable("set_controller_value", id)?;
-        let separate = self.binding.separate_controller();
-        if separate {
-            // What the edits and blocks so far brought is older than this value.
+        // What the edits and blocks so far brought is older than this value.
+        self.sync_separate_controller();
+        self.send_to_controller(slot, param, value)
+    }
+
+    fn sync_separate_controller(&mut self) {
+        if self.binding.separate_controller() {
             self.sync_controller();
         }
+    }
+
+    /// Tells the controller `value`, once it has what came before.
+    fn send_to_controller(
+        &mut self,
+        slot: usize,
+        param: Param,
+        value: Normalized,
+    ) -> Result<ValueDelivery, Error> {
         let delivery = self.binding.send(slot, param, value)?;
         // A controller may keep another value than the one told, a step for one. With no answer there is nothing to
         // recognize it by.
-        if separate && let Ok(reading) = self.binding.reading(slot) {
+        if self.binding.separate_controller()
+            && let Ok(reading) = self.binding.reading(slot)
+        {
             self.inner.sender.told(slot, reading.value);
         }
         Ok(delivery)
