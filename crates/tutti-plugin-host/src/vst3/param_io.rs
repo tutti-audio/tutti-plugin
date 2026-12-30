@@ -22,7 +22,7 @@ use tutti_plugin_types::{
     Failed, MenuAction, MenuItem, NoteName, Notice, ParamAccepts, ParamFlags, ParamId, ParamInfo,
     PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
-use tutti_rt_seqlock::{Generation, SeqSlotsReader, SeqSlotsWriter, seq_slots};
+use tutti_rt_seqlock::{SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Normalized, OutOfRange, Samples, Tail};
 use tutti_vst3::{
     Active, Inactive, Main as MainState, OutChanges, ParamQueue, Plugin, PluginParams,
@@ -72,9 +72,8 @@ pub(crate) struct Vst3ControllerBinding {
     automation: Automation,
 }
 
-/// One slot of what the blocks did to a parameter: the bits of its value, how far the processor had
-/// taken the pending values ([`Generation`]), and 1 when the plugin wrote the value rather than
-/// being given it.
+/// One slot of what the blocks did to a parameter: the bits of its value, the turn of the act that
+/// gave it, and 1 when the plugin wrote the value rather than being given it.
 type Change = [u64; 3];
 
 /// The audio thread's half of the values.
@@ -87,6 +86,8 @@ pub(crate) struct ProcessorParams {
     /// the plugin wrote.
     last: Box<[Option<Normalized>]>,
     queues: ParamQueues,
+    /// The turn of the value each parameter's queue ends with in the block that runs.
+    acts: Box<[u64]>,
     gestures: Arc<[AtomicBool]>,
     changed: SeqSlotsWriter<Change>,
     /// `changed` was written since [`take_told`](Self::take_told).
@@ -149,6 +150,7 @@ impl Table {
         let audio = ProcessorParams {
             told: false,
             changed: changed_writer,
+            acts: vec![0; ids.len()].into_boxed_slice(),
             gestures: Arc::clone(&gestures),
             receiver,
             params: ids.clone(),
@@ -269,15 +271,21 @@ impl ProcessorParams {
 
     /// The plugin took the block: its parameters have the last values they were given.
     pub(crate) fn delivered(&mut self, count: usize, pushed: &[Timed<ValueChange>], turn: u64) {
+        for (slot, _) in self.receiver.waiting(count) {
+            self.acts[slot] = self.receiver.turn_waiting(slot);
+        }
+        for change in pushed {
+            self.acts[change.value.slot] = turn;
+        }
         self.receiver
             .delivered(count, pushed.iter().map(|change| change.value.slot), turn);
-        let seen = self.receiver.swept();
         for (slot, points) in self.queues.iter() {
             if let Some(point) = points.last() {
                 self.last[slot] = Some(point.value);
                 // A value still waiting is newer than this one, and the block that gives it records it.
                 if !self.receiver.is_waiting(slot) {
-                    self.changed.write(slot, change(point.value, seen, false));
+                    self.changed
+                        .write(slot, change(point.value, self.acts[slot], false));
                     self.told = true;
                 }
             }
@@ -303,14 +311,13 @@ impl ProcessorParams {
 
     /// The values the plugin wrote in the block, which are what its parameters have now.
     pub(crate) fn follow(&mut self, changes: &OutChanges) {
-        let seen = self.receiver.swept();
         for (id, points) in changes {
             if let (Ok(slot), Some(point)) = (self.params.binary_search(&id), points.last()) {
                 self.last[slot] = Some(point.value);
                 // The plugin has a value of its own, newer than what it was given.
-                self.receiver.plugin_wrote(slot);
+                let turn = self.receiver.plugin_wrote(slot);
                 if !self.receiver.is_waiting(slot) {
-                    self.changed.write(slot, change(point.value, seen, true));
+                    self.changed.write(slot, change(point.value, turn, true));
                     self.told = true;
                 }
             }
@@ -318,12 +325,8 @@ impl ProcessorParams {
     }
 }
 
-fn change(value: Normalized, seen: Generation, written: bool) -> Change {
-    [
-        value.get().to_bits(),
-        u64::from(seen.get()),
-        u64::from(written),
-    ]
+fn change(value: Normalized, turn: u64, written: bool) -> Change {
+    [value.get().to_bits(), turn, u64::from(written)]
 }
 
 /// Tells the controller that the parameter `id` has `value`. With `by_host`, for a change the host
@@ -681,9 +684,9 @@ impl ControllerBinding for Vst3ControllerBinding {
         let Some(mut view) = self.plugin.params() else {
             return;
         };
-        self.changed.drain(|slot, [bits, seen, written], _| {
-            // `seen` is the generation's own 32 bits.
-            if !sender.is_current(slot, Generation::new(seen as u32)) {
+        self.changed.drain(|slot, [bits, turn, written], _| {
+            // A value older than what the controller has is not for it.
+            if !sender.is_for_controller(slot, turn) {
                 return;
             }
             // The processor stores what a `Normalized` holds, so nothing is changed here.

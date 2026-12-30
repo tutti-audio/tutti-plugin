@@ -7,7 +7,7 @@
 //! every list is sized at activation.
 
 use tutti_plugin_types::applied::Applied;
-use tutti_rt_seqlock::{Epoch, Generation, SeqSlotsReader, WriteGuards};
+use tutti_rt_seqlock::{Epoch, SeqSlotsReader, WriteGuards};
 use tutti_units::Normalized;
 
 use crate::param_sender::{ParamWord, SET_AT_THE_CALL, TO_GIVE};
@@ -157,8 +157,15 @@ impl ParamReceiver {
     }
 
     /// The plugin wrote a value of the parameter in `slot` itself.
-    pub(crate) fn plugin_wrote(&self, slot: usize) {
-        self.applied.advance(slot, self.applied.draw());
+    pub(crate) fn plugin_wrote(&self, slot: usize) -> u64 {
+        let turn = self.applied.draw();
+        self.applied.advance(slot, turn);
+        turn
+    }
+
+    /// The turn of the value waiting in `slot`, or 0.
+    pub(crate) fn turn_waiting(&self, slot: usize) -> u64 {
+        self.pending.values[slot].map_or(0, |(_, turn)| turn)
     }
 
     /// Takes `applied` as the table, which a server shares with its client.
@@ -169,11 +176,6 @@ impl ParamReceiver {
     /// Whether any value still waits for a block.
     pub(crate) fn any_waiting(&self) -> bool {
         !self.pending.order.is_empty()
-    }
-
-    /// How far the carrier has been swept.
-    pub(crate) fn swept(&self) -> Generation {
-        self.carrier.swept()
     }
 
     /// Whether a value of `slot` still waits for a block.

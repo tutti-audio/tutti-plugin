@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use tutti_plugin_types::applied::{Applied, Blocks};
 use tutti_plugin_types::{Error, ErrorKind, ParamFlags, ParamId};
-use tutti_rt_seqlock::{Generation, SeqSlotsWriter, WriteGuard, WriteGuards, seq_slots};
+use tutti_rt_seqlock::{SeqSlotsWriter, WriteGuard, WriteGuards, seq_slots};
 use tutti_units::Normalized;
 
 use crate::param_receiver::ParamReceiver;
@@ -61,8 +61,11 @@ pub(crate) struct ParamSender {
     blocks: Arc<Blocks>,
     /// A load went on while a block ran, which is not yet reported.
     is_block_late: bool,
-    /// The carrier's generation that includes every value last [synced](ParamSender::sync).
-    synced: Generation,
+    /// The turn of the newest value the controller has in each slot: of what the processor says
+    /// it has, the controller takes nothing older.
+    controller: Box<[u64]>,
+    /// The turn of the last edit of each slot, or 0.
+    edited: Box<[u64]>,
     /// What the controller answered in each slot after it was [told](ParamSender::told) a value
     /// that the processor gets from the caller.
     told: Box<[Option<Normalized>]>,
@@ -76,8 +79,6 @@ struct Set {
     value: Normalized,
     /// The turn of the act that set it.
     turn: u64,
-    /// The carrier's generation that includes it.
-    at: Generation,
 }
 
 /// One slot of the carrier: the bits of a normalized value, its turn, and what the value is to the
@@ -101,7 +102,8 @@ pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
         set: vec![None; params.len()].into_boxed_slice(),
         had: vec![0; params.len()].into_boxed_slice(),
         told: vec![None; params.len()].into_boxed_slice(),
-        synced: carrier.written(),
+        controller: vec![0; params.len()].into_boxed_slice(),
+        edited: vec![0; params.len()].into_boxed_slice(),
         blocks: Arc::default(),
         is_block_late: false,
         params,
@@ -144,11 +146,8 @@ impl ParamSender {
     pub(crate) fn store_at(&mut self, slot: usize, value: Normalized, turn: u64) {
         self.carrier
             .write(slot, [value.get().to_bits(), turn, TO_GIVE]);
-        self.set[slot] = Some(Set {
-            value,
-            turn,
-            at: self.carrier.written(),
-        });
+        self.set[slot] = Some(Set { value, turn });
+        self.controller_has(slot, turn);
         self.told[slot] = None;
     }
 
@@ -156,12 +155,29 @@ impl ParamSender {
     /// plugin: it replaces what was set before, and is pending itself until then.
     pub(crate) fn store_edit(&mut self, slot: usize, value: Normalized, turn: u64) {
         self.applied.advance(slot, turn.saturating_sub(1));
+        self.edited[slot] = turn;
         self.store_at(slot, value, turn);
     }
 
     /// The turn of the value set in `slot`, or 0.
     pub(crate) fn turn_set(&self, slot: usize) -> u64 {
         self.set[slot].map_or(0, |set| set.turn)
+    }
+
+    /// The turn of the last edit of `slot`, or 0.
+    pub(crate) fn turn_edited(&self, slot: usize) -> u64 {
+        self.edited[slot]
+    }
+
+    /// The controller has in `slot` the value of the act of `turn`.
+    pub(crate) fn controller_has(&mut self, slot: usize, turn: u64) {
+        self.controller[slot] = self.controller[slot].max(turn);
+    }
+
+    /// Whether the controller, which has what it has in `slot`, is to take a value the processor
+    /// has as the act of `turn`.
+    pub(crate) fn is_for_controller(&self, slot: usize, turn: u64) -> bool {
+        turn >= self.controller[slot]
     }
 
     /// The table this activation's values are ordered by.
@@ -223,11 +239,21 @@ impl ParamSender {
         self.told.fill(None);
     }
 
+    /// The plugin replaced, by the act of `turn`, what `slot` had: an older value set is gone, and
+    /// no block or flush gives it.
+    pub(crate) fn replace(&mut self, slot: usize, turn: u64) {
+        if self.set[slot].is_some_and(|set| set.turn < turn) {
+            self.set[slot] = None;
+        }
+        self.told[slot] = None;
+        self.applied.advance(slot, turn);
+    }
+
     /// Tells the processor that the parameter in `slot` has `value`, which the plugin is not to be
     /// given: the plugin's own value, which replaces what was set before.
-    pub(crate) fn sync(&mut self, slot: usize, value: Normalized) {
-        let turn = self.applied.draw();
+    pub(crate) fn sync(&mut self, slot: usize, value: Normalized, turn: u64) {
         self.applied.advance(slot, turn);
+        self.controller_has(slot, turn);
         self.tell(slot, value, turn, SYNCED);
     }
 
@@ -235,6 +261,7 @@ impl ParamSender {
     /// which the plugin has already, as an Audio Unit has. One that something newer has replaced
     /// is left.
     pub(crate) fn sync_edit(&mut self, slot: usize, value: Normalized, turn: u64) {
+        self.edited[slot] = turn;
         if self.turn_set(slot).max(self.applied.turn_of(slot)) > turn {
             return;
         }
@@ -251,6 +278,7 @@ impl ParamSender {
     /// The plugin has what the load of `turn` asked for, in place of everything from before it.
     /// An edit it had that is newer, made while it loaded, stands.
     pub(crate) fn mark_load(&mut self, turn: u64) {
+        self.controller.fill(turn);
         self.applied.replace_all(turn);
         for (slot, &had) in self.had.iter().enumerate() {
             self.applied.advance(slot, had);
@@ -277,14 +305,6 @@ impl ParamSender {
     fn tell(&mut self, slot: usize, value: Normalized, turn: u64, what: u64) {
         self.carrier
             .write(slot, [value.get().to_bits(), turn, what]);
-        self.synced = self.carrier.written();
-    }
-
-    /// Whether a processor that had swept the carrier up to `seen` had every value
-    /// [set](Self::store) in `slot` and every value [synced](Self::sync): what it says of the
-    /// parameter is then not older than what this side has.
-    pub(crate) fn is_current(&self, slot: usize, seen: Generation) -> bool {
-        seen.has_reached(self.synced) && self.set[slot].is_none_or(|set| seen.has_reached(set.at))
     }
 
     /// The parameter in `slot`.

@@ -127,7 +127,7 @@ pub(super) fn activate<F: SampleWidth>(
         .chain(made_since)
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|id| (id, controller.turn_of_value(id)))
+        .map(|id| (id, controller.turn_of_given(id)))
         .collect();
     let name = format!("tp-audio-{}", id.0);
     let params: Vec<_> = controller

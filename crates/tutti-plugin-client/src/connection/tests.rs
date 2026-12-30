@@ -54,9 +54,10 @@ fn one_message_is_on_its_way_and_what_is_set_meanwhile_follows_its_answer() {
             PLUGIN,
             step.into(),
             &[(a, value(f64::from(step) / 100.0), 1)],
+            true,
         );
     }
-    state.set_values(PLUGIN, 101, &[(b, value(0.5), 1)]);
+    state.set_values(PLUGIN, 101, &[(b, value(0.5), 1)], true);
     assert_eq!(sent(&queued), [(1, 1, vec![(a, 0.01)])]);
     assert_eq!(state.calls.len(), 1);
 
@@ -66,7 +67,7 @@ fn one_message_is_on_its_way_and_what_is_set_meanwhile_follows_its_answer() {
     state.calls.remove(&2);
     state.finish_value_call(PLUGIN, 2);
     assert_eq!(sent(&queued), [], "nothing is left to send");
-    state.set_values(PLUGIN, 102, &[(a, value(0.25), 1)]);
+    state.set_values(PLUGIN, 102, &[(a, value(0.25), 1)], true);
     assert_eq!(sent(&queued), [(3, 102, vec![(a, 0.25)])]);
 }
 
@@ -74,14 +75,14 @@ fn one_message_is_on_its_way_and_what_is_set_meanwhile_follows_its_answer() {
 fn what_waits_goes_ahead_of_another_request_and_an_older_answer_sends_nothing() {
     let (mut state, queued) = state(PLUGIN);
     let a = ParamId::new(1);
-    state.set_values(PLUGIN, 1, &[(a, value(0.1), 1)]);
-    state.set_values(PLUGIN, 2, &[(a, value(0.2), 1)]);
+    state.set_values(PLUGIN, 1, &[(a, value(0.1), 1)], true);
+    state.set_values(PLUGIN, 2, &[(a, value(0.2), 1)], true);
     state.send_unsent_values(PLUGIN);
     assert_eq!(
         sent(&queued),
         [(1, 1, vec![(a, 0.1)]), (2, 2, vec![(a, 0.2)])]
     );
-    state.set_values(PLUGIN, 3, &[(a, value(0.3), 1)]);
+    state.set_values(PLUGIN, 3, &[(a, value(0.3), 1)], true);
     state.finish_value_call(PLUGIN, 1);
     assert_eq!(sent(&queued), [], "the second is still on its way");
     state.finish_value_call(PLUGIN, 2);
@@ -94,8 +95,8 @@ fn what_waits_goes_ahead_of_another_request_and_an_older_answer_sends_nothing() 
 fn a_call_is_numbered_in_the_order_it_is_queued() {
     let (mut state, queued) = state(PLUGIN);
     let a = ParamId::new(1);
-    state.set_values(PLUGIN, 1, &[(a, value(0.1), 1)]);
-    state.set_values(PLUGIN, 2, &[(a, value(0.2), 1)]);
+    state.set_values(PLUGIN, 1, &[(a, value(0.1), 1)], true);
+    state.set_values(PLUGIN, 2, &[(a, value(0.2), 1)], true);
     let save = Ask::Save(StatePurpose::Project);
     let saving = state.start_call(
         PLUGIN,
@@ -127,8 +128,8 @@ fn a_call_is_numbered_in_the_order_it_is_queued() {
 fn what_waits_is_sent_whatever_the_plugin_reports() {
     let (mut state, queued) = state(PLUGIN);
     let a = ParamId::new(1);
-    state.set_values(PLUGIN, 1, &[(a, value(0.1), 4)]);
-    state.set_values(PLUGIN, 2, &[(a, value(0.2), 8)]);
+    state.set_values(PLUGIN, 1, &[(a, value(0.1), 4)], true);
+    state.set_values(PLUGIN, 2, &[(a, value(0.2), 8)], true);
     let entry = state.plugins.get_mut(&PLUGIN).expect("added");
     let edit = Notice::Edit {
         id: a,

@@ -401,10 +401,14 @@ impl Controller {
                 self.follow_controller();
             } else {
                 // The new values took effect at once (for CLAP, `params.h`): a value set before and not yet taken is
-                // older.
-                self.inner.sender.new_epoch();
-                let applied = self.inner.sender.applied();
-                applied.advance_all(applied.draw());
+                // older. In a call, only one set before what made the call.
+                if !self.inner.is_in_call {
+                    self.inner.sender.new_epoch();
+                }
+                for slot in 0..self.inner.sender.len() {
+                    let turn = self.said_turn(slot);
+                    self.inner.sender.replace(slot, turn);
+                }
             }
         }
     }
@@ -416,13 +420,22 @@ impl Controller {
         self.keep_edits(edits);
     }
 
-    /// The turn of an edit read now.
-    fn edit_turn(&self) -> u64 {
+    /// The turn of what the plugin says now of the parameter in `slot`: an edit, or a value it
+    /// changed by itself.
+    fn said_turn(&self, slot: usize) -> u64 {
+        let applied = self.inner.sender.applied();
         match self.inner.heard {
-            // In a plugin server, during a call: the edit was made before the client asked for
-            // anything the server has not heard of.
-            Some(turn) if self.inner.is_in_call => turn.saturating_add(STEP / 2),
-            _ => self.inner.sender.applied().draw(),
+            Some(load) if self.inner.is_loading => load.saturating_add(STEP / 2),
+            // In a plugin server, during a call, which may be what made the plugin say it: after
+            // all the server has heard and what the plugin had as the call began, and before what
+            // the client asks for from then on, which has a turn of its own, a step further.
+            Some(heard) if self.inner.is_in_call => {
+                let had = self.inner.had_at_call.get(slot).copied().unwrap_or(0);
+                let newest = heard.max(had);
+                // The last turn before the next: after the values of a loaded state, half way.
+                (newest - newest % STEP).saturating_add(STEP - 1)
+            }
+            _ => applied.draw(),
         }
     }
 
@@ -430,13 +443,13 @@ impl Controller {
     pub(crate) fn keep_edits(&mut self, edits: Edits) {
         for (id, value) in edits.values {
             if let Some(slot) = self.inner.sender.slot(id) {
-                let turn = self.edit_turn();
+                let turn = self.said_turn(slot);
                 self.inner.sender.store_edit(slot, value, turn);
             }
         }
         for (id, value) in edits.taken {
             if let Some(slot) = self.inner.sender.slot(id) {
-                let turn = self.edit_turn();
+                let turn = self.said_turn(slot);
                 self.inner.sender.sync_edit(slot, value, turn);
             }
         }
@@ -459,10 +472,11 @@ impl Controller {
             if self.inner.sender.is_told(slot, reading.value) {
                 continue;
             }
+            let turn = self.said_turn(slot);
             if self.inner.sender.pending_in(slot).is_some() {
-                self.inner.sender.store(slot, reading.value);
+                self.inner.sender.store_at(slot, reading.value, turn);
             } else {
-                self.inner.sender.sync(slot, reading.value);
+                self.inner.sender.sync(slot, reading.value, turn);
             }
         }
     }

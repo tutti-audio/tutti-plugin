@@ -194,6 +194,7 @@ impl Controller {
         if turn < self.inner.sender.applied().turn_of(slot) {
             return Ok(());
         }
+        self.inner.sender.controller_has(slot, turn);
         // With no block to bring it, this call is the value's one way to the plugin.
         if self.tell_controller(id, value)? == ValueDelivery::Applied
             && !param.flags.contains(ParamFlags::AUTOMATABLE)
@@ -203,15 +204,22 @@ impl Controller {
         Ok(())
     }
 
-    /// The turn of the newest value this side has of the parameter `id`, for a plugin server to
-    /// send beside an edit.
+    /// The turn of the value the processor is to have of the parameter `id`: the last set or
+    /// edited, for an activation's answer.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn turn_of_given(&self, id: ParamId) -> u64 {
+        let sender = &self.inner.sender;
+        let set = sender.slot(id).map_or(0, |slot| sender.turn_set(slot));
+        set.max(self.turn_of_value(id))
+    }
+
+    /// The turn of the last edit of the parameter `id`, for a plugin server to send beside it.
     #[doc(hidden)]
     #[must_use]
     pub fn turn_of_value(&self, id: ParamId) -> u64 {
-        self.inner.sender.slot(id).map_or(0, |slot| {
-            let set = self.inner.sender.turn_set(slot);
-            set.max(self.inner.sender.applied().turn_of(slot))
-        })
+        let sender = &self.inner.sender;
+        sender.slot(id).map_or(0, |slot| sender.turn_edited(slot))
     }
 
     /// What the table has of each parameter, in id order.

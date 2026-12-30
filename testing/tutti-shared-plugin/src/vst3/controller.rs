@@ -355,8 +355,9 @@ impl IEditControllerTrait for Controller {
                     gate::at("set");
                 }
                 self.core.set_normalized(id, value);
-                if id == spec::MODE && self.core.trigger() == trigger::EDIT_AT_SET {
-                    self.tell(trigger::EDIT_AT_SET);
+                let told = self.core.trigger();
+                if id == spec::MODE && matches!(told, trigger::EDIT_AT_SET | trigger::EDIT_TWICE) {
+                    self.tell(told);
                 }
                 if self.core.trigger() == trigger::EDIT_ECHO && id != spec::SCRIPT {
                     // SAFETY: null or the live handler the host set.

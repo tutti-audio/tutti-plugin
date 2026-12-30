@@ -224,14 +224,22 @@ impl State {
         Ok(())
     }
 
-    fn set_values(&mut self, plugin: InstanceId, mark: u64, values: &[(ParamId, Normalized, u64)]) {
+    /// Values for `plugin`'s controller. With `is_at_once` they go now; without, only ahead of the
+    /// next request, so that the server knows of them by what the plugin says in that call.
+    fn set_values(
+        &mut self,
+        plugin: InstanceId,
+        mark: u64,
+        values: &[(ParamId, Normalized, u64)],
+        is_at_once: bool,
+    ) {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
         let values = values.iter().map(|&(id, value, turn)| (id, (value, turn)));
         entry.value_sends.unsent.extend(values);
         entry.value_sends.unsent_mark = entry.value_sends.unsent_mark.max(Some(mark));
-        if entry.value_sends.in_flight.is_empty() {
+        if is_at_once && entry.value_sends.in_flight.is_empty() {
             self.send_unsent_values(plugin);
         }
     }
@@ -566,10 +574,11 @@ impl Connection {
     pub(crate) fn record_values<R>(
         &self,
         plugin: InstanceId,
+        is_at_once: bool,
         write: impl FnOnce(&mut dyn FnMut(u64, &[(ParamId, Normalized, u64)])) -> R,
     ) -> R {
         let mut state = self.shared.state();
-        write(&mut |mark, values| state.set_values(plugin, mark, values))
+        write(&mut |mark, values| state.set_values(plugin, mark, values, is_at_once))
     }
 
     /// Closes the plugin's stream and forgets it.

@@ -465,12 +465,10 @@ impl Controller {
         self.check_server_running("set")?;
         let takes_values_at_once = takes_values_at_once(self.format());
         self.connection
-            .record_values(self.id, |send_to_controller| {
+            .record_values(self.id, takes_values_at_once, |send_to_controller| {
                 let turn = self.values.store(id, value)?;
                 let mark = self.values.new_written_mark();
-                if takes_values_at_once {
-                    send_to_controller(mark, &[(id, value, turn)]);
-                }
+                send_to_controller(mark, &[(id, value, turn)]);
                 Ok(ValueMark(mark))
             })
     }
@@ -656,11 +654,9 @@ impl Controller {
         self.check_server_running("set_all")?;
         let takes_values_at_once = takes_values_at_once(self.format());
         self.connection
-            .record_values(self.id, |send_to_controller| {
+            .record_values(self.id, takes_values_at_once, |send_to_controller| {
                 let (mark, written) = self.values.store_values(values)?;
-                if takes_values_at_once {
-                    send_to_controller(mark, &written);
-                }
+                send_to_controller(mark, &written);
                 Ok(ValueMark(mark))
             })
     }
@@ -722,7 +718,7 @@ impl Controller {
         self.check_server_running("value_mark")?;
         let takes_values_at_once = takes_values_at_once(self.format());
         self.connection
-            .record_values(self.id, |send_to_controller| {
+            .record_values(self.id, takes_values_at_once, |send_to_controller| {
                 let mark = self.values.new_written_mark();
                 // A server that gives its own controller each value reports no mark it was not told.
                 if takes_values_at_once {
@@ -1323,11 +1319,9 @@ impl ValueSetter {
                 "set: the plugin is not active any more",
             ));
         };
-        connection.record_values(self.id, |send_to_controller| {
+        connection.record_values(self.id, self.takes_values_at_once, |send_to_controller| {
             let (mark, written) = self.values.store_values(values)?;
-            if self.takes_values_at_once {
-                send_to_controller(mark, &written);
-            }
+            send_to_controller(mark, &written);
             Ok(ValueMark(mark))
         })
     }

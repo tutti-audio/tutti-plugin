@@ -23,8 +23,10 @@ use crate::script::{VALUES, state, telling};
 use crate::support::*;
 
 const GAIN: ParamId = ParamId::new(0);
+const MODE: ParamId = ParamId::new(1);
 /// Script triggers of the test plugin.
 const EDIT_LONE: u8 = 28;
+const EDIT_TWICE: u8 = 29;
 const EDIT_HIDDEN: u8 = 32;
 /// Tells the host that the values changed.
 const VALUES_CHANGED: u8 = 8;
@@ -1044,7 +1046,7 @@ fn a_value_set_during_a_restore_stands_over_its_values() {
 /// The values of a restored state wait like any other until a block has carried the plugin past
 /// them: in `pending`, in a save and for the processor's side to see.
 #[test]
-fn the_values_of_a_restored_state_wait_for_a_block() {
+fn the_values_of_a_restored_state_wait_for_the_plugin() {
     for format in FORMATS {
         let plugin_files = PluginFiles::new();
         let (_server, mut active) = active(format, &plugin_files);
@@ -1070,18 +1072,18 @@ fn the_values_of_a_restored_state_wait_for_a_block() {
 }
 
 /// The plugin kept inside its blocks while the gate file of the test plugin is there.
-struct BlockGate(std::ffi::OsString);
+struct Gate(std::ffi::OsString, &'static str);
 
-impl BlockGate {
+impl Gate {
     /// Has the copy of `format` that [`active`] loads look for gates, before it is activated.
-    fn install(format: Format, plugin_files: &PluginFiles) -> BlockGate {
+    fn install(format: Format, plugin_files: &PluginFiles, at: &'static str) -> Gate {
         let file = plugin_files.shared(format);
         let library = if cfg!(target_os = "macos") && format == Format::Vst3 {
             file.path.join("Contents/MacOS/shared")
         } else {
             file.path
         };
-        let gate = BlockGate(library.into_os_string());
+        let gate = Gate(library.into_os_string(), at);
         std::fs::write(gate.beside(".gates"), []).expect("the plugin looks for gates");
         gate
     }
@@ -1093,21 +1095,21 @@ impl BlockGate {
     }
 
     fn shut(&self) {
-        std::fs::write(self.beside(".block-gate"), []).expect("a gate");
+        std::fs::write(self.beside(&format!(".{}-gate", self.1)), []).expect("a gate");
     }
 
-    /// Returns once a block waits at the gate.
-    fn wait_for_a_block(&self) {
-        let waiting = std::path::PathBuf::from(self.beside(".block-waiting"));
+    /// Returns once the plugin waits at the gate.
+    fn wait_for_the_plugin(&self) {
+        let waiting = std::path::PathBuf::from(self.beside(&format!(".{}-waiting", self.1)));
         let start = Instant::now();
         while !waiting.exists() {
-            assert!(start.elapsed() < LIMIT, "no block came to the gate");
+            assert!(start.elapsed() < LIMIT, "the plugin never came to the gate");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
 
     fn open(&self) {
-        std::fs::remove_file(self.beside(".block-gate")).expect("the gate opens");
+        std::fs::remove_file(self.beside(&format!(".{}-gate", self.1))).expect("the gate opens");
     }
 }
 
@@ -1117,7 +1119,7 @@ impl BlockGate {
 fn a_pushed_value_is_pending_until_the_plugin_has_run_its_block() {
     for format in FORMATS {
         let plugin_files = PluginFiles::new();
-        let gate = BlockGate::install(format, &plugin_files);
+        let gate = Gate::install(format, &plugin_files, "block");
         let (_server, mut active) = active(format, &plugin_files);
         active.push_and_run(None);
         gate.shut();
@@ -1130,7 +1132,7 @@ fn a_pushed_value_is_pending_until_the_plugin_has_run_its_block() {
             .push_param(Timed::new(Samples::ZERO, change))
             .expect("pushed");
         active.send_silence();
-        gate.wait_for_a_block();
+        gate.wait_for_the_plugin();
         assert_eq!(
             active.controller.pending(),
             [(GAIN, value(0.75))],
@@ -1164,6 +1166,63 @@ fn a_pushed_value_of_a_failed_block_is_not_pending() {
         assert!(!active.runs(false), "{format}: the block fails");
         assert_eq!(active.controller.pending(), [], "{format}");
     }
+}
+
+/// A push sent while the plugin is in a call, and run, is newer than what the plugin's window gives
+/// in that call, also when that is the value the app had set before (an echo of it).
+#[test]
+fn a_push_run_during_a_call_stands_over_what_the_plugin_says_in_it() {
+    let plugin_files = PluginFiles::new();
+    let gate = Gate::install(Format::Vst3, &plugin_files, "track");
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+    let _ = active.controller.set(GAIN, value(0.125)).expect("set");
+    active.push_and_run(None);
+    gate.shut();
+    let told = active.controller.set_track(&TrackInfo::default());
+    gate.wait_for_the_plugin();
+    active.push_and_run(Some((GAIN, value(0.75))));
+    gate.open();
+    get(told);
+    active.push_and_run(None);
+    assert_eq!(active.read_of(GAIN), 0.75);
+    assert_eq!(get(active.controller.value(GAIN)), value(0.75));
+    assert_eq!(active.processors(GAIN), 0.75);
+    assert_eq!(active.controller.pending(), []);
+}
+
+/// Two edits of one parameter in one call: the later one stands.
+#[test]
+fn the_later_of_two_edits_in_one_call_stands() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_TWICE), StatePurpose::Project));
+    let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+    active.push_and_run(None);
+    while active.reports.try_next().is_some() {}
+    // In this call the window gives `Gain` 0.25, then 0.5.
+    let _ = active.controller.set(MODE, value(1.0)).expect("set");
+    assert_eq!(get(active.controller.value(GAIN)), value(0.5));
+    let saved = get(active.controller.save(StatePurpose::Project));
+    assert!(saved.pending.contains(&(GAIN, value(0.5))), "{saved:?}");
+    let told = std::iter::from_fn(|| active.reports.try_next()).filter_map(|report| match report {
+        Report::Notice(Notice::Edit {
+            id: GAIN,
+            kind: EditKind::Value(value),
+        }) => Some(value.get()),
+        _ => None,
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [0.25, 0.5]);
+    active.push_and_run(None);
+    assert_eq!(active.processors(GAIN), 0.5);
+    assert_eq!(active.read_of(GAIN), 0.5);
+    // The controller is told of the block's `Mode`, at which the window edits again.
+    active.push_and_run(None);
+    assert_eq!(active.controller.pending(), []);
 }
 
 /// A value the plugin's window gave after one the app set, with no block between, is the one a

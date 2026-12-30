@@ -150,7 +150,7 @@
 //! | [`EDIT_END`] | the gesture on `Gain` ends |
 //! | [`EDIT_AGAIN`] | the gesture on `Gain` ends, and another begins, with a value |
 //! | [`EDIT_LONE`] | a value of `Gain` with no gesture |
-//! | [`EDIT_TWICE`] | two gestures on `Gain` |
+//! | [`EDIT_TWICE`] | two gestures on `Gain`; in VST 3 also at a set of `Mode` |
 //! | [`EDIT_INTERLEAVED`] | gestures on `Tone` and `Gain`, one inside the other |
 //! | [`EDIT_MIXED`] | a value with no gesture, a gesture, and another value with none, all of `Gain` |
 //! | [`EDIT_HIDDEN`] | values with no gesture of `Hidden` and `Meter` |

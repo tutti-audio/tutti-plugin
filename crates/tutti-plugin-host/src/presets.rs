@@ -108,11 +108,14 @@ impl Controller {
         // No block that starts during the load gives an earlier value over the preset's.
         let loading = self.inner.sender.loading();
         self.binding.load_preset(&location, key)?;
+        let before = self.begin_load(turn);
         self.inner.sender.new_epoch();
-        self.inner.sender.mark_load(turn);
-        drop(loading);
-        // A values change the load reported is taken now, not at a take after the values set next.
+        // A values change the load reported is taken now, as part of the load: not at a take after
+        // the values set next.
         self.sync_controller();
+        self.inner.sender.mark_load(turn);
+        self.end_load(turn, before);
+        drop(loading);
         Ok(())
     }
 }

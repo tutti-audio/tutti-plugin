@@ -22,9 +22,9 @@ use std::sync::atomic::{AtomicU64, Ordering, fence};
 /// The atomic a cell of the table is.
 pub type Cell = AtomicU64;
 
-/// The space between two turns. The numbers between are free for what one act gives a turn of its
-/// own: the values of a loaded state come two after the state, and an edit replaces what is up to
-/// one before it.
+/// The space between two turns. The numbers between are free for what has no turn of its own: the
+/// values of a loaded state come two after the state, an edit replaces what is up to one before it,
+/// and what a plugin says during a call comes three after the newest thing it can know of.
 pub const STEP: u64 = 4;
 
 /// Where a table lies: the counter's cell first, then one cell per parameter.
