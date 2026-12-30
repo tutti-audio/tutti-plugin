@@ -118,6 +118,11 @@ jobs:
         if: runner.os == 'macOS'
       # The server without ARA, which `--all-features` builds in: what it answers an ARA request.
       - run: cargo nextest run -p tutti-plugin-server --features clap,vst3 --locked
+      # The orderings between a block and a load, over loom's model of the atomics.
+      - run: cargo test -p tutti-plugin-types --lib --release --locked applied
+        if: runner.os == 'Linux'
+        env:
+          RUSTFLAGS: --cfg loom
       # nextest does not run doctests.
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo test --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc --locked

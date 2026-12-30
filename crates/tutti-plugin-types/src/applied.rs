@@ -1,0 +1,328 @@
+//! Which of the acts on a parameter the plugin's value comes from: what the host, a plugin server
+//! and the client of one share to agree on what is newest.
+//!
+//! Every act that gives a parameter a value has a number, its turn, drawn from one counter: a
+//! value set, a change pushed, a state loaded, an edit in the plugin's window. The table keeps,
+//! per parameter, the turn of the act the plugin's value comes from. A value is given to the
+//! plugin only if its turn is not older than that, and it is still to be given while it is newer.
+//!
+//! The table lies wherever its `Cells` do: on the heap for a plugin in the app's process, in
+//! shared memory between a client and a plugin server.
+
+use std::fmt;
+use std::sync::Arc;
+
+#[cfg(loom)]
+use loom::sync::atomic::{AtomicU64, Ordering, fence};
+#[cfg(not(loom))]
+use std::sync::atomic::{AtomicU64, Ordering, fence};
+
+/// The atomic a cell of the table is.
+pub type Cell = AtomicU64;
+
+/// The space between two turns. The numbers between are free for what one act gives a turn of its
+/// own: the values of a loaded state come two after the state, and an edit replaces what is up to
+/// one before it.
+pub const STEP: u64 = 4;
+
+/// Where a table lies: the counter's cell first, then one cell per parameter.
+pub trait Cells: Send + Sync {
+    /// How many cells there are.
+    fn count(&self) -> usize;
+
+    /// The cell at `index`, which is below [`count`](Self::count).
+    fn cell(&self, index: usize) -> &Cell;
+}
+
+impl Cells for Box<[Cell]> {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn cell(&self, index: usize) -> &Cell {
+        &self[index]
+    }
+}
+
+/// The table. A clone is another handle of the same one.
+#[derive(Clone)]
+pub struct Applied {
+    cells: Arc<dyn Cells>,
+}
+
+impl fmt::Debug for Applied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Applied")
+            .field("parameters", &self.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Applied {
+    /// A table of `parameters` on the heap.
+    #[must_use]
+    pub fn new(parameters: usize) -> Applied {
+        let cells: Box<[Cell]> = (0..=parameters).map(|_| Cell::new(0)).collect();
+        Applied {
+            cells: Arc::new(cells),
+        }
+    }
+
+    /// The table in `cells`, as whoever made it left it.
+    #[must_use]
+    pub fn over(cells: Arc<dyn Cells>) -> Applied {
+        Applied { cells }
+    }
+
+    /// Sets the counter and every parameter to `turn`, before the table is shared: no turn drawn
+    /// from it then is older than `turn`.
+    pub fn start_at(&self, turn: u64) {
+        for index in 0..self.cells.count() {
+            self.cells.cell(index).store(turn, Ordering::Release);
+        }
+    }
+
+    /// How many parameters the table has.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.cells.count().saturating_sub(1)
+    }
+
+    /// Whether it has none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The turn of a new act.
+    ///
+    /// Relaxed is enough: the counter alone orders two turns drawn one after the other, and what
+    /// a turn belongs to travels by a message or a slot, which order it.
+    #[must_use]
+    pub fn draw(&self) -> u64 {
+        match self.cells.count() {
+            0 => 0,
+            _ => self
+                .cells
+                .cell(0)
+                .fetch_add(STEP, Ordering::Relaxed)
+                .wrapping_add(STEP),
+        }
+    }
+
+    /// The turn of the act the value of the parameter in `slot` comes from. 0 for a slot the table
+    /// does not have.
+    ///
+    /// Acquire: whoever sees a turn here also sees what was written before it was put here, such
+    /// as what the plugin did with the value.
+    #[must_use]
+    pub fn turn_of(&self, slot: usize) -> u64 {
+        self.slot(slot)
+            .map_or(0, |cell| cell.load(Ordering::Acquire))
+    }
+
+    /// Whether a value of `turn` is still to be given to the plugin: newer than what it has.
+    #[must_use]
+    pub fn is_newer(&self, slot: usize, turn: u64) -> bool {
+        turn > self.turn_of(slot)
+    }
+
+    /// The plugin's value now comes from the act of `turn`, unless it comes from a newer one.
+    ///
+    /// Release, for the readers' Acquire.
+    pub fn advance(&self, slot: usize, turn: u64) {
+        if let Some(cell) = self.slot(slot) {
+            cell.fetch_max(turn, Ordering::Release);
+        }
+    }
+
+    /// [`advance`](Self::advance) for every parameter.
+    pub fn advance_all(&self, turn: u64) {
+        for slot in 0..self.len() {
+            self.advance(slot, turn);
+        }
+    }
+
+    /// A loaded state gave every parameter its value, at `turn`: also those that had a newer one.
+    ///
+    /// Only while no block runs ([`Blocks::wait_for_running`]): a block could otherwise advance
+    /// a parameter after this and take back what the state replaced.
+    pub fn replace_all(&self, turn: u64) {
+        for slot in 0..self.len() {
+            if let Some(cell) = self.slot(slot) {
+                cell.store(turn, Ordering::Release);
+            }
+        }
+    }
+
+    fn slot(&self, slot: usize) -> Option<&Cell> {
+        (slot < self.len()).then(|| self.cells.cell(slot + 1))
+    }
+}
+
+/// Counts the blocks and flushes of one processor, so that a load can wait for the one that runs.
+/// The count is odd while one does.
+#[derive(Debug, Default)]
+pub struct Blocks {
+    count: AtomicU64,
+}
+
+/// A block or flush that runs. Dropping it ends it, in a panic too.
+#[derive(Debug)]
+pub struct Running<'a>(&'a Blocks);
+
+impl Blocks {
+    /// A block or flush begins. Its thread then looks whether a load has asked to be alone.
+    #[must_use]
+    pub fn enter(&self) -> Running<'_> {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        // Pairs with the fence of `wait_for_running`: either that load sees this block, or this
+        // block sees what the loading thread wrote before its fence.
+        fence(Ordering::SeqCst);
+        Running(self)
+    }
+
+    /// Waits until the block that runs now, if one does, has ended. `wait` is called between two
+    /// looks; `false` from it gives up, and so does this.
+    ///
+    /// The caller has first written what makes a block that begins from here on leave values
+    /// alone.
+    pub fn wait_for_running(&self, mut wait: impl FnMut() -> bool) -> bool {
+        fence(Ordering::SeqCst);
+        // Acquire, to see all that the block that ended did.
+        let seen = self.count.load(Ordering::Acquire);
+        if seen.is_multiple_of(2) {
+            return true;
+        }
+        while self.count.load(Ordering::Acquire) == seen {
+            if !wait() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        // Release, for the waiting load's Acquire.
+        self.0.count.fetch_add(1, Ordering::Release);
+    }
+}
+
+#[cfg(all(test, not(loom)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_is_to_be_given_while_it_is_newer() {
+        let table = Applied::new(2);
+        let first = table.draw();
+        let second = table.draw();
+        assert!(second >= first + STEP);
+        assert!(table.is_newer(0, first));
+        table.advance(0, second);
+        assert!(!table.is_newer(0, first));
+        assert!(!table.is_newer(0, second));
+        assert!(table.is_newer(1, first));
+        table.advance(0, first);
+        assert_eq!(table.turn_of(0), second);
+        table.replace_all(first);
+        assert_eq!(table.turn_of(0), first);
+    }
+
+    #[test]
+    fn a_slot_the_table_does_not_have_is_left_alone() {
+        let table = Applied::new(1);
+        table.advance(1, 8);
+        assert_eq!(table.turn_of(1), 0);
+        assert_eq!(Applied::new(0).len(), 0);
+    }
+
+    #[test]
+    fn a_wait_gives_up_on_a_block_that_does_not_end() {
+        let blocks = Blocks::default();
+        assert!(blocks.wait_for_running(|| false));
+        let running = blocks.enter();
+        assert!(!blocks.wait_for_running(|| false));
+        drop(running);
+        assert!(blocks.wait_for_running(|| false));
+    }
+}
+
+#[cfg(all(test, loom))]
+mod loom_tests {
+    use loom::sync::Arc as LoomArc;
+    use loom::sync::atomic::AtomicBool;
+    use loom::thread;
+
+    use super::*;
+
+    /// A block that gives the plugin a value against a load: the load's turn is what stays, also
+    /// when the block's value was newer than the load.
+    #[test]
+    fn a_load_stands_over_the_block_it_waited_for() {
+        for given in [4, 12] {
+            loom::model(move || {
+                let table = Applied::new(1);
+                let blocks = LoomArc::new(Blocks::default());
+                let loading = LoomArc::new(AtomicBool::new(false));
+                let audio = {
+                    let (table, blocks, loading) = (table.clone(), blocks.clone(), loading.clone());
+                    thread::spawn(move || {
+                        let _running = blocks.enter();
+                        if !loading.load(Ordering::Acquire) {
+                            table.advance(0, given);
+                        }
+                    })
+                };
+                loading.store(true, Ordering::Release);
+                blocks.wait_for_running(|| {
+                    thread::yield_now();
+                    true
+                });
+                table.replace_all(8);
+                loading.store(false, Ordering::Release);
+                audio.join().expect("the block");
+                // A block that began after the load was over advances again, as it may.
+                let turn = table.turn_of(0);
+                assert!(turn == 8 || (given > 8 && turn == given), "{turn}");
+            });
+        }
+    }
+
+    /// The block thread and the main thread advance one parameter: the newer turn stays.
+    #[test]
+    fn the_newer_of_two_advances_stays() {
+        loom::model(|| {
+            let table = Applied::new(1);
+            let other = {
+                let table = table.clone();
+                thread::spawn(move || table.advance(0, 8))
+            };
+            table.advance(0, 4);
+            other.join().expect("the other");
+            assert_eq!(table.turn_of(0), 8);
+        });
+    }
+
+    /// Whoever sees a turn sees what was done before it was put there.
+    #[test]
+    fn a_turn_is_seen_after_what_it_stands_for() {
+        loom::model(|| {
+            let table = Applied::new(1);
+            let plugin = LoomArc::new(AtomicU64::new(0));
+            let audio = {
+                let (table, plugin) = (table.clone(), plugin.clone());
+                thread::spawn(move || {
+                    plugin.store(1, Ordering::Relaxed);
+                    table.advance(0, 4);
+                })
+            };
+            if table.turn_of(0) == 4 {
+                assert_eq!(plugin.load(Ordering::Relaxed), 1);
+            }
+            audio.join().expect("the block");
+        });
+    }
+}

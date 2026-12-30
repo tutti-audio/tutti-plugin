@@ -95,6 +95,9 @@
 
 mod accepts;
 mod activation;
+/// Shared by this repository's host, server and client. Not part of the public API.
+#[doc(hidden)]
+pub mod applied;
 mod automation;
 mod block;
 mod closed;

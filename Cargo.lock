@@ -1760,6 +1760,7 @@ dependencies = [
  "bitflags",
  "dpi",
  "futures-channel",
+ "loom",
  "postcard",
  "rgb",
  "serde",

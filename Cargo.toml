@@ -113,6 +113,8 @@ private_intra_doc_links = "deny"
 missing_docs = "warn"
 missing_debug_implementations = "deny"
 unreachable_pub = "deny"
+# The models in `tutti-plugin-types` are built under a cfg of their own, in CI.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 
 [workspace.lints.clippy]
 missing_errors_doc = "warn"

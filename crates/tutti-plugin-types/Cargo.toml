@@ -52,6 +52,10 @@ tutti-events.workspace = true
 serde_bytes = { workspace = true, optional = true, features = ["alloc"] }
 base64 = { workspace = true, optional = true }
 
+# The orderings between a block and a load, which CI checks over loom's atomics.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
 [dev-dependencies]
 tutti-test-support.workspace = true
 serde_json.workspace = true
