@@ -333,13 +333,14 @@ fn priority_refused(e: impl std::error::Error + Send + Sync + 'static) -> Error 
 }
 
 /// Reads a request's values and gives each to `set`. Ones the client took before a restore that has
-/// run since are what the state replaced, and are given to nobody.
+/// run since are what the state replaced, and are given to nobody. Returns whether they were given,
+/// which is whether the request's mark counts.
 fn apply_request_values(
     get: &mut Get<'_>,
     header: &Header,
     restores: u32,
     mut set: impl FnMut(ParamChange),
-) -> Option<()> {
+) -> Option<bool> {
     let current = header.restores >= restores;
     for _ in 0..get.count()? {
         let value = block::get_value(get)?;
@@ -347,7 +348,7 @@ fn apply_request_values(
             set(value);
         }
     }
-    Some(())
+    Some(current)
 }
 
 /// Why a request failed.
@@ -384,7 +385,7 @@ struct BlockAnswer {
     frames: usize,
     /// A gesture began or ended in it.
     has_gesture: bool,
-    /// The mark of the request's values, once the processor has them.
+    /// The mark of the request's values, once the plugin has them, or 0.
     mark: u64,
 }
 
@@ -422,7 +423,9 @@ impl<F: Float> BlockRunner<F> {
             len: put.written().unwrap_or(0),
             frames,
             has_gesture,
-            mark,
+            // While a value waits for room, or a block failed with it, the plugin does not have
+            // all that the mark stands for. A later request carries a mark at least as great.
+            mark: if head.settled { mark } else { 0 },
         }
     }
 
@@ -446,7 +449,7 @@ impl<F: Float> BlockRunner<F> {
         out.clear();
         let mut get = Get::new(&request[..len.min(request.len())]);
         let header = Header::get(&mut get).ok_or(BlockFailure::Request)?;
-        apply_request_values(&mut get, &header, restores, |value| {
+        let is_current = apply_request_values(&mut get, &header, restores, |value| {
             // The unit already has a value that only its main thread can give it. Another that the plugin does not take
             // is counted by the processor.
             if processor.accepts().check_change(value.id) != Err(PushErrorKind::NotAutomatable) {
@@ -454,7 +457,9 @@ impl<F: Float> BlockRunner<F> {
             }
         })
         .ok_or(BlockFailure::Request)?;
-        *mark = header.mark;
+        if is_current {
+            *mark = header.mark;
+        }
         let reset = match header.reset {
             true => processor.reset().map_err(BlockFailure::Reset),
             false => Ok(()),

@@ -223,6 +223,43 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
     }
 }
 
+/// A value that waits for room, behind the changes pushed to a block, is not one the plugin has.
+#[test]
+fn a_mark_is_not_reached_while_a_value_waits_for_room() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let capacity = Capacity {
+            param_changes: NonZeroU32::new(1).expect("one"),
+            ..Capacity::default()
+        };
+        let (_server, mut active) = activate_with_capacity(format, &plugin_files, capacity);
+        let mut writable = active
+            .controller
+            .check_writable()
+            .into_iter()
+            .filter_map(|(id, can)| can.is_ok().then_some(id))
+            .filter(|&id| id != GAIN);
+        let other = writable.next().expect("a second parameter");
+        let given = active.controller.set(GAIN, value(0.25)).expect("set");
+        let is_reached =
+            |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
+        // The pushed change has the block's one place. The second block is answered after the
+        // server has noted the first.
+        active.push_and_run(Some((other, value(0.25))));
+        active.push_and_run(Some((other, value(0.75))));
+        // Answered after what the server had to say of the values.
+        active.read_of(GAIN);
+        assert!(!active.seen.iter().any(is_reached), "{format}");
+        while let Some(report) = active.reports.try_next() {
+            assert!(!is_reached(&report), "{format}: the value still waits");
+        }
+
+        active.push_and_run(None);
+        active.until_reached(given);
+        assert_eq!(active.processors(GAIN), 0.25, "{format}");
+    }
+}
+
 /// With more values than a flush carries, a mark is reached only after several.
 #[test]
 fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
