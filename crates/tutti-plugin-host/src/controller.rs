@@ -531,6 +531,7 @@ impl Controller {
         if self.inner.notices.editor_closed {
             self.drop_answer_if_editor_closed();
         }
+        let reading = self.unanswered_reading();
         let Controller {
             binding,
             resize,
@@ -540,6 +541,7 @@ impl Controller {
             Ok(mut deactivated) => {
                 // Those gathered for the stream and not given came first.
                 let gathered = inner.reporting.drain_notices();
+                deactivated.reports = inner.reporting.due(reading);
                 let mut pending: BTreeMap<_, _> = inner.sender.pending().collect();
                 pending.extend(untaken);
                 deactivated.pending = pending.into_iter().collect();

@@ -14,8 +14,8 @@ use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Losses, Normalized};
 
 use crate::cases::{
-    Case, CaseContext, configure, configure_controller, controller_transcripts, load,
-    trigger_controller,
+    Case, CaseContext, close, configure, configure_controller, controller_transcripts, deactivate,
+    load, trigger_controller,
 };
 use crate::process::{Audio, block, end, layout, main_signal, records, setup};
 use crate::spec::trigger;
@@ -98,6 +98,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "nothing_is_set_together_with_a_parameter_declared_badly",
             nothing_is_set_with_a_bad_parameter,
         ),
+        (
+            "a_reading_and_a_mark_outlive_a_deactivation",
+            reports_outlive_a_deactivation,
+        ),
     ];
     if format == Format::Au {
         // In process an Audio Unit's parameter is set at the call. A server adds the case it leaves out.
@@ -136,6 +140,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             (
                 "a_knob_turned_after_a_restore_stands_over_its_values",
                 a_knob_turned_after_a_restore,
+            ),
+            (
+                "a_knob_turned_right_after_a_reactivation_is_taken",
+                a_knob_right_after_a_reactivation,
             ),
             (
                 "a_manual_parameter_is_edited_between_begin_and_end",
@@ -252,6 +260,35 @@ fn nothing_is_set_together(context: &CaseContext<'_>) {
     end(controller, processor);
 }
 
+/// Neither is read before the deactivation, and both are there after it: in a server in its stream still, in this
+/// process beside what the deactivation gives back.
+fn reports_outlive_a_deactivation(context: &CaseContext<'_>) {
+    let gain = id(spec::id::GAIN);
+    let (mut controller, mut processor) = start(context, 0);
+    let given = controller.set_all(&[(gain, n(0.25))]).expect("set");
+    run(&mut processor);
+    let asked = controller.read_values().expect("asked");
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let reports = deactivated.reports;
+    assert!(
+        reports
+            .iter()
+            .any(|report| matches!(report, Report::ValuesTaken(mark) if *mark >= given)),
+        "{reports:?}"
+    );
+    let answer = reports.iter().find_map(|report| match report {
+        Report::ValuesRead { at, values } if *at >= asked => Some(values),
+        _ => None,
+    });
+    let Some(Ok(values)) = answer else {
+        panic!("no answer to the reading: {reports:?}");
+    };
+    assert!(values.contains(&(gain, n(0.25))), "{values:?}");
+    close(deactivated.plugin);
+}
+
 /// `Mode` is declared badly, which only its range or its steps say: its id is known and it is not read-only.
 fn nothing_is_set_with_a_bad_parameter(context: &CaseContext<'_>) {
     let [gain, mode] = [spec::id::GAIN, spec::id::MODE].map(id);
@@ -301,6 +338,32 @@ fn an_edit_comes_before_the_reading(context: &CaseContext<'_>) {
             .any(|notice| matches!(notice, Notice::Edit { .. })),
         "{again:?}"
     );
+    end(controller, processor);
+}
+
+/// The plugin's user turns a knob, and again after a reactivation before any block has run: the next block takes
+/// it, and nothing is left pending.
+fn a_knob_right_after_a_reactivation(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
+    trigger_controller(&mut controller, 0, trigger::EDIT_AT_TRACK, None);
+    let turn = |controller: &mut Controller| {
+        controller
+            .set_track(&TrackInfo::default())
+            .expect("a track");
+        thread::sleep(Duration::from_millis(50));
+        let _ = controller.reports();
+    };
+    turn(&mut controller);
+    run(&mut processor);
+    let plugin = deactivate(controller, processor);
+    let (mut controller, mut processor) = plugin
+        .activate::<f32>(setup(layout(context, false)))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate again: {e:?}"));
+    turn(&mut controller);
+    run(&mut processor);
+    run(&mut processor);
+    let _ = controller.reports();
+    assert_eq!(pending(&controller), []);
     end(controller, processor);
 }
 

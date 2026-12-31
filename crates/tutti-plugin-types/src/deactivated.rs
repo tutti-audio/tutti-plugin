@@ -1,6 +1,6 @@
 use tutti_units::Normalized;
 
-use crate::{Error, Notice, ParamId};
+use crate::{Error, Notice, ParamId, Report};
 
 /// A plugin that was just deactivated, and what was left over.
 ///
@@ -34,6 +34,11 @@ pub struct Deactivated<P> {
     ///
     /// A change of the tail is left out, because the next activation reads the tail again.
     pub notices: Vec<Notice>,
+    /// The [`Report::ValuesRead`] and [`Report::ValuesTaken`] that were due and that you had not
+    /// read: a reading asked for and not yet given is answered with what the plugin had at the
+    /// end. A plugin in a server gives them in its stream of reports instead, so for one this is
+    /// empty.
+    pub reports: Vec<Report>,
 }
 
 impl<P> Deactivated<P> {
@@ -46,6 +51,7 @@ impl<P> Deactivated<P> {
             stop_error: None,
             pending: Vec::new(),
             notices: Vec::new(),
+            reports: Vec::new(),
         }
     }
 
@@ -58,6 +64,7 @@ impl<P> Deactivated<P> {
             stop_error: self.stop_error,
             pending: self.pending,
             notices: self.notices,
+            reports: self.reports,
         }
     }
 }

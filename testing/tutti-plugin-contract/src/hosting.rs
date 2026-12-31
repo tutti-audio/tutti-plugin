@@ -89,14 +89,23 @@ impl<T> std::ops::DerefMut for PluginWithReports<T> {
 impl<T> PluginWithReports<T> {
     /// The notices among the reports not yet read, as a take would give them.
     fn taken(&mut self) -> Vec<Notice> {
+        self.taken_with_reports().0
+    }
+
+    /// The notices among the reports not yet read, and the others.
+    fn taken_with_reports(&mut self) -> (Vec<Notice>, Vec<Report>) {
+        let mut others = Vec::new();
         let notices: tutti_plugin_types::Notices = std::iter::from_fn(|| self.reports.try_next())
             .filter_map(|report| match report {
                 client::Report::Notice(notice) => Some(notice),
-                _ => None,
+                other => {
+                    others.push(other);
+                    None
+                }
             })
             .collect();
         // In the order a take gives them in process, which the cases are written for.
-        notices.into_vec()
+        (notices.into_vec(), others)
     }
 }
 
@@ -508,6 +517,8 @@ pub(crate) struct Deactivated {
     pub(crate) stop_error: Option<Error>,
     pub(crate) pending: Vec<(ParamId, Normalized)>,
     pub(crate) notices: Vec<Notice>,
+    /// In a server, what its stream had beside the notices by the answer.
+    pub(crate) reports: Vec<Report>,
 }
 
 /// An activation's main-thread half.
@@ -907,6 +918,11 @@ impl Controller {
                         stop_error: deactivated.stop_error,
                         pending: ids.values(deactivated.pending),
                         notices: ids.notices(deactivated.notices),
+                        reports: deactivated
+                            .reports
+                            .into_iter()
+                            .map(|report| ids.report(report))
+                            .collect(),
                     }),
                     Err(failed) => {
                         Err(failed
@@ -923,12 +939,18 @@ impl Controller {
                             reports,
                         };
                         // Before the ids go with the plugin: this take is the one a load is hidden from.
-                        let notices = ids.notices(plugin.taken());
+                        let (notices, reports) = plugin.taken_with_reports();
+                        let notices = ids.notices(notices);
+                        let reports = reports
+                            .into_iter()
+                            .map(|report| ids.report(report))
+                            .collect();
                         Ok(Deactivated {
                             plugin: Plugin::Remote(plugin, ids),
                             stop_error: deactivated.stop_error,
                             pending: ids.values(deactivated.pending),
                             notices,
+                            reports,
                         })
                     }
                     Err(failed) => Err(refused(failed, |(handle, p)| {

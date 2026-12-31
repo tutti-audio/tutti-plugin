@@ -80,6 +80,23 @@ impl Reporting {
         }
     }
 
+    /// The mark the plugin has got to and that no [`Report::ValuesTaken`] has said yet.
+    fn untold_mark(&self) -> Option<u64> {
+        let taken = self.progress.taken.load(Ordering::Acquire);
+        (taken > self.reported).then_some(taken)
+    }
+
+    /// What is due beside the notices at a deactivation, which `reading` ends.
+    pub(crate) fn due(&mut self, reading: Option<Report>) -> Vec<Report> {
+        let mut due: Vec<_> = std::mem::take(&mut self.queue).into();
+        due.retain(|report| !matches!(report, Report::Notice(_)));
+        if let Some(mark) = self.untold_mark() {
+            due.push(Report::ValuesTaken(ValueMark::new(mark)));
+        }
+        due.extend(reading);
+        due
+    }
+
     /// The notices gathered for the stream and not yet given, which are no longer in it.
     pub(crate) fn drain_notices(&mut self) -> Vec<Notice> {
         let mut notices = Vec::new();
@@ -210,29 +227,43 @@ impl Controller {
             return Some(report);
         }
         // Read before the notices: what the plugin said while it took the values comes first.
-        let taken = self.inner.reporting.progress.taken.load(Ordering::Acquire);
+        let taken = self.inner.reporting.untold_mark();
         let notices = self.take_notices();
         self.inner
             .reporting
             .queue
             .extend(notices.into_iter().map(Report::Notice));
-        if taken > self.inner.reporting.reported {
+        if let Some(taken) = taken {
             self.inner.reporting.reported = taken;
             let report = Report::ValuesTaken(ValueMark::new(taken));
             self.inner.reporting.queue.push_back(report);
         }
         if let Some(at) = self.inner.reporting.asked_read.take() {
-            let ids = self.inner.sender.ids();
-            let values = ids
-                .iter()
-                .filter_map(|&id| Some((id, self.value(id).ok()?)))
-                .collect();
-            let report = Report::ValuesRead {
-                at,
-                values: Ok(values),
-            };
+            let report = self.reading(at);
             self.inner.reporting.queue.push_back(report);
         }
         self.inner.reporting.queue.pop_front()
+    }
+
+    /// The answer to the reading of the mark `at`, with what the plugin has now.
+    fn reading(&mut self, at: ValueMark) -> Report {
+        let values = self
+            .inner
+            .sender
+            .ids()
+            .into_iter()
+            .filter_map(|id| Some((id, self.value(id).ok()?)))
+            .collect();
+        Report::ValuesRead {
+            at,
+            values: Ok(values),
+        }
+    }
+
+    /// The answer to a reading asked for and not yet given. It stays asked for, as the
+    /// deactivation that wants it may fail.
+    pub(crate) fn unanswered_reading(&mut self) -> Option<Report> {
+        let at = self.inner.reporting.asked_read?;
+        Some(self.reading(at))
     }
 }
