@@ -122,7 +122,10 @@ pub(super) fn activate<F: SampleWidth>(
     // processor has to give it, and newer than the edits above.
     let set_by = turn_table.draw();
     controller.end_call();
-    controller.heard(0);
+    // The client draws its next turn from the answer, after this one. What the plugin says
+    // during a call from now on is then newer than the values it was given above, though no
+    // block has taken them yet.
+    controller.heard(set_by);
     signal.reset_for_activation();
     let accepts = Box::new(processor.accepts().clone());
     // The edits whose values the plugin was given, and those made as it was activated: the client
