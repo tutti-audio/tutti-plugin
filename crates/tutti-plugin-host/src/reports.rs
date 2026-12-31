@@ -97,8 +97,9 @@ impl Reporting {
 impl Controller {
     /// Sets several values, as [`set`](Self::set) does each, and returns a mark for them.
     ///
-    /// None is set if one of them cannot be, for its id or because it is read-only. A value that a
-    /// VST 3 plugin refuses is reported as [`Notice::SetRefused`], and the others are set.
+    /// None is set if one of them cannot be: for its id, because it is read-only, or because the
+    /// plugin declared it badly. A value that a VST 3 plugin refuses is reported as
+    /// [`Notice::SetRefused`], and the others are set.
     ///
     /// A [`Report::ValuesTaken`] with a mark at least as great follows a block or
     /// [flush](crate::Processor::flush), sent after this call, that the plugin runs and that leaves

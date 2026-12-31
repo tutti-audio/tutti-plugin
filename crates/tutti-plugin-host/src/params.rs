@@ -280,8 +280,9 @@ impl Controller {
     }
 
     /// Fails as [`set`](Self::set) does for a parameter that takes no value.
-    pub(crate) fn check_settable(&self, call: &str, id: ParamId) -> Result<(), Error> {
-        self.writable(call, id).map(drop)
+    pub(crate) fn check_settable(&mut self, call: &str, id: ParamId) -> Result<(), Error> {
+        let (slot, _) = self.writable(call, id)?;
+        self.binding.refusal(slot)
     }
 
     /// The slot of the parameter `id`, which takes a value.

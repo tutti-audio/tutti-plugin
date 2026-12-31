@@ -94,6 +94,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             "nothing_is_set_together_with_a_value_that_cannot_be",
             nothing_is_set_together,
         ),
+        (
+            "nothing_is_set_together_with_a_parameter_declared_badly",
+            nothing_is_set_with_a_bad_parameter,
+        ),
     ];
     if format == Format::Au {
         // In process an Audio Unit's parameter is set at the call. A server adds the case it leaves out.
@@ -243,6 +247,20 @@ fn nothing_is_set_together(context: &CaseContext<'_>) {
         .set_all(&[(gain, n(0.25)), (id(spec::id::METER), n(0.5))])
         .expect_err("a meter takes no value");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert_eq!(pending(&controller), []);
+    assert_eq!(value(&mut controller, spec::id::GAIN), before);
+    end(controller, processor);
+}
+
+/// `Mode` is declared badly, which only its range or its steps say: its id is known and it is not read-only.
+fn nothing_is_set_with_a_bad_parameter(context: &CaseContext<'_>) {
+    let [gain, mode] = [spec::id::GAIN, spec::id::MODE].map(id);
+    let (mut controller, processor) = start(context, spec::script::MALFORMED_PARAM);
+    let before = value(&mut controller, spec::id::GAIN);
+    let error = controller
+        .set_all(&[(gain, n(0.25)), (mode, n(0.5))])
+        .expect_err("a parameter declared badly takes no value");
+    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
     assert_eq!(pending(&controller), []);
     assert_eq!(value(&mut controller, spec::id::GAIN), before);
     end(controller, processor);
