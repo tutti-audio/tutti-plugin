@@ -7,7 +7,7 @@
   server.
 - In a server, a VST 3 value you set reaches the processing only after the plugin's controller took
   it on the server's main thread: usually with the next block, later while the plugin is busy there.
-  An offline block waits for it.
+  An offline block waits for it, and fails with `TimedOut` after 5 seconds without it.
 - **Breaking:** `Deactivated` has no `notices`. What you had not read stays in the stream,
   which `Plugin::try_next_report` and `Plugin::take_notices` give, and the next activation's
   `Controller` goes on with it. It is lost on `close`.

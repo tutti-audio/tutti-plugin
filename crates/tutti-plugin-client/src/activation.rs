@@ -463,7 +463,8 @@ impl Controller {
     /// processing with a block you send after the controller took it: usually the next one, a later
     /// one while the plugin is busy on that thread, as when it opens its window. An
     /// [offline](crate::ProcessMode::Offline) block waits for it, so it has every value you set
-    /// before it.
+    /// before it, or fails after 5 seconds: see
+    /// [`recv_deadline`](crate::Processor::recv_deadline).
     ///
     /// So a set is heard once the plugin has taken it. What must be on time goes through the
     /// processor, with [`push_param`](crate::Processor::push_param), which waits for nothing.

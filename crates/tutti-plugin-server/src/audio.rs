@@ -240,9 +240,9 @@ struct BlockRunner<F: Float> {
     signal: Option<Arc<AudioSignals>>,
 }
 
-/// How long an offline block waits for the main thread to have given what was set before it: less
-/// than the client's limit on a block, more than a restore's wait for one.
-const GIVEN_WAIT: Duration = Duration::from_secs(5);
+/// How long an offline block waits for the main thread to have given what was set before it, before
+/// it fails: less than the client's limit on a block, more than a restore's wait for one.
+const GIVEN_VALUES_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl<F: Float> BlockRunner<F> {
     fn new(processor: Processor<F>, setup: &Setup, params: usize) -> BlockRunner<F> {
@@ -379,6 +379,8 @@ enum BlockFailure {
     Plugin(ProcessError),
     /// The reset was refused.
     Reset(ProcessError),
+    /// An offline block ran without a value set before it: the controller did not take it in time.
+    ValuesNotTaken,
 }
 
 impl BlockFailure {
@@ -393,6 +395,10 @@ impl BlockFailure {
                 ProcessError::new(error.kind(), format_args!("reset: {}", error.reason()))
                     .with_source(error.source_text().unwrap_or_default())
             }
+            BlockFailure::ValuesNotTaken => ProcessError::new(
+                ErrorKind::TimedOut,
+                "process: the plugin did not take a value set before the block in time",
+            ),
         }
     }
 }
@@ -494,10 +500,16 @@ impl<F: Float> BlockRunner<F> {
             None => u64::MAX,
         };
         let start = Instant::now();
-        while *is_offline && given(signal) < header.mark && start.elapsed() < GIVEN_WAIT {
+        while *is_offline && given(signal) < header.mark && start.elapsed() < GIVEN_VALUES_TIMEOUT {
             thread::sleep(Duration::from_micros(50));
         }
-        *mark = header.mark.min(given(signal));
+        let given_mark = given(signal);
+        *mark = header.mark.min(given_mark);
+        // The block runs all the same, so that its events reach the plugin, and says that it failed.
+        let values_taken = match *is_offline && given_mark < header.mark {
+            true => Err(BlockFailure::ValuesNotTaken),
+            false => Ok(()),
+        };
         if header.pushed_at > 0 {
             processor.pushed_at(header.pushed_at);
         }
@@ -520,7 +532,7 @@ impl<F: Float> BlockRunner<F> {
         }
         if header.flush {
             let flushed = processor.flush(out).map_err(BlockFailure::Plugin);
-            return reset.and(flushed).map(|()| (0, None));
+            return values_taken.and(reset).and(flushed).map(|()| (0, None));
         }
         let frames = usize::try_from(header.frames).map_err(|_| BlockFailure::Request)?;
         let audio = get.rest();
@@ -562,7 +574,10 @@ impl<F: Float> BlockRunner<F> {
             block = block.transport(transport);
         }
         let processed = processor.process(block, out).map_err(BlockFailure::Plugin);
-        reset.and(processed).map(|status| (frames, Some(status)))
+        values_taken
+            .and(reset)
+            .and(processed)
+            .map(|status| (frames, Some(status)))
     }
 }
 
