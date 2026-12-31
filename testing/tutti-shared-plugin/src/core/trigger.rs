@@ -53,6 +53,7 @@
 //! | [`REFUSE_CONTROLLER_LOAD`] | | the controller's `setState` answers `kResultFalse` |
 //! | [`NO_STATE_EXTENSION`] | the plugin has no `clap.state` | |
 //! | [`REFUSE_SET`] | | the controller's `setParamNormalized` answers `kResultFalse`, but for `Script` |
+//! | [`REFUSE_GAIN_SET`] | | the controller's `setParamNormalized` of `Gain` answers `kResultFalse` |
 //! | [`REFUSE_FLUSH`] | | a `process` of no frames answers `kResultFalse` |
 //! | [`REFUSE_STOP`] | | `setProcessing(false)` answers `kResultFalse` |
 //! | [`REFUSE_PORTS`] | from then on `audio_ports_activation.set_active` answers false | |
@@ -382,6 +383,7 @@ pub(crate) const EDIT_AT_FLUSH: u8 = 100;
 pub(crate) const VALUES_AT_TRACK: u8 = 101;
 pub(crate) const EDIT_AT_TRACK: u8 = 102;
 pub(crate) const EDIT_THEN_VALUES: u8 = 115;
+pub(crate) const REFUSE_GAIN_SET: u8 = 116;
 pub(crate) const EDIT_AT_SET: u8 = 122;
 
 /// More commands than either binding's queue holds.

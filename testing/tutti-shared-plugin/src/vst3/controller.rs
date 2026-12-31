@@ -350,6 +350,9 @@ impl IEditControllerTrait for Controller {
             Some(_) if self.core.trigger() == trigger::REFUSE_SET && id != spec::SCRIPT => {
                 kResultFalse
             }
+            Some(_) if self.core.trigger() == trigger::REFUSE_GAIN_SET && id == spec::GAIN => {
+                kResultFalse
+            }
             Some(_) => {
                 if id == spec::TONE {
                     gate::at("set");

@@ -42,7 +42,8 @@ impl Controller {
     /// - [`Refused`](crate::ErrorKind::Refused): the parameter is read-only.
     /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter of a CLAP plugin or an Audio
     ///   Unit has an invalid range.
-    /// - For VST 3, any other error with which the plugin rejects the value.
+    /// - For VST 3, any other error with which the plugin rejects the value. A refused value is
+    ///   never heard here; a plugin in a server can play it for about a block.
     ///
     /// # Examples
     ///
@@ -201,6 +202,23 @@ impl Controller {
             self.inner.sender.turn_table().advance(slot, turn);
         }
         Ok(())
+    }
+
+    /// For a plugin server, whose processor may have the value of `turn` that the controller has
+    /// refused: gives it what the controller has, unless it was given something newer.
+    #[doc(hidden)]
+    pub fn give_back_refused(&mut self, id: ParamId, turn: u64) {
+        let Ok((slot, param)) = self.writable("set", id) else {
+            return;
+        };
+        // A processor takes no value of another parameter from a block.
+        if !param.flags.contains(ParamFlags::AUTOMATABLE) {
+            return;
+        }
+        let Ok(reading) = self.binding.reading(slot) else {
+            return;
+        };
+        self.inner.sender.give_back(slot, reading.value, turn);
     }
 
     /// Whether the plugin has been given something newer than the last edit of the parameter `id`,

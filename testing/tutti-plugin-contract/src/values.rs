@@ -10,7 +10,7 @@ use tutti_plugin_types::{
     EditKind, ErrorKind, Notice, ParamChange, ParamFlags, ParamId, PresetLocation, PushErrorKind,
     Report, Setup, StatePurpose, TrackInfo,
 };
-use tutti_shared_plugin::transcript::Kind;
+use tutti_shared_plugin::transcript::{self, Kind};
 use tutti_units::{Losses, Normalized};
 
 use crate::cases::{
@@ -136,6 +136,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
         // VST 3 has no plain range that could have equal ends.
         Format::Clap => vec![("a_range_of_one_value_sends_it", a_range_of_one_value)],
         Format::Vst3 => vec![
+            (
+                "a_refused_value_is_given_to_nobody",
+                a_refused_value_is_given_to_nobody,
+            ),
             (
                 "an_edit_is_reported_before_a_reading_that_has_it",
                 an_edit_comes_before_the_reading,
@@ -290,6 +294,45 @@ fn reports_outlive_a_deactivation(context: &CaseContext<'_>) {
     };
     assert!(values.contains(&(gain, n(0.25))), "{values:?}");
     close(deactivated.plugin);
+}
+
+/// The controller refuses `Gain`: in the end neither it nor the processor has the value, nothing waits, and the
+/// values set beside it are set.
+fn a_refused_value_is_given_to_nobody(context: &CaseContext<'_>) {
+    let [gain, tone] = [spec::id::GAIN, spec::id::TONE].map(id);
+    let (mut controller, mut processor) = start(context, 0);
+    trigger_controller(&mut controller, 0, trigger::REFUSE_GAIN_SET, None);
+    run(&mut processor);
+    let _ = controller.reports();
+    let before = value(&mut controller, spec::id::GAIN);
+    let is_refusal = |report: &Report| *report == Report::Notice(Notice::SetRefused { id: gain });
+
+    if let Err(error) = controller.set(gain, n(0.75)) {
+        assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    } else {
+        reports_until(&mut controller, is_refusal);
+    }
+    run(&mut processor);
+    let given = controller
+        .set_all(&[(gain, n(0.875)), (tone, n(0.25))])
+        .expect("set");
+    let is_taken = |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
+    let mut reports = reports_until(&mut controller, is_refusal);
+    run(&mut processor);
+    run(&mut processor);
+    if !reports.iter().any(is_taken) {
+        reports.extend(reports_until(&mut controller, is_taken));
+    }
+
+    assert_eq!(value(&mut controller, spec::id::GAIN), before);
+    assert_eq!(value(&mut controller, spec::id::TONE), 0.25);
+    assert_eq!(pending(&controller), []);
+    let state = controller.save(StatePurpose::Project).expect("save");
+    let saved = transcript::parse(&state.component).expect("the test plugin saves a transcript");
+    let saved = saved.values;
+    assert_eq!(saved[spec::id::GAIN as usize], before, "{state:?}");
+    assert_eq!(saved[spec::id::TONE as usize], 0.25, "{state:?}");
+    end(controller, processor);
 }
 
 /// `Mode` is declared badly, which only its range or its steps say: its id is known and it is not read-only.

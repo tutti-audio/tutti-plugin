@@ -131,7 +131,8 @@ impl Controller {
     ///
     /// None is set if one of them cannot be: for its id, because it is read-only, or because the
     /// plugin declared it badly. A value that a VST 3 plugin refuses is reported as
-    /// [`Notice::SetRefused`], and the others are set.
+    /// [`Notice::SetRefused`], and the others are set. A refused value is never heard here; a
+    /// plugin in a server can play it for about a block.
     ///
     /// A [`Report::ValuesTaken`] with a mark at least as great follows a block or
     /// [flush](crate::Processor::flush), sent after this call, that the plugin runs and that leaves

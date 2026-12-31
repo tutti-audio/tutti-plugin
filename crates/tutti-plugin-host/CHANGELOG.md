@@ -3,6 +3,8 @@
 ## Unreleased
 
 - An Audio Unit's edit that only repeats the value last set, outside a gesture, is not reported.
+- A VST 3 value that the controller refuses is not given to the plugin. In a server, whose block
+  may have taken it already, the processor is given the controller's value back.
 - **Breaking:** `Deactivated` has no `notices`. What you had not read stays in the stream,
   which `Plugin::try_next_report` and `Plugin::take_notices` give, and the next activation's
   `Controller` goes on with it. It is lost on `close`.

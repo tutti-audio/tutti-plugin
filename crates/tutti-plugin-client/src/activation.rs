@@ -468,7 +468,9 @@ impl Controller {
     /// - [`ErrorKind::Malformed`]: the parameter has an invalid range.
     /// - [`ErrorKind::Gone`]: the server has ended.
     ///
-    /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
+    /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`], and the
+    /// plugin keeps the value it had. The refused one can be heard for about a block, which in your
+    /// own process it never is.
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<ValueMark, Error> {
@@ -647,7 +649,8 @@ impl Controller {
     ///
     /// # Errors
     ///
-    /// Those of [`set`](Self::set).
+    /// Those of [`set`](Self::set). A value that a VST 3 plugin rejects later is reported as for
+    /// `set`, the others are set, and it can be heard for about a block.
     ///
     /// # Examples
     ///

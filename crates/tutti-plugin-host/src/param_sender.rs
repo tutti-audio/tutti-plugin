@@ -151,6 +151,18 @@ impl ParamSender {
         self.told[slot] = None;
     }
 
+    /// Gives the processor `value` in place of the refused one of `turn`, unless something newer
+    /// than that one was given. It goes one after `turn`, which nothing draws: newer than the
+    /// refused value wherever that is, and older than every later act.
+    pub(crate) fn give_back(&mut self, slot: usize, value: Normalized, turn: u64) {
+        if self.turn_set(slot).max(self.turn_table.turn_of(slot)) > turn {
+            return;
+        }
+        self.store_at(slot, value, turn + 1);
+        // The refused value waits no more.
+        self.turn_table.advance(slot, turn);
+    }
+
     /// A value the plugin's user gave in its window, which the processor has yet to give the
     /// plugin: it replaces what was set before, and is pending itself until then.
     pub(crate) fn store_edit(&mut self, slot: usize, value: Normalized, turn: u64) {

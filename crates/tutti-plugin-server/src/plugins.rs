@@ -612,15 +612,16 @@ impl Plugins {
         let active = self.active(name, id)?;
         active.controller_mark = active.controller_mark.max(mark);
         let controller = active.controller()?;
-        let refused: Vec<Notice> = values
-            .iter()
-            .filter(|&&(param, value, turn)| {
-                controller
-                    .set_controller_value_at(param, value, turn)
-                    .is_err()
-            })
-            .map(|&(param, ..)| Notice::SetRefused { id: param })
-            .collect();
+        let mut refused = Vec::new();
+        for &(param, value, turn) in values {
+            if controller
+                .set_controller_value_at(param, value, turn)
+                .is_err()
+            {
+                controller.give_back_refused(param, turn);
+                refused.push(Notice::SetRefused { id: param });
+            }
+        }
         if !refused.is_empty() {
             self.send_notice_list(id, refused);
         }
