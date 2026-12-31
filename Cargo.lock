@@ -1759,7 +1759,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-param",
+ "tutti-plugin-client",
+ "tutti-plugin-host",
  "tutti-plugin-types",
+ "tutti-rt-notify",
  "tutti-units",
 ]
 

@@ -6,10 +6,10 @@ use tutti_units::Normalized;
 /// All that is known of a slot's plugin: enough to give it to another instance, to show it, and to
 /// turn its knobs where it cannot be loaded.
 ///
-/// You get one from `PluginSlot::save` or
-/// `PluginSlot::to_saved`, and give it to
-/// `PluginSlot::from_saved` or
-/// `PluginSlot::restore`.
+/// You get one from [`PluginSlot::save`](crate::PluginSlot::save) or
+/// [`PluginSlot::to_saved`](crate::PluginSlot::to_saved), and give it to
+/// [`PluginSlot::from_saved`](crate::PluginSlot::from_saved) or
+/// [`PluginSlot::restore`](crate::PluginSlot::restore).
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SavedSlot {
