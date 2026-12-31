@@ -599,7 +599,7 @@ impl<F: Float> Processor<F> {
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays.
     ///
     /// Use it when playback jumps to another place. The next block starts with a note-off for every
-    /// note that was sounding. Events you already pushed for that block are state.
+    /// note that was sounding. Events you already pushed for that block are kept.
     ///
     /// # Errors
     ///
