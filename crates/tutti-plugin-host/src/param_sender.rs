@@ -51,10 +51,10 @@ pub(crate) struct ParamSender {
     /// In slot order, which is id order.
     params: Box<[Param]>,
     /// The last value set in each slot.
-    set: Box<[Option<SetRecord>]>,
+    set: Box<[Option<LastSetValue>]>,
     /// The turn of the last edit of each slot that the plugin had when it was told of, or 0.
     had: Box<[u64]>,
-    carrier: SeqSlotsWriter<ParamSlotCells>,
+    carrier: SeqSlotsWriter<ValueTurnAndUse>,
     /// What each parameter's value in the plugin comes from.
     turn_table: TurnTable,
     /// The processor's blocks.
@@ -75,7 +75,7 @@ pub(crate) struct ParamSender {
 
 /// The value last set for a parameter.
 #[derive(Debug, Clone, Copy)]
-struct SetRecord {
+struct LastSetValue {
     value: Normalized,
     /// The turn of the act that set it.
     turn: u64,
@@ -83,7 +83,7 @@ struct SetRecord {
 
 /// One slot of the carrier: the bits of a normalized value, its turn, and what the value is to the
 /// plugin, [`TO_GIVE`], [`SYNCED`] or [`SET_AT_THE_CALL`].
-pub(crate) type ParamSlotCells = [u64; 3];
+pub(crate) type ValueTurnAndUse = [u64; 3];
 
 /// The plugin is to be given the value: [`ParamSender::store`].
 pub(crate) const TO_GIVE: u64 = 0;
@@ -94,7 +94,7 @@ pub(crate) const SET_AT_THE_CALL: u64 = 2;
 
 /// The two ends of an activation's values: `params` is in slot order.
 pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
-    let (carrier, slots) = seq_slots::<ParamSlotCells>(params.len());
+    let (carrier, slots) = seq_slots::<ValueTurnAndUse>(params.len());
     let turn_table = TurnTable::new(params.len());
     let loads = WriteGuards::default();
     let receiver = ParamReceiver::new(slots, turn_table.clone(), loads.clone(), params.len());
@@ -146,7 +146,7 @@ impl ParamSender {
     pub(crate) fn store_at(&mut self, slot: usize, value: Normalized, turn: u64) {
         self.carrier
             .write(slot, [value.get().to_bits(), turn, TO_GIVE]);
-        self.set[slot] = Some(SetRecord { value, turn });
+        self.set[slot] = Some(LastSetValue { value, turn });
         self.controller_has(slot, turn);
         self.told[slot] = None;
     }

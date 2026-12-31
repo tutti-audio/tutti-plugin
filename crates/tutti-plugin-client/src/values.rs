@@ -64,7 +64,7 @@ const PLUGIN_OWNED_BITS: u64 = u64::MAX;
 const SERVER_HAS_BITS: u64 = u64::MAX - 1;
 
 /// One slot: the bits of a value, or of one of the two above, and its turn.
-type SlotCells = [u64; 2];
+type ValueAndTurn = [u64; 2];
 
 /// What the app did to each parameter, and the restores the server has not answered.
 pub(crate) struct ValueTable {
@@ -75,17 +75,17 @@ pub(crate) struct ValueTable {
     /// that block's turn. Written on the audio thread, which never takes this table's lock.
     pushed: Box<[PushedReader]>,
     /// The last value each parameter was given, here or by the plugin's side.
-    cells: Box<[Option<ValueWrite>]>,
+    cells: Box<[Option<GivenValue>]>,
     /// The restores the server has not answered, oldest first.
     loads: Vec<Load>,
     /// The number of the next restore.
     next_request: RequestNumber,
-    value_slots: SeqSlotsWriter<SlotCells>,
+    value_slots: SeqSlotsWriter<ValueAndTurn>,
 }
 
 /// A value a parameter was given.
 #[derive(Clone, Copy)]
-struct ValueWrite {
+struct GivenValue {
     value: Normalized,
     turn: u64,
     /// The plugin's side gave it. Its turn says when the server heard of it, which for one from
@@ -93,7 +93,7 @@ struct ValueWrite {
     is_edit: bool,
 }
 
-impl ValueWrite {
+impl GivenValue {
     /// Whether `load` replaces it, if it succeeds. An edit made while the plugin loads has the
     /// turn of the load's values; any other was made before the load.
     fn is_replaced_by(self, load: &Load) -> bool {
@@ -158,7 +158,7 @@ pub(crate) fn channel(
     let ids: Box<[ParamId]> = refusals.iter().map(|(id, _)| *id).collect();
     let params: Box<[_]> = refusals.into();
     let slots = ids.len();
-    let (value_slots, reader) = seq_slots::<SlotCells>(slots);
+    let (value_slots, reader) = seq_slots::<ValueAndTurn>(slots);
     let (pushed_writers, pushed_readers): (Vec<_>, Vec<_>) = (0..slots).map(|_| pushed()).unzip();
     let values = Arc::new(SharedValues {
         table: Mutex::new(ValueTable {
@@ -190,7 +190,7 @@ pub(crate) fn channel(
         restores_seen: 0,
         swept_mark: 0,
         sent_mark: 0,
-        server_has: ServerValues::Nothing,
+        unconfirmed: UnconfirmedRestore::Nothing,
     };
     (values, waiting)
 }
@@ -310,7 +310,7 @@ impl ValueTable {
     }
 
     fn write(&mut self, slot: usize, value: Normalized, turn: u64) {
-        self.cells[slot] = Some(ValueWrite {
+        self.cells[slot] = Some(GivenValue {
             value,
             turn,
             is_edit: false,
@@ -329,7 +329,7 @@ impl ValueTable {
             && self.cells[slot].is_none_or(|given| given.turn <= turn)
             && self.loads.iter().all(|load| load.turn < turn);
         if is_newest {
-            self.cells[slot] = Some(ValueWrite {
+            self.cells[slot] = Some(GivenValue {
                 value,
                 turn,
                 is_edit: true,
@@ -476,11 +476,11 @@ impl ValueTable {
             }
             for (&slot, &value) in &load.restored {
                 let is_refused = refused.iter().any(|&(id, _)| id == self.params[slot].0);
-                let is_newer = |given: ValueWrite| !given.is_edit && given.turn > turn;
+                let is_newer = |given: GivenValue| !given.is_edit && given.turn > turn;
                 if is_refused || self.cells[slot].is_some_and(is_newer) {
                     continue;
                 }
-                self.cells[slot] = Some(ValueWrite {
+                self.cells[slot] = Some(GivenValue {
                     value,
                     turn,
                     is_edit: false,
@@ -510,7 +510,7 @@ pub(crate) struct RestoreResult {
 pub(crate) struct UnsentValues {
     values: Arc<SharedValues>,
     ids: Box<[ParamId]>,
-    value_slots: SeqSlotsReader<SlotCells>,
+    value_slots: SeqSlotsReader<ValueAndTurn>,
     unsent: Box<[Option<(Normalized, u64)>]>,
     /// The slots that have a value, oldest first: each at most once, so never longer than
     /// `waiting`, which is the room it was allocated with.
@@ -530,12 +530,12 @@ pub(crate) struct UnsentValues {
     swept_mark: u64,
     /// The mark of the values sent so far.
     sent_mark: u64,
-    server_has: ServerValues,
+    unconfirmed: UnconfirmedRestore,
 }
 
 /// Whether the server has values of a restored state that no block has confirmed.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ServerValues {
+enum UnconfirmedRestore {
     Nothing,
     /// No request has been sent since they were heard of.
     Values,
@@ -556,7 +556,7 @@ impl UnsentValues {
             pushed_values,
             restores_seen,
             swept_mark,
-            server_has,
+            unconfirmed,
             ..
         } = self;
         // Read before the guards are looked at.
@@ -565,7 +565,7 @@ impl UnsentValues {
         *is_restore_pending =
             value_slots.drain_guarded(&values.restore_guards, |slot, [bits, turn], _| {
                 if bits == SERVER_HAS_BITS {
-                    *server_has = ServerValues::Values;
+                    *unconfirmed = UnconfirmedRestore::Values;
                 }
                 if bits == PLUGIN_OWNED_BITS || bits == SERVER_HAS_BITS {
                     if unsent[slot].take().is_some() {
@@ -677,8 +677,8 @@ impl UnsentValues {
 
     /// A request carried the first `count`.
     pub(crate) fn mark_sent(&mut self, count: usize) {
-        if self.server_has == ServerValues::Values {
-            self.server_has = ServerValues::ValuesAsked;
+        if self.unconfirmed == UnconfirmedRestore::Values {
+            self.unconfirmed = UnconfirmedRestore::ValuesAsked;
         }
         self.sent_mark = self.mark_of_request(count);
         let count = count.min(self.unsent_slots.len());
@@ -689,13 +689,13 @@ impl UnsentValues {
 
     /// Whether the server has values of a restored state that the plugin may not have taken.
     pub(crate) fn has_server_values(&self) -> bool {
-        self.server_has != ServerValues::Nothing
+        self.unconfirmed != UnconfirmedRestore::Nothing
     }
 
     /// The server says the plugin has taken every value.
     pub(crate) fn confirm_server_values(&mut self) {
-        if self.server_has == ServerValues::ValuesAsked {
-            self.server_has = ServerValues::Nothing;
+        if self.unconfirmed == UnconfirmedRestore::ValuesAsked {
+            self.unconfirmed = UnconfirmedRestore::Nothing;
         }
     }
 }

@@ -65,7 +65,7 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
 
 /// The counts a [`Processor`] keeps, and what it shares with its controller to order the values of
 /// the parameters.
-struct ProcessorState {
+struct CountsAndTurns {
     /// The counts kept here; the others are the binding's and the input's.
     counts: ProcessorCounts,
     /// What each parameter's value in the plugin comes from, which pushed changes advance.
@@ -124,7 +124,7 @@ pub struct Processor<F: Float> {
     input: Box<BlockInput>,
     instance: InstanceId,
     /// Boxed for the size, as `input`.
-    state: Box<ProcessorState>,
+    counts_and_turns: Box<CountsAndTurns>,
 }
 
 impl<F: Float> Processor<F> {
@@ -137,7 +137,7 @@ impl<F: Float> Processor<F> {
         progress: Arc<ValueProgress>,
     ) -> Processor<F> {
         Processor {
-            state: Box::new(ProcessorState {
+            counts_and_turns: Box::new(CountsAndTurns {
                 counts: ProcessorCounts::default(),
                 turn_table,
                 blocks,
@@ -156,7 +156,7 @@ impl<F: Float> Processor<F> {
     #[doc(hidden)]
     pub fn share(&mut self, turn_table: &TurnTable) {
         self.binding.share(turn_table);
-        self.state.turn_table = turn_table.clone();
+        self.counts_and_turns.turn_table = turn_table.clone();
     }
 
     /// A plugin server's client sent with a block the value of the act of `turn` for a parameter
@@ -164,17 +164,17 @@ impl<F: Float> Processor<F> {
     /// request the client sent before this block, so the block's answer leaves it pending no
     /// longer.
     #[doc(hidden)]
-    pub fn given_by_the_main_thread(&mut self, id: ParamId, turn: u64) {
+    pub fn mark_given_on_main_thread(&mut self, id: ParamId, turn: u64) {
         let params = &self.accepts().params;
         if let Ok(slot) = params.binary_search_by_key(&id, |p| p.id) {
-            self.state.turn_table.advance(slot, turn);
+            self.counts_and_turns.turn_table.advance(slot, turn);
         }
     }
 
     /// The next block's pushed changes are the act of `turn`, which a plugin server's client drew.
     #[doc(hidden)]
     pub fn pushed_at(&mut self, turn: u64) {
-        self.state.pushed_at = Some(turn);
+        self.counts_and_turns.pushed_at = Some(turn);
     }
 
     /// The instance this processor was made for.
@@ -420,7 +420,7 @@ impl<F: Float> Processor<F> {
     pub fn set_value(&mut self, change: ParamChange) -> Result<(), PushError<ParamChange>> {
         let slot = self.input.settable_slot(change)?;
         self.binding
-            .set(slot, change.value, self.state.turn_table.draw());
+            .set(slot, change.value, self.counts_and_turns.turn_table.draw());
         Ok(())
     }
 
@@ -502,17 +502,18 @@ impl<F: Float> Processor<F> {
         out: &mut Output,
     ) -> Result<ProcessStatus, ProcessError> {
         out.clear();
-        let running = self.state.blocks.enter();
+        let running = self.counts_and_turns.blocks.enter();
         // Read before the block takes anything.
-        let asked = self.state.progress.asked();
+        let asked = self.counts_and_turns.progress.asked();
         // Drawn before the block takes anything, so that a value set from now on is the newer.
-        let pushed_at = self.state.pushed_at.take();
+        let pushed_at = self.counts_and_turns.pushed_at.take();
         if !self.input.params.changes().is_empty() {
-            self.input.params.turn = pushed_at.unwrap_or_else(|| self.state.turn_table.draw());
+            self.input.params.turn =
+                pushed_at.unwrap_or_else(|| self.counts_and_turns.turn_table.draw());
         }
         let binding = &mut *self.binding;
         let input = &mut self.input;
-        let reads = &mut self.state.counts.ara_reads_refused;
+        let reads = &mut self.counts_and_turns.counts.ara_reads_refused;
         let result = in_plugin(reads, move || {
             if block.frames == Samples::ZERO {
                 // No format is given an empty block: CLAP activates for one frame or more, and VST 3's flush is a call
@@ -535,16 +536,16 @@ impl<F: Float> Processor<F> {
         drop(running);
         match result {
             Ok(_) => self.say_taken(asked),
-            Err(_) => self.state.counts.blocks_lost += Losses::refused(1),
+            Err(_) => self.counts_and_turns.counts.blocks_lost += Losses::refused(1),
         }
         result
     }
 
     /// Says the plugin has every value up to `asked`, if nothing waits for it.
     fn say_taken(&mut self, asked: u64) {
-        if asked > self.state.told && !self.binding.has_pending_values() {
-            self.state.told = asked;
-            self.state.progress.take_up_to(asked);
+        if asked > self.counts_and_turns.told && !self.binding.has_pending_values() {
+            self.counts_and_turns.told = asked;
+            self.counts_and_turns.progress.take_up_to(asked);
         }
     }
 
@@ -608,13 +609,14 @@ impl<F: Float> Processor<F> {
     /// ```
     pub fn flush(&mut self, out: &mut Output) -> Result<(), ProcessError> {
         out.clear();
-        let running = self.state.blocks.enter();
-        let asked = self.state.progress.asked();
+        let running = self.counts_and_turns.blocks.enter();
+        let asked = self.counts_and_turns.progress.asked();
         let binding = &mut *self.binding;
         let input = &mut *self.input;
-        in_plugin(&mut self.state.counts.ara_reads_refused, move || {
-            binding.flush(input, out)
-        })?;
+        in_plugin(
+            &mut self.counts_and_turns.counts.ara_reads_refused,
+            move || binding.flush(input, out),
+        )?;
         drop(running);
         self.say_taken(asked);
         Ok(())
@@ -641,9 +643,10 @@ impl<F: Float> Processor<F> {
     /// is asked there: this can take longer than a block.
     pub fn reset(&mut self) -> Result<(), ProcessError> {
         let binding = &mut *self.binding;
-        in_plugin(&mut self.state.counts.ara_reads_refused, move || {
-            binding.reset()
-        })?;
+        in_plugin(
+            &mut self.counts_and_turns.counts.ara_reads_refused,
+            move || binding.reset(),
+        )?;
         self.input.reset();
         Ok(())
     }
@@ -719,7 +722,7 @@ impl<F: Float> Processor<F> {
     pub fn counts(&self) -> ProcessorCounts {
         let (output_lost, panics) = self.binding.counts();
         let input = self.input.counts();
-        let mut counts = self.state.counts;
+        let mut counts = self.counts_and_turns.counts;
         counts.output_lost = output_lost;
         counts.input_events_lost = input.events_lost;
         counts.input_params_lost = input.params_lost;

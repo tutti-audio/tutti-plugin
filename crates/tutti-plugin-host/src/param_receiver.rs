@@ -10,10 +10,10 @@ use tutti_plugin_types::turn_table::TurnTable;
 use tutti_rt_seqlock::{Epoch, SeqSlotsReader, WriteGuards};
 use tutti_units::Normalized;
 
-use crate::param_sender::{ParamSlotCells, SET_AT_THE_CALL, TO_GIVE};
+use crate::param_sender::{SET_AT_THE_CALL, TO_GIVE, ValueTurnAndUse};
 
 pub(crate) struct ParamReceiver {
-    carrier: SeqSlotsReader<ParamSlotCells>,
+    carrier: SeqSlotsReader<ValueTurnAndUse>,
     /// What each parameter's value in the plugin comes from, which this side advances.
     turn_table: TurnTable,
     pending: Pending,
@@ -83,7 +83,7 @@ impl Pending {
 
 impl ParamReceiver {
     pub(crate) fn new(
-        carrier: SeqSlotsReader<ParamSlotCells>,
+        carrier: SeqSlotsReader<ValueTurnAndUse>,
         turn_table: TurnTable,
         loads: WriteGuards,
         slots: usize,

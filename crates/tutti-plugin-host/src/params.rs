@@ -191,14 +191,9 @@ impl Controller {
         turn: u64,
     ) -> Result<(), Error> {
         let (slot, param) = self.writable("set_controller_value", id)?;
-        // Read before the turns are compared, not after: a block that runs between the two has
-        // its value told the controller later. Read after, its value would be told now and this
-        // one over it.
-        self.sync_separate_controller();
-        if turn < self.inner.sender.turn_table().turn_of(slot) {
+        if !self.claim_controller(slot, turn) {
             return Ok(());
         }
-        self.inner.sender.controller_has(slot, turn);
         // With no block to bring it, this call is the value's one way to the plugin.
         if self.send_to_controller(slot, param, value)? == ValueDelivery::Applied
             && !param.flags.contains(ParamFlags::AUTOMATABLE)
@@ -259,6 +254,20 @@ impl Controller {
         if self.binding.separate_controller() {
             self.sync_controller();
         }
+    }
+
+    /// Whether the controller is to be told in `slot` the value of the act of `turn`, which from
+    /// here on counts as told.
+    fn claim_controller(&mut self, slot: usize, turn: u64) -> bool {
+        // Read before the turns are compared, not after: a block that runs between the two has
+        // its value told the controller later. Read after, its value would be told now and this
+        // one over it.
+        self.sync_separate_controller();
+        if turn < self.inner.sender.turn_table().turn_of(slot) {
+            return false;
+        }
+        self.inner.sender.controller_has(slot, turn);
+        true
     }
 
     /// Tells the controller `value`, once it has what came before.

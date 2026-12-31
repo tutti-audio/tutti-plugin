@@ -456,7 +456,7 @@ impl<F: Float> BlockRunner<F> {
             // asked it to. Another that the plugin does not take is counted by the processor. One
             // the plugin has something newer than is dropped there.
             if processor.accepts().check_change(value.id) == Err(PushErrorKind::NotAutomatable) {
-                processor.given_by_the_main_thread(value.id, turn);
+                processor.mark_given_on_main_thread(value.id, turn);
             } else {
                 let _ = processor.set_value_at(value, turn);
             }
