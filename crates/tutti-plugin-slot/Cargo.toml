@@ -37,6 +37,8 @@ tutti-events.workspace = true
 # The knobs.
 tutti-param.workspace = true
 tutti-units.workspace = true
+# The fade where a plugin goes away and comes back.
+tutti-dsp-splice.workspace = true
 # The wake of the app's event loop from the audio thread.
 tutti-rt-notify.workspace = true
 serde = { workspace = true, optional = true }

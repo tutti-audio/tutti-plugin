@@ -14,12 +14,13 @@ use tutti_plugin_types::{
 use tutti_rt_notify::Listener;
 use tutti_units::{Frame, Latency, Normalized};
 
-use crate::Instance;
 use crate::calls::{Answer, Call, CallId, Setting, SlotEvent};
+use crate::fade::Joint;
 use crate::hosting::{Activated, Deactivation};
 use crate::knobs::{Knobs, Moment, SlotParams};
 use crate::saved::{SavedParam, SavedSlot};
 use crate::shared::{Playing, Shared};
+use crate::{Instance, SlotProcessor};
 
 /// What the app has set beside the knobs, for every instance. `None`: never set.
 #[derive(Clone, Default)]
@@ -537,6 +538,20 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             Life::Live(live) => Some(P::controller(&mut live.control)),
             _ => None,
         }
+    }
+
+    /// A processor for the audio thread. The newest that has begun a block plays, so a graph can
+    /// be built again while the old one runs.
+    #[must_use]
+    pub fn processor(&mut self) -> SlotProcessor<P, F> {
+        self.processors += 1;
+        SlotProcessor::new(
+            Arc::clone(&self.slot),
+            Arc::clone(&self.knobs),
+            self.params.clone(),
+            self.processors,
+            Joint::new(self.activation.as_ref().map(Activation::layout)),
+        )
     }
 
     /// Whether no move runs, an install, a [`configure`](Self::configure) or a restart that the

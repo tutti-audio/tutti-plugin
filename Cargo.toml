@@ -134,6 +134,7 @@ rgb = { version = "0.8", default-features = false }
 # The unit, parameter and buffer crates, at the revisions the format bindings pin.
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "24ba525b9a434a57e5b8e8b2bfd4e7b78acabacd", version = "0.1.0" }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2", version = "0.1.0" }
+tutti-dsp-splice = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "c2ac4ad0af99f2e3c8b54750eaa492eb61c13caf", version = "0.1.0" }
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "24ba525b9a434a57e5b8e8b2bfd4e7b78acabacd", version = "0.1.0" }
 
 # Timed events in a block, MIDI 1.0 messages and musical values, at the same revisions.

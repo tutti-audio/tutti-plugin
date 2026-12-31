@@ -1333,6 +1333,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-splice"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c2ac4ad0af99f2e3c8b54750eaa492eb61c13caf#c2ac4ad0af99f2e3c8b54750eaa492eb61c13caf"
+dependencies = [
+ "tutti-buffers",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-events"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-buffers?rev=b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2#b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2"
@@ -1760,6 +1769,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tutti-buffers",
+ "tutti-dsp-splice",
  "tutti-events",
  "tutti-param",
  "tutti-plugin-client",
