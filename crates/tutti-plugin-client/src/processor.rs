@@ -644,7 +644,7 @@ impl<F: Float> Processor<F> {
         !self.has_ended.load(Ordering::Acquire)
             && (!self.is_every_value_taken
                 || self.values.has_unsent()
-                || self.values.has_asked()
+                || self.values.has_values_with_controller()
                 || self.values.has_server_values())
     }
 

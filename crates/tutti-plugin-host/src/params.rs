@@ -29,10 +29,9 @@ impl Controller {
     /// audio, call [`Processor::flush`](crate::Processor::flush) to deliver it. Until then the
     /// value is [pending](Self::pending), and [`value`](Self::value) already returns it.
     ///
-    /// A set is heard once the plugin has taken it, which it does in this call, on the main thread:
-    /// so later while the plugin's window or another call keeps that thread busy. What must be on
-    /// time goes through the processor, with
-    /// [`Processor::push_param`](crate::Processor::push_param).
+    /// The plugin takes the value in this call, on the main thread. So you hear it later while its
+    /// window or another call keeps that thread busy. What must be on time goes through the
+    /// processor, with [`Processor::push_param`](crate::Processor::push_param).
     ///
     /// If you set the same parameter several times before the next block, the plugin gets only the
     /// last value. To change a parameter at an exact point in the audio, use
@@ -205,7 +204,7 @@ impl Controller {
             return Ok(());
         }
         // With no block to bring it, this call is the value's one way to the plugin.
-        if self.send_to_controller(slot, param, value)? == ValueDelivery::Applied
+        if self.send_to_controller(slot, param, value, turn)? == ValueDelivery::Applied
             && !param.flags.contains(ParamFlags::AUTOMATABLE)
         {
             self.inner.sender.turn_table().advance(slot, turn);
@@ -267,7 +266,8 @@ impl Controller {
         let (slot, param) = self.writable("set_controller_value", id)?;
         // What the edits and blocks so far brought is older than this value.
         self.sync_separate_controller();
-        self.send_to_controller(slot, param, value)
+        let turn = self.inner.sender.turn_table().draw();
+        self.send_to_controller(slot, param, value, turn)
     }
 
     fn sync_separate_controller(&mut self) {
@@ -282,8 +282,10 @@ impl Controller {
         slot: usize,
         param: Param,
         value: Normalized,
+        turn: u64,
     ) -> Result<ValueDelivery, Error> {
         let delivery = self.binding.send(slot, param, value)?;
+        self.inner.sender.record_sent_turn(slot, turn);
         // A controller may keep another value than the one told, a step for one. With no answer there is nothing to
         // recognize it by.
         if self.binding.separate_controller()

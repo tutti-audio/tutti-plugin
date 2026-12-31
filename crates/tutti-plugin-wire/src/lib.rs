@@ -396,7 +396,7 @@ pub struct Refused {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Answer {
     /// What [`Ask::SetValues`] answers.
-    Set {
+    ValuesSet {
         refused: Vec<Refused>,
     },
     Loaded {

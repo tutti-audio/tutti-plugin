@@ -150,16 +150,16 @@ struct PendingCall {
 }
 
 /// How many values may wait for one controller before only the latest of each parameter is kept.
-const MOST_UNSENT: usize = 1024;
+const MOST_VALUES_TO_SEND: usize = 1024;
 
 /// A value given to a parameter, with its turn.
-type Unsent = (ParamId, Normalized, u64);
+type ValueToSend = (ParamId, Normalized, u64);
 
-/// Adds `values` to those that wait. What waits never gets longer than [`MOST_UNSENT`], or than the
+/// Adds `values` to those that wait. What waits never gets longer than [`MOST_VALUES_TO_SEND`], or than the
 /// number of parameters if that is greater, and always ends each parameter on its latest value.
-fn add_unsent(unsent: &mut Vec<Unsent>, values: &[Unsent]) {
+fn add_values_to_send(unsent: &mut Vec<ValueToSend>, values: &[ValueToSend]) {
     unsent.extend_from_slice(values);
-    if unsent.len() > MOST_UNSENT {
+    if unsent.len() > MOST_VALUES_TO_SEND {
         let mut seen = HashSet::new();
         unsent.reverse();
         unsent.retain(|&(id, ..)| seen.insert(id));
@@ -173,8 +173,8 @@ fn add_unsent(unsent: &mut Vec<Unsent>, values: &[Unsent]) {
 struct ValueSends {
     /// In the order they were given, each with its turn, by which the server passes over one that
     /// something newer replaced. All of them, so that a refused one leaves the one before it: only
-    /// past [`MOST_UNSENT`] does the latest of each parameter stand for the rest.
-    unsent: Vec<Unsent>,
+    /// past [`MOST_VALUES_TO_SEND`] does the latest of each parameter stand for the rest.
+    unsent: Vec<ValueToSend>,
     /// The mark of the values given since the last message.
     unsent_mark: Option<u64>,
     /// The calls on their way.
@@ -259,7 +259,7 @@ impl State {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        add_unsent(&mut entry.value_sends.unsent, values);
+        add_values_to_send(&mut entry.value_sends.unsent, values);
         entry.value_sends.unsent_mark = entry.value_sends.unsent_mark.max(Some(mark));
         if is_at_once && entry.value_sends.in_flight.is_empty() {
             self.send_unsent_values(plugin);
@@ -1016,7 +1016,7 @@ fn read_messages(
 }
 
 impl Shared {
-    fn forget_refused(&self, plugin: InstanceId, refused: &[wire::Refused]) {
+    fn remove_refused_value(&self, plugin: InstanceId, refused: &[wire::Refused]) {
         let to = self.state().plugins.get(&plugin).map(|entry| {
             let table = entry.value_sends.table.clone();
             (table, Arc::clone(&entry.reports), entry.notify.clone())
@@ -1028,7 +1028,7 @@ impl Shared {
             if let Some(table) = &table {
                 table
                     .lock_table()
-                    .forget_refused(refused.id, refused.turn, refused.before);
+                    .remove_refused_value(refused.id, refused.turn, refused.before);
             }
             reports.push(Report::Notice(Notice::SetRefused { id: refused.id }));
         }
@@ -1044,10 +1044,10 @@ fn handle_message(shared: &Shared, message: Message) {
             answer,
         } => {
             // Before anything says so: the value is in no list by then.
-            if let Ok(Answer::Set { refused }) = &answer
+            if let Ok(Answer::ValuesSet { refused }) = &answer
                 && !refused.is_empty()
             {
-                shared.forget_refused(plugin, refused);
+                shared.remove_refused_value(plugin, refused);
             }
             let call = {
                 let mut state = shared.state();

@@ -103,7 +103,7 @@ impl AudioSignals {
     }
 
     /// The processor of a VST 3 plugin has every value up to `mark`.
-    pub(crate) fn give(&self, mark: u64) {
+    pub(crate) fn record_given_mark(&self, mark: u64) {
         if self.given_mark.load(Ordering::Relaxed) != u64::MAX {
             self.given_mark.fetch_max(mark, Ordering::Release);
         }

@@ -298,7 +298,7 @@ impl ControllerBinding for AuControllerBinding {
         raised
     }
 
-    fn forget_sent(&mut self, slot: usize) {
+    fn forget_sent_value(&mut self, slot: usize) {
         self.given[slot] = None;
     }
 

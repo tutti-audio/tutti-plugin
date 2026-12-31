@@ -254,6 +254,13 @@ impl Controller {
     /// when the host's [`with_notify`](crate::Host::with_notify) function runs. Do not rely on it
     /// alone, because some changes do not cause one. It never waits.
     ///
+    /// Until you call it, or [`try_next_report`](Self::try_next_report):
+    ///
+    /// - you do not learn that the plugin needs a restart or changed its parameters or latency;
+    /// - a CLAP plugin's main-thread work that it asked for does not run;
+    /// - a VST 3 plugin's window does not follow the values the audio was given, and a knob your
+    ///   user turns there is not sure to reach the audio.
+    ///
     /// # Examples
     ///
     /// ```
@@ -478,8 +485,8 @@ impl Controller {
     /// not heard of.
     pub(crate) fn collect_edits(&mut self) {
         for slot in 0..self.inner.sender.len() {
-            if self.inner.sender.is_given_since_call(slot) {
-                self.binding.forget_sent(slot);
+            if self.inner.sender.is_given_newer_than_sent(slot) {
+                self.binding.forget_sent_value(slot);
             }
         }
         let edits = self.binding.take_edits();

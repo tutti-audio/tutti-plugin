@@ -66,8 +66,8 @@ pub(crate) struct ParamSender {
     controller: Box<[u64]>,
     /// The turn of the last edit of each slot, or 0.
     edited: Box<[u64]>,
-    /// The turn of the last value given at its call in each slot, or 0.
-    at_call: Box<[u64]>,
+    /// The turn of the newest value sent to the plugin in a call in each slot, or 0.
+    sent: Box<[u64]>,
     /// What the controller answered in each slot after it was [told](ParamSender::told) a value
     /// that the processor gets from the caller.
     told: Box<[Option<Normalized>]>,
@@ -106,7 +106,7 @@ pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
         told: vec![None; params.len()].into_boxed_slice(),
         controller: vec![0; params.len()].into_boxed_slice(),
         edited: vec![0; params.len()].into_boxed_slice(),
-        at_call: vec![0; params.len()].into_boxed_slice(),
+        sent: vec![0; params.len()].into_boxed_slice(),
         blocks: Arc::default(),
         late_block: None,
         params,
@@ -321,14 +321,19 @@ impl ParamSender {
         if has_it {
             self.turn_table.advance(slot, turn);
         }
-        self.at_call[slot] = turn;
+        self.record_sent_turn(slot, turn);
         self.tell(slot, value, turn, SET_AT_THE_CALL);
     }
 
-    /// Whether the plugin has been given something newer in `slot` than the last value of
-    /// [`set_at_the_call`](Self::set_at_the_call): a push, a load, or what it changed itself.
-    pub(crate) fn is_given_since_call(&self, slot: usize) -> bool {
-        self.turn_table.turn_of(slot) > self.at_call[slot]
+    /// A call sends the plugin the value of the act of `turn` in `slot`.
+    pub(crate) fn record_sent_turn(&mut self, slot: usize, turn: u64) {
+        self.sent[slot] = self.sent[slot].max(turn);
+    }
+
+    /// Whether the plugin has been given something newer in `slot` than the last value
+    /// [sent to it](Self::record_sent_turn): a push, a load, or what it changed itself.
+    pub(crate) fn is_given_newer_than_sent(&self, slot: usize) -> bool {
+        self.turn_table.turn_of(slot) > self.sent[slot]
     }
 
     fn tell(&mut self, slot: usize, value: Normalized, turn: u64, what: u64) {
@@ -410,6 +415,20 @@ mod tests {
         sender.mark_load(load);
         sender.set_at_the_call(0, Normalized::MAX, load + STEP / 2, false);
         assert_eq!(sender.turn_table().turn_of(0), load);
+    }
+
+    /// A plugin server sends an Audio Unit a set value in a call, and a block brings the same
+    /// value: that is nothing newer, a later push is.
+    #[test]
+    fn a_block_of_a_sent_value_gives_nothing_newer() {
+        let (mut sender, _receiver) = one_param();
+        let set = sender.turn_table().draw();
+        sender.record_sent_turn(0, set);
+        sender.turn_table().advance(0, set);
+        assert!(!sender.is_given_newer_than_sent(0));
+        let push = sender.turn_table().draw();
+        sender.turn_table().advance(0, push);
+        assert!(sender.is_given_newer_than_sent(0));
     }
 
     /// An edit read late does not take the place of a value set since.

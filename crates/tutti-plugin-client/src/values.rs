@@ -303,7 +303,7 @@ impl SharedValues {
 impl ValueTable {
     /// The controller refused the value of `turn` given to `id`: it was never a value of the
     /// plugin's. `before` is what still waits for the plugin in the server, with its turn.
-    pub(crate) fn forget_refused(
+    pub(crate) fn remove_refused_value(
         &mut self,
         id: ParamId,
         turn: u64,
@@ -594,7 +594,7 @@ impl UnsentValues {
     }
 
     /// Whether a value left to the controller still waits for the plugin.
-    pub(crate) fn has_asked(&self) -> bool {
+    pub(crate) fn has_values_with_controller(&self) -> bool {
         let turn_table = &self.values.turns.turn_table;
         (0..self.asked.len())
             .any(|slot| self.asked[slot] > 0 && turn_table.is_newer(slot, self.asked[slot]))

@@ -105,7 +105,7 @@ pub(crate) trait ControllerBinding {
 
     /// The plugin has been given something newer in `slot` than the value last sent to it: an edit
     /// back to that one is an edit.
-    fn forget_sent(&mut self, _slot: usize) {}
+    fn forget_sent_value(&mut self, _slot: usize) {}
 
     /// Takes the edits the plugin's user made since the last call.
     fn take_edits(&mut self) -> Edits {

@@ -251,10 +251,10 @@ fn what_waits_for_a_controller_is_bounded_and_keeps_the_last_value() {
     let [one, other] = [ParamId::new(1), ParamId::new(2)];
     let value = |turn: u64| Normalized::new((turn % 100) as f64 / 100.0).expect("a value");
     let mut unsent = Vec::new();
-    add_unsent(&mut unsent, &[(other, value(1), 1)]);
+    add_values_to_send(&mut unsent, &[(other, value(1), 1)]);
     for turn in 2..10_000 {
-        add_unsent(&mut unsent, &[(one, value(turn), turn)]);
-        assert!(unsent.len() <= MOST_UNSENT);
+        add_values_to_send(&mut unsent, &[(one, value(turn), turn)]);
+        assert!(unsent.len() <= MOST_VALUES_TO_SEND);
         assert_eq!(unsent.last(), Some(&(one, value(turn), turn)));
     }
     assert_eq!(unsent.first(), Some(&(other, value(1), 1)));

@@ -637,8 +637,8 @@ impl Plugins {
             }
         }
         // After the processor has them: a block that begins from here on says it has the mark.
-        instance.signal.give(active.controller_mark);
-        Ok(Answer::Set { refused })
+        instance.signal.record_given_mark(active.controller_mark);
+        Ok(Answer::ValuesSet { refused })
     }
 
     fn read_values(&mut self, name: &str, id: InstanceId) -> Result<Answer, Error> {
