@@ -95,10 +95,6 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             nothing_is_set_together,
         ),
         (
-            "nothing_is_set_together_with_a_parameter_declared_badly",
-            nothing_is_set_with_a_bad_parameter,
-        ),
-        (
             "a_reading_and_a_mark_outlive_a_deactivation",
             reports_outlive_a_deactivation,
         ),
@@ -108,6 +104,13 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         let (pending, _) = pending_case();
         list.retain(|(name, _)| *name != pending);
         list.push(("a_value_is_the_units_at_the_call", set_at_the_call));
+    }
+    // A VST 3 parameter declared badly is not one of the plugin's at all.
+    if format != Format::Vst3 {
+        list.push((
+            "nothing_is_set_together_with_a_parameter_declared_badly",
+            nothing_is_set_with_a_bad_parameter,
+        ));
     }
     list.extend(format_cases(format));
     list
