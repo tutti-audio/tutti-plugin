@@ -1,0 +1,31 @@
+[package]
+name = "tutti-plugin-slot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A place in an app's audio graph for a plugin that is loaded, replaced, saved and restarted while audio runs"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "plugin", "clap", "vst3", "host"]
+categories = ["multimedia::audio"]
+readme = "README.md"
+documentation = "https://docs.rs/tutti-plugin-slot"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true
+
+[features]
+# `Serialize` and `Deserialize` for what is saved.
+serde = ["dep:serde", "tutti-plugin-types/serde", "tutti-units/serde"]
+
+[dependencies]
+tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
+# The knobs' values.
+tutti-units.workspace = true
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1754,6 +1754,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-plugin-slot"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tutti-plugin-types",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-plugin-types"
 version = "0.1.0"
 dependencies = [
