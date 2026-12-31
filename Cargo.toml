@@ -241,6 +241,7 @@ tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "18736
 tutti-rt-notify = { git = "https://github.com/tutti-audio/tutti-rt", rev = "18736bd31ae2ab1968f876f7a338f944712b69c8", version = "0.1.0" }
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "18736bd31ae2ab1968f876f7a338f944712b69c8", version = "0.1.0" }
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "18736bd31ae2ab1968f876f7a338f944712b69c8", version = "0.1.0" }
+tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "18736bd31ae2ab1968f876f7a338f944712b69c8", version = "0.1.0" }
 # Debug events off the audio thread, for diagnostics no app acts on.
 tracing = { version = "0.1", default-features = false }
 # A test plugin's own doors, read by the server the contract's ARA order cases load into.

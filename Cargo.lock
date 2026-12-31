@@ -1675,6 +1675,7 @@ dependencies = [
  "tutti-plugin-ump",
  "tutti-rt-main-thread",
  "tutti-rt-metrics",
+ "tutti-rt-panic",
  "tutti-rt-seqlock",
  "tutti-ump",
  "tutti-units",

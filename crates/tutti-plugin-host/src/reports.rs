@@ -1,11 +1,11 @@
 //! What the plugin says, as one stream, and when it has what was given.
 
 use std::collections::VecDeque;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_plugin_types::{Error, ErrorKind, Notice, Notify, ParamId, Report, ValueMark};
+use tutti_rt_panic::PayloadBin;
 use tutti_units::Normalized;
 
 use crate::controller::Controller;
@@ -26,6 +26,8 @@ pub(crate) struct ValueProgress {
     /// A mark up to which the plugin has every value.
     taken: AtomicU64,
     notify: Option<Notify>,
+    /// What the app's function panicked with, which the audio thread may not free.
+    panics: PayloadBin,
 }
 
 impl ValueProgress {
@@ -34,6 +36,7 @@ impl ValueProgress {
             asked: AtomicU64::new(0),
             taken: AtomicU64::new(0),
             notify,
+            panics: PayloadBin::new(),
         })
     }
 
@@ -54,7 +57,9 @@ impl ValueProgress {
     fn wake(&self) {
         if let Some(notify) = &self.notify {
             // A panic must not go on into the audio callback.
-            let _ = catch_unwind(AssertUnwindSafe(|| notify()));
+            if let Err(payload) = tutti_rt_panic::catch(|| notify()) {
+                self.panics.put(payload);
+            }
         }
     }
 }
@@ -120,8 +125,9 @@ impl Controller {
     ///
     /// A [`Report::ValuesTaken`] with a mark at least as great follows a block or
     /// [flush](crate::Processor::flush), sent after this call, that the plugin runs and that leaves
-    /// no value waiting for it, one set later included. A [`restore`](Self::restore) drops the
-    /// values set before it: the report then does not say that the plugin has those.
+    /// no value waiting for it, one set later included. A [`restore`](Self::restore) and a
+    /// [preset load](Self::load_preset) drop the values set before them: the report then does not
+    /// say that the plugin has those.
     ///
     /// # Errors
     ///
@@ -143,10 +149,12 @@ impl Controller {
         for &(id, _) in values {
             self.check_settable("set_all", id)?;
         }
+        let mut is_refused = false;
         for &(id, value) in values {
             match self.set(id, value) {
                 Err(error) if error.kind() == ErrorKind::Refused => {
                     self.inner.edits.push(Notice::SetRefused { id });
+                    is_refused = true;
                 }
                 result => result?,
             }
@@ -158,6 +166,10 @@ impl Controller {
             .progress
             .asked
             .store(mark, Ordering::Release);
+        // No block need follow to say anything, so the app is told of the refusals here.
+        if is_refused {
+            self.inner.reporting.progress.wake();
+        }
         Ok(ValueMark::new(mark))
     }
 
@@ -192,6 +204,11 @@ impl Controller {
     /// ```
     pub fn read_values(&mut self) -> Result<ValueMark, Error> {
         let mark = ValueMark::new(next_mark());
+        // An answer not yet given is replaced by the one to come, which has the greater mark.
+        self.inner
+            .reporting
+            .queue
+            .retain(|report| !matches!(report, Report::ValuesRead { .. }));
         self.inner.reporting.asked_read = Some(mark);
         // As a server does when an answer arrives.
         self.inner.reporting.progress.wake();
@@ -223,6 +240,7 @@ impl Controller {
     /// }
     /// ```
     pub fn try_next_report(&mut self) -> Option<Report> {
+        self.inner.reporting.progress.panics.clear();
         if let Some(report) = self.inner.reporting.queue.pop_front() {
             return Some(report);
         }

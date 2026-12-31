@@ -76,6 +76,7 @@ keyboard-types.workspace = true
 arrayvec = { workspace = true, optional = true }
 flush-denormals.workspace = true
 tutti-rt-metrics.workspace = true
+tutti-rt-panic.workspace = true
 tutti-rt-seqlock.workspace = true
 tracing = { workspace = true, optional = true }
 tutti-clap = { workspace = true, optional = true }

@@ -688,9 +688,10 @@ impl Controller {
     /// `ValuesTaken` waits for no block to take the value, only for a block or flush to have
     /// arrived.
     ///
-    /// A [`restore`](Self::restore) is the exception. No `ValuesTaken` for a later mark comes until
-    /// its reply has arrived, however many blocks are sent, and it drops the values set before
-    /// it: the `ValuesTaken` then does not say that the plugin has those.
+    /// A [`restore`](Self::restore) and a [preset load](Self::load_preset) are the exception. No
+    /// `ValuesTaken` for a later mark comes until the reply has arrived, however many blocks are
+    /// sent, and they drop the values set before them: the `ValuesTaken` then does not say that
+    /// the plugin has those.
     ///
     /// Use it to learn when the plugin has caught up with values pushed with a block, with
     /// [`Processor::push_param`](crate::Processor::push_param), which have no mark of their own.
