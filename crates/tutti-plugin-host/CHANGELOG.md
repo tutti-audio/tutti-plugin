@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Breaking:** `Deactivated` has no `notices`. What you had not read stays in the stream,
+  which `Plugin::try_next_report` and `Plugin::take_notices` give, and the next activation's
+  `Controller` goes on with it. It is lost on `close`.
 - `Controller::set_all`, `Controller::read_values` and `Controller::try_next_report`: what a
   plugin in a server has, for one in this process. `try_next_report` gives notices, the answers to
   readings and `Report::ValuesTaken` as one stream, and `Host::with_notify`'s function also runs

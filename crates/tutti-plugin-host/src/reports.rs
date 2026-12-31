@@ -76,12 +76,13 @@ pub(crate) struct Reporting {
 }
 
 impl Reporting {
-    pub(crate) fn new(progress: Arc<ValueProgress>) -> Reporting {
+    /// With `queue`, what the app has not read of the activation before.
+    pub(crate) fn new(progress: Arc<ValueProgress>, queue: VecDeque<Report>) -> Reporting {
         Reporting {
             progress,
             reported: 0,
             asked_read: None,
-            queue: VecDeque::new(),
+            queue,
         }
     }
 
@@ -91,29 +92,38 @@ impl Reporting {
         (taken > self.reported).then_some(taken)
     }
 
-    /// What is due beside the notices at a deactivation, which `reading` ends.
-    pub(crate) fn due(&mut self, reading: Option<Report>) -> Vec<Report> {
-        let mut due: Vec<_> = std::mem::take(&mut self.queue).into();
-        due.retain(|report| !matches!(report, Report::Notice(_)));
-        if let Some(mark) = self.untold_mark() {
-            due.push(Report::ValuesTaken(ValueMark::new(mark)));
-        }
-        due.extend(reading);
-        due
+    /// The whole stream as a deactivation leaves it, which `reading` ends: what was gathered,
+    /// then `notices`, then what was due.
+    pub(crate) fn into_due(
+        mut self,
+        notices: Vec<Notice>,
+        reading: Option<Report>,
+    ) -> VecDeque<Report> {
+        let taken = self.untold_mark();
+        self.queue.extend(notices.into_iter().map(Report::Notice));
+        self.queue
+            .extend(taken.map(|mark| Report::ValuesTaken(ValueMark::new(mark))));
+        self.queue.extend(reading);
+        self.queue
     }
 
     /// The notices gathered for the stream and not yet given, which are no longer in it.
     pub(crate) fn drain_notices(&mut self) -> Vec<Notice> {
-        let mut notices = Vec::new();
-        self.queue.retain(|report| match report {
-            Report::Notice(notice) => {
-                notices.push(notice.clone());
-                false
-            }
-            _ => true,
-        });
-        notices
+        drain_notices(&mut self.queue)
     }
+}
+
+/// Takes the notices out of `queue`.
+pub(crate) fn drain_notices(queue: &mut VecDeque<Report>) -> Vec<Notice> {
+    let mut notices = Vec::new();
+    queue.retain(|report| match report {
+        Report::Notice(notice) => {
+            notices.push(notice.clone());
+            false
+        }
+        _ => true,
+    });
+    notices
 }
 
 impl Controller {

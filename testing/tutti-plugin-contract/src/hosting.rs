@@ -913,17 +913,29 @@ impl Controller {
         match (self, processor) {
             (Controller::Local(controller, mut ids), Processor::Local(processor, _)) => {
                 match controller.deactivate(processor) {
-                    Ok(deactivated) => Ok(Deactivated {
-                        plugin: Plugin::Local(deactivated.plugin),
-                        stop_error: deactivated.stop_error,
-                        pending: ids.values(deactivated.pending),
-                        notices: ids.notices(deactivated.notices),
-                        reports: deactivated
-                            .reports
+                    Ok(deactivated) => {
+                        let mut plugin = deactivated.plugin;
+                        let mut notices = Vec::new();
+                        let mut reports = Vec::new();
+                        while let Some(report) = plugin.try_next_report() {
+                            match report {
+                                Report::Notice(notice) => notices.push(notice),
+                                other => reports.push(other),
+                            }
+                        }
+                        let notices = ids.notices(notices);
+                        let reports = reports
                             .into_iter()
                             .map(|report| ids.report(report))
-                            .collect(),
-                    }),
+                            .collect();
+                        Ok(Deactivated {
+                            plugin: Plugin::Local(plugin),
+                            stop_error: deactivated.stop_error,
+                            pending: ids.values(deactivated.pending),
+                            notices,
+                            reports,
+                        })
+                    }
                     Err(failed) => {
                         Err(failed
                             .map(|(c, p)| (Controller::Local(c, ids), Processor::Local(p, ids))))

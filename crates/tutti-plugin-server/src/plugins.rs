@@ -454,7 +454,8 @@ impl Plugins {
         let Some(ended) = active.finish() else {
             return;
         };
-        if let Some((plugin, notices)) = ended.plugin {
+        if let Some(mut plugin) = ended.plugin {
+            let notices = plugin.take_notices();
             let state = State::Inactive(plugin);
             let instance = Instance {
                 signal,

@@ -4,6 +4,7 @@
 //! and turns them into [`Notice`]s. The layer keeps nothing but the flags an activation took and
 //! could not satisfy.
 
+use tutti_plugin_types::Report;
 use tutti_plugin_types::turn_table;
 use tutti_plugin_types::{
     ControlPageId, ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
@@ -14,6 +15,7 @@ use tutti_rt_seqlock::WriteGuard;
 
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
+use crate::reports::drain_notices;
 use crate::{Controller, Plugin};
 
 /// The notices raised and not yet returned, as flags.
@@ -198,13 +200,46 @@ impl Plugin {
         let mut edits = std::mem::take(&mut *self.edits);
         edits.append(each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised)));
         raised.editor |= edits.editor;
-        *self.notices_lost += raised.param_clears.losses();
+        self.carried.notices_lost += raised.param_clears.losses();
         if raised.editor_closed {
             self.drop_answer_if_editor_closed();
         }
-        let mut notices = raised.notices(None);
+        // Those of the last activation that were not read came first.
+        let mut notices = drain_notices(&mut self.carried.queued);
+        notices.extend(raised.notices(None));
         notices.extend(edits.notices);
         notices
+    }
+
+    /// Returns the next thing the plugin says, or `None` if there is nothing now. It never waits.
+    ///
+    /// The stream is the one of [`Controller::try_next_report`](crate::Controller::try_next_report):
+    /// what you had not read at a deactivation is here, in order, with a reading asked for and not
+    /// yet given answered with what the plugin had at the end. The next activation goes on with
+    /// what you leave.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::{Plugin, Report};
+    ///
+    /// fn read(plugin: &mut Plugin) {
+    ///     while let Some(report) = plugin.try_next_report() {
+    ///         if let Report::Notice(notice) = report {
+    ///             println!("{notice:?}");
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    pub fn try_next_report(&mut self) -> Option<Report> {
+        if let Some(report) = self.carried.queued.pop_front() {
+            return Some(report);
+        }
+        let notices = self.take_notices();
+        self.carried
+            .queued
+            .extend(notices.into_iter().map(Report::Notice));
+        self.carried.queued.pop_front()
     }
 }
 
@@ -269,8 +304,10 @@ impl Controller {
     ///
     /// - An activation reads the ports, parameters, latency and tail again, so earlier changes of
     ///   these are not reported. Everything else the plugin raised before is in the first call.
-    /// - Notices you have not taken when you deactivate the plugin are in
-    ///   [`Deactivated::notices`](crate::Deactivated::notices).
+    /// - Notices you have not taken when you deactivate the plugin stay with it: take them from
+    ///   [`Plugin::take_notices`](crate::Plugin::take_notices) or
+    ///   [`Plugin::try_next_report`](crate::Plugin::try_next_report). [`close`](Self::close) loses
+    ///   them.
     ///
     /// # CLAP
     ///

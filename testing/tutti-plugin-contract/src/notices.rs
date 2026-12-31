@@ -578,8 +578,10 @@ fn a_callback_after_deactivation(context: &CaseContext<'_>) {
     let mut deactivated = controller
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
-    assert_eq!(deactivated.notices, []);
-    assert_eq!(deactivated.plugin.take_notices(), [Notice::StateDirty]);
+    // In the stream that the deactivation left, or in the take after it.
+    let mut told = deactivated.notices;
+    told.extend(deactivated.plugin.take_notices());
+    assert_eq!(told, [Notice::StateDirty]);
 }
 
 /// `request_callback` runs `on_main_thread` once, in the take, and what it tells is in that take.

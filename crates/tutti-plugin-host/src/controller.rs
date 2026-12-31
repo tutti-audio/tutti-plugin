@@ -1,16 +1,17 @@
 use crate::automation::not_shown;
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::turn_table::{Blocks, TurnTable};
 
-use crate::plugin::Identity;
+use crate::plugin::{Carried, Identity};
 use crate::reports::{Reporting, ValueProgress};
 use tutti_buffers::Float;
 use tutti_plugin_db::PluginId;
+use tutti_plugin_types::Report;
 use tutti_plugin_types::{
     Activation, AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts,
     Deactivated, Error, ErrorKind, Failed, InstanceId, MenuAction, MenuItem, NoteName, Notice,
@@ -290,13 +291,14 @@ impl Controller {
         notices_lost: Losses,
         resize: ResizeAnswer,
         menus: Menus,
+        queued: VecDeque<Report>,
     ) -> Controller {
         Controller {
             binding,
             resize,
             inner: Box::new(Inner {
                 menus,
-                reporting: Reporting::new(ValueProgress::new(identity.notify.clone())),
+                reporting: Reporting::new(ValueProgress::new(identity.notify.clone()), queued),
                 is_value_sync_pending: notices.values,
                 activation,
                 instance,
@@ -444,9 +446,11 @@ impl Controller {
     /// - [`pending`](Deactivated::pending): parameter values you set, here or with
     ///   [`Processor::set_value`](crate::Processor::set_value), that the plugin did not get to see.
     ///   Set them again after the next activation, or add them to the state you save, as below.
-    /// - [`notices`](Deactivated::notices): what the plugin told your app since you last asked.
     /// - [`stop_error`](Deactivated::stop_error): the error of a VST 3 plugin that did not want to
     ///   stop. It is deactivated anyway.
+    ///
+    /// What the plugin told your app and you had not read stays with the plugin, see
+    /// [`Plugin::try_next_report`](crate::Plugin::try_next_report).
     ///
     /// # Errors
     ///
@@ -539,9 +543,6 @@ impl Controller {
         } = self;
         match binding.deactivate() {
             Ok(mut deactivated) => {
-                // Those gathered for the stream and not given came first.
-                let gathered = inner.reporting.drain_notices();
-                deactivated.reports = inner.reporting.due(reading);
                 let mut pending: BTreeMap<_, _> = inner.sender.pending().collect();
                 pending.extend(untaken);
                 deactivated.pending = pending.into_iter().collect();
@@ -549,16 +550,19 @@ impl Controller {
                 let notices_lost = inner.notices_lost + inner.notices.param_clears.losses();
                 // An inactive plugin's flush is the layer's to run, not the app's to answer.
                 let flush = std::mem::take(&mut inner.notices.flush);
-                deactivated.notices = gathered;
-                deactivated.notices.extend(inner.notices.notices(None));
-                deactivated.notices.extend(inner.edits);
+                let mut notices = inner.notices.notices(None);
+                notices.extend(inner.edits);
+                let queued = inner.reporting.into_due(notices, reading);
                 let menus = inner.menus;
                 let identity = inner.identity;
                 let mut deactivated = deactivated.map(|loaded| Plugin {
                     loaded,
                     instance: inner.instance,
                     identity,
-                    notices_lost: Box::new(notices_lost),
+                    carried: Box::new(Carried {
+                        notices_lost,
+                        queued,
+                    }),
                     resize,
                     menus,
                     edits: Box::default(),
@@ -571,7 +575,8 @@ impl Controller {
                     let edits = each_format!(&mut deactivated.plugin.loaded, Loaded(plugin) => {
                         FormatPlugin::finish_take(plugin, &mut raised)
                     });
-                    deactivated.notices.extend(edits.notices);
+                    let flushed = edits.notices.into_iter().map(Report::Notice);
+                    deactivated.plugin.carried.queued.extend(flushed);
                 }
                 Ok(deactivated)
             }

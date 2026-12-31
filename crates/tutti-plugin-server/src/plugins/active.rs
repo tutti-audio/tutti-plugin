@@ -59,8 +59,8 @@ pub(super) struct FinishedActivation {
     pub(super) call: u64,
     pub(super) end_kind: ActivationEnd,
     pub(super) answer: Result<Answer, Error>,
-    /// The plugin, inactive again, with its last notices.
-    pub(super) plugin: Option<(Plugin, Vec<Notice>)>,
+    /// The plugin, inactive again, its last notices still to be taken.
+    pub(super) plugin: Option<Plugin>,
 }
 
 /// Activates `plugin` and starts its audio thread. Returns what the instance now is (nothing, for a
@@ -272,7 +272,7 @@ impl Active {
                             stop_error: deactivated.stop_error,
                             pending: deactivated.pending,
                         }),
-                        plugin: Some((deactivated.plugin, deactivated.notices)),
+                        plugin: Some(deactivated.plugin),
                     },
                     Err(()) => failed(refused("the plugin was not deactivated")),
                 }
