@@ -126,7 +126,7 @@ pub(super) fn activate<F: SampleWidth>(
     // during a call from now on is then newer than the values it was given above, though no
     // block has taken them yet.
     controller.heard(set_by);
-    signal.reset_for_activation();
+    signal.reset_for_activation(controller.plugin_id().format() == Format::Vst3);
     let accepts = Box::new(processor.accepts().clone());
     // The edits whose values the plugin was given, and those made as it was activated: the client
     // shows no other as pending.
@@ -190,6 +190,11 @@ pub(super) fn activate<F: SampleWidth>(
 }
 
 impl Active {
+    /// Whether the controller is asked before the processor gets a set value: VST 3.
+    pub(super) fn is_asked_first(&self) -> bool {
+        self.takes_values_at_once && !self.has_values_from_the_call
+    }
+
     pub(super) fn controller(&mut self) -> Result<&mut Controller, Error> {
         self.controller.as_mut().ok_or_else(|| closed("controller"))
     }

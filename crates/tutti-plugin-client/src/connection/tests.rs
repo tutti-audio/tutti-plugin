@@ -63,7 +63,12 @@ fn one_message_is_on_its_way_and_what_is_set_meanwhile_follows_its_answer() {
 
     state.calls.remove(&1);
     state.finish_value_call(PLUGIN, 1);
-    assert_eq!(sent(&queued), [(2, 101, vec![(a, 1.0), (b, 0.5)])]);
+    // Every one of them, so that a refused one leaves the one before it.
+    let mut waited: Vec<_> = (2..=100_u32)
+        .map(|step| (a, value(f64::from(step) / 100.0).get()))
+        .collect();
+    waited.push((b, 0.5));
+    assert_eq!(sent(&queued), [(2, 101, waited)]);
     state.calls.remove(&2);
     state.finish_value_call(PLUGIN, 2);
     assert_eq!(sent(&queued), [], "nothing is left to send");
@@ -238,4 +243,19 @@ fn what_ends_an_editor_an_activation_or_a_plugin_has_the_long_limit() {
         assert!(!is_overdue_after(299, std::slice::from_ref(&ask)), "{name}");
         assert!(is_overdue_after(300, &[ask]), "{name}");
     }
+}
+
+/// A knob dragged for long while the server's main thread is busy.
+#[test]
+fn what_waits_for_a_controller_is_bounded_and_keeps_the_last_value() {
+    let [one, other] = [ParamId::new(1), ParamId::new(2)];
+    let value = |turn: u64| Normalized::new((turn % 100) as f64 / 100.0).expect("a value");
+    let mut unsent = Vec::new();
+    add_unsent(&mut unsent, &[(other, value(1), 1)]);
+    for turn in 2..10_000 {
+        add_unsent(&mut unsent, &[(one, value(turn), turn)]);
+        assert!(unsent.len() <= MOST_UNSENT);
+        assert_eq!(unsent.last(), Some(&(one, value(turn), turn)));
+    }
+    assert_eq!(unsent.first(), Some(&(other, value(1), 1)));
 }

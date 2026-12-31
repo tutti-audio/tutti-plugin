@@ -66,6 +66,8 @@ pub(crate) struct ParamSender {
     controller: Box<[u64]>,
     /// The turn of the last edit of each slot, or 0.
     edited: Box<[u64]>,
+    /// The turn of the last value given at its call in each slot, or 0.
+    at_call: Box<[u64]>,
     /// What the controller answered in each slot after it was [told](ParamSender::told) a value
     /// that the processor gets from the caller.
     told: Box<[Option<Normalized>]>,
@@ -104,6 +106,7 @@ pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
         told: vec![None; params.len()].into_boxed_slice(),
         controller: vec![0; params.len()].into_boxed_slice(),
         edited: vec![0; params.len()].into_boxed_slice(),
+        at_call: vec![0; params.len()].into_boxed_slice(),
         blocks: Arc::default(),
         late_block: None,
         params,
@@ -149,18 +152,6 @@ impl ParamSender {
         self.set[slot] = Some(LastSetValue { value, turn });
         self.controller_has(slot, turn);
         self.told[slot] = None;
-    }
-
-    /// Gives the processor `value` in place of the refused one of `turn`, unless something newer
-    /// than that one was given. It goes one after `turn`, which nothing draws: newer than the
-    /// refused value wherever that is, and older than every later act.
-    pub(crate) fn give_back(&mut self, slot: usize, value: Normalized, turn: u64) {
-        if self.turn_set(slot).max(self.turn_table.turn_of(slot)) > turn {
-            return;
-        }
-        self.store_at(slot, value, turn + 1);
-        // The refused value waits no more.
-        self.turn_table.advance(slot, turn);
     }
 
     /// A value the plugin's user gave in its window, which the processor has yet to give the
@@ -330,7 +321,14 @@ impl ParamSender {
         if has_it {
             self.turn_table.advance(slot, turn);
         }
+        self.at_call[slot] = turn;
         self.tell(slot, value, turn, SET_AT_THE_CALL);
+    }
+
+    /// Whether the plugin has been given something newer in `slot` than the last value of
+    /// [`set_at_the_call`](Self::set_at_the_call): a push, a load, or what it changed itself.
+    pub(crate) fn is_given_since_call(&self, slot: usize) -> bool {
+        self.turn_table.turn_of(slot) > self.at_call[slot]
     }
 
     fn tell(&mut self, slot: usize, value: Normalized, turn: u64, what: u64) {

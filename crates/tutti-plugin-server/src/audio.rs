@@ -46,6 +46,9 @@ pub(crate) struct AudioSignals {
     received_mark: AtomicU64,
     /// The mark of the last values the processor has given the plugin, all that wait in it included.
     reached_mark: AtomicU64,
+    /// The mark of the last values the main thread has given the processor, for a VST 3 plugin,
+    /// whose blocks bring none; `u64::MAX` for another.
+    given_mark: AtomicU64,
     /// When the block it is in began, in nanoseconds after `created_at`, or 0.
     block_start_nanos: AtomicU64,
     created_at: Instant,
@@ -61,6 +64,7 @@ impl AudioSignals {
             is_stopped: AtomicBool::new(false),
             received_mark: AtomicU64::new(0),
             reached_mark: AtomicU64::new(0),
+            given_mark: AtomicU64::new(u64::MAX),
             block_start_nanos: AtomicU64::new(0),
             created_at: Instant::now(),
         }
@@ -90,10 +94,19 @@ impl AudioSignals {
     }
 
     /// An activation begins.
-    pub(crate) fn reset_for_activation(&self) {
+    pub(crate) fn reset_for_activation(&self, is_asked_first: bool) {
+        let given = if is_asked_first { 0 } else { u64::MAX };
+        self.given_mark.store(given, Ordering::Release);
         self.is_stopped.store(false, Ordering::Release);
         self.received_mark.store(0, Ordering::Release);
         self.reached_mark.store(0, Ordering::Release);
+    }
+
+    /// The processor of a VST 3 plugin has every value up to `mark`.
+    pub(crate) fn give(&self, mark: u64) {
+        if self.given_mark.load(Ordering::Relaxed) != u64::MAX {
+            self.given_mark.fetch_max(mark, Ordering::Release);
+        }
     }
 
     pub(crate) fn received_mark(&self) -> u64 {
@@ -182,7 +195,9 @@ pub(crate) fn start_audio_thread<F: SampleWidth>(
     signal: Arc<AudioSignals>,
     workgroup: CurrentWorkgroup,
 ) -> Result<AudioThread, (Error, Option<Processor<F>>)> {
-    let runner = BlockRunner::new(processor, setup, params);
+    let mut runner = BlockRunner::new(processor, setup, params);
+    runner.is_offline = setup.mode == ProcessMode::Offline;
+    runner.signal = Some(Arc::clone(&signal));
     let schedule = (setup.mode == ProcessMode::Realtime).then(|| RealtimeSchedule {
         period: block_duration(setup),
         workgroup,
@@ -220,7 +235,14 @@ struct BlockRunner<F: Float> {
     out: Output,
     gestures: Gestures,
     wakes: Wakes,
+    /// The render waits for the values set before a block; a real-time one never does.
+    is_offline: bool,
+    signal: Option<Arc<AudioSignals>>,
 }
+
+/// How long an offline block waits for the main thread to have given what was set before it: less
+/// than the client's limit on a block, more than a restore's wait for one.
+const GIVEN_WAIT: Duration = Duration::from_secs(5);
 
 impl<F: Float> BlockRunner<F> {
     fn new(processor: Processor<F>, setup: &Setup, params: usize) -> BlockRunner<F> {
@@ -237,6 +259,8 @@ impl<F: Float> BlockRunner<F> {
             out: Output::new(&setup.capacity),
             gestures: Gestures::new(params),
             wakes: Wakes::new(setup.sample_rate),
+            is_offline: false,
+            signal: None,
             shape,
         }
     }
@@ -446,6 +470,8 @@ impl<F: Float> BlockRunner<F> {
             inputs,
             outputs,
             out,
+            signal,
+            is_offline,
             ..
         } = self;
         out.clear();
@@ -462,7 +488,16 @@ impl<F: Float> BlockRunner<F> {
             }
         })
         .ok_or(BlockFailure::Request)?;
-        *mark = header.mark;
+        // Read before the processor takes its values, so that the mark says no more than it has.
+        let given = |signal: &Option<Arc<AudioSignals>>| match signal {
+            Some(signal) => signal.given_mark.load(Ordering::Acquire),
+            None => u64::MAX,
+        };
+        let start = Instant::now();
+        while *is_offline && given(signal) < header.mark && start.elapsed() < GIVEN_WAIT {
+            thread::sleep(Duration::from_micros(50));
+        }
+        *mark = header.mark.min(given(signal));
         if header.pushed_at > 0 {
             processor.pushed_at(header.pushed_at);
         }
