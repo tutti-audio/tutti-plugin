@@ -658,7 +658,7 @@ impl Plugins {
             signal,
             window,
             ara,
-            edits,
+            mut edits,
             ..
         } = instance;
         let given: Vec<_> = edited
@@ -686,6 +686,13 @@ impl Plugins {
                 self.workgroup,
             )
         };
+        // What an activation gave is from here on a value set like any other, which a later one
+        // replaces: it is no edit to give again. An edit made from here on is one.
+        if matches!(state, Some(State::Active(_))) {
+            for (id, _) in &given {
+                edits.remove(id);
+            }
+        }
         if let Some(state) = state {
             let instance = Instance {
                 signal,

@@ -1345,6 +1345,48 @@ fn a_value_of_a_block_a_restore_did_not_wait_for_is_the_one_read() {
     assert_eq!(active.read_of(GAIN), plays);
 }
 
+/// A change in the plugin's window whose notice the app never takes, given again at an
+/// activation: a value set after that one is what the next activation has.
+#[test]
+fn an_edit_given_at_one_activation_does_not_replace_a_value_set_after_it() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+    get(active.controller.set_track(&TrackInfo::default()));
+    let setup = |layout| {
+        let block = MaxBlock::new(Samples::new(64)).expect("a block size");
+        Setup::new(SampleRate::HZ_44100, block, layout)
+    };
+    let Active {
+        controller,
+        processor,
+        reports,
+        ..
+    } = active;
+    let layout = controller.activation().layout().clone();
+    let plugin = get(controller.deactivate(processor)).plugin;
+    let (controller, processor) = get(plugin.activate::<f32>(setup(layout.clone())));
+    let mut active = Active {
+        controller,
+        processor,
+        reports,
+        seen: Vec::new(),
+    };
+    let _ = active.controller.set(GAIN, value(0.625)).expect("set");
+    active.push_and_run(None);
+    let Active {
+        controller,
+        processor,
+        ..
+    } = active;
+    let plugin = get(controller.deactivate(processor)).plugin;
+    let (mut controller, _processor) = get(plugin.activate::<f32>(setup(layout)));
+    assert_eq!(get(controller.value(GAIN)), value(0.625));
+    assert_eq!(controller.pending(), []);
+}
+
 /// A change in the plugin's window whose notice the app has not taken, then a push that a block
 /// ran: a new activation has the pushed value, not the window's.
 #[test]
