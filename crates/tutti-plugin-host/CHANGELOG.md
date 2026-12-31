@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An Audio Unit's edit that only repeats the value last set, outside a gesture, is not reported.
 - **Breaking:** `Deactivated` has no `notices`. What you had not read stays in the stream,
   which `Plugin::try_next_report` and `Plugin::take_notices` give, and the next activation's
   `Controller` goes on with it. It is lost on `close`.
