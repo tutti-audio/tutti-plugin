@@ -26,8 +26,9 @@ use crate::reply::{another, lost, ready};
 use crate::reports::{Report, ReportQueue, ValueMark, next_mark};
 use crate::values::{self, SharedValues, merge_values};
 use crate::{Editor, Plugin, Processor, Reply};
+use tutti_plugin_types::hosting::{self, NoAnswer, ReplySender};
 use tutti_plugin_wire::block::Shape;
-use tutti_plugin_wire::{Answer, Ask};
+use tutti_plugin_wire::{Answer, Ask, table};
 
 /// The reply to [`Plugin::activate`](crate::Plugin::activate).
 ///
@@ -47,116 +48,178 @@ pub type Close<F> = Reply<Closed, Failed<Option<(Controller, Processor<F>)>>>;
 /// The slots of an activation's exchange. Two: the request that is out and the one after a miss.
 const EXCHANGE_DEPTH: usize = 2;
 
+/// The parameters a table is first made for.
+const FIRST_ROOM: usize = 1024;
+
 pub(crate) fn activate<F: Float>(plugin: Plugin, setup: Setup) -> Activate<F> {
+    activate_with_room(plugin, setup, FIRST_ROOM)
+}
+
+pub(crate) fn activate_with_room<F: Float>(
+    plugin: Plugin,
+    setup: Setup,
+    room: usize,
+) -> Activate<F> {
     let (connection, instance, identity, has_editor) = plugin.into_parts();
-    let identity_for_failure = Arc::clone(&identity);
-    let give_plugin_back = move |connection, error: Error| {
-        Err(Failed::new(
-            Some(Plugin::new(
-                connection,
-                instance,
-                identity_for_failure,
-                has_editor,
-            )),
-            error,
-        ))
-    };
-    let shape = Shape::new::<F>(&setup);
-    let (exchange, handles) = match exchange(&shape) {
-        Ok(made) => made,
-        Err(error) => {
-            return connection.refused_reply(
-                Plugin::new(Arc::clone(&connection), instance, identity, has_editor),
-                error,
-            );
-        }
-    };
-    let alive = Arc::new(());
-    connection.disconnect_at_exit(exchange.disconnect_handle(), Arc::downgrade(&alive));
-    let weak_connection = Arc::downgrade(&connection);
-    let Some(reports) = connection.reports(instance) else {
-        return connection.refused_reply(
-            Plugin::new(Arc::clone(&connection), instance, identity, has_editor),
-            Error::new(ErrorKind::Gone, "activate: the plugin was closed"),
-        );
-    };
-    // What the app has not taken: the activation satisfies some of it, and its processor is owed
-    // the edits, unless it is an Audio Unit's, which has them.
-    let report_position = reports.last_report_number();
-    let edits = match identity.plugin_id.format() {
-        Format::Au => Vec::new(),
-        _ => edited_params(&reports.queued_edits()),
-    };
-    let mut replaced = edits.clone();
-    let ask = Ask::Activate {
+    let (sender, reply) = hosting::channel_or(<Failed<Option<Plugin>>>::no_answer);
+    let activation = PendingActivation::<F> {
+        connection: Arc::clone(&connection),
+        instance,
+        identity,
+        has_editor,
         setup,
-        wide: F::WIDTH == <f64 as Float>::WIDTH,
-        edits,
+        sender,
     };
-    connection.ask_with_handles(instance, ask, handles, move |answer| {
-        let connection = weak_connection.upgrade().ok_or_else(|| {
-            lost(Error::new(
+    activation.ask(room);
+    hosting::with_owner(reply, connection as _)
+}
+/// An activation that is asked for.
+struct PendingActivation<F: Float> {
+    connection: Arc<Connection>,
+    instance: InstanceId,
+    identity: Arc<Identity>,
+    has_editor: bool,
+    setup: Setup,
+    sender: ReplySender<(Controller, Processor<F>), Failed<Option<Plugin>>>,
+}
+
+impl<F: Float> PendingActivation<F> {
+    /// Fails, the plugin given back.
+    fn give_back(self, error: Error) {
+        let plugin = Plugin::new(
+            self.connection,
+            self.instance,
+            self.identity,
+            self.has_editor,
+        );
+        self.sender.send(Err(Failed::new(Some(plugin), error)));
+    }
+
+    /// Asks the server, with a table of `room` parameters.
+    fn ask(self, room: usize) {
+        let shape = Shape::new::<F>(&self.setup);
+        let made = exchange(&shape).and_then(|(exchange, mut handles)| {
+            let (turn_table, handle) = table::create(room)?;
+            handles.push(handle);
+            Ok((exchange, handles, turn_table))
+        });
+        let (exchange, handles, turn_table) = match made {
+            Ok(made) => made,
+            Err(error) => return self.give_back(error),
+        };
+        let connection = Arc::clone(&self.connection);
+        let instance = self.instance;
+        let alive = Arc::new(());
+        connection.disconnect_at_exit(exchange.disconnect_handle(), Arc::downgrade(&alive));
+        let Some(reports) = connection.reports(instance) else {
+            return self.give_back(Error::new(
                 ErrorKind::Gone,
-                "activate: the server was dropped",
-            ))
-        })?;
-        match answer {
-            Ok(Answer::Activated {
-                activation,
-                params,
-                bypass_param,
-                realtime,
-                accepts,
-                edits,
-            }) => {
-                // The activation read the ports, parameters, latency and tail again.
-                reports.rewrite_notices_until(report_position, Notice::before_activation);
-                reports.set_tail(activation.tail());
-                let (values, waiting) = values::channel(params);
-                let gestures = Arc::new(Gestures::new(waiting.ids()));
-                let tracker = NoticeTracker {
-                    format: identity.plugin_id.format(),
-                    gestures: Arc::clone(&gestures),
-                    values: Arc::clone(&values),
-                };
-                replaced.retain(|id| !edits.contains(id));
-                connection.set_tracker(instance, tracker, report_position, &replaced);
-                let has_ended = Arc::new(AtomicBool::new(false));
-                connection.flag_at_exit(Arc::downgrade(&has_ended));
-                let processor = Processor::new(
-                    instance,
-                    exchange,
-                    shape,
-                    waiting,
-                    *accepts,
-                    gestures,
-                    Arc::clone(&has_ended),
-                    alive,
-                    Arc::clone(&reports),
-                );
-                let controller = Controller {
-                    connection,
-                    id: instance,
-                    identity,
-                    activation: *activation,
+                "activate: the plugin was closed",
+            ));
+        };
+        // What the app has not taken: the activation satisfies some of it, and its processor is
+        // to be given the edits, unless it is an Audio Unit's, which has them.
+        let report_position = reports.last_report_number();
+        let edits = match self.identity.plugin_id.format() {
+            Format::Au => Vec::new(),
+            _ => edited_params(&reports.queued_edits()),
+        };
+        let ask = Ask::Activate {
+            setup: self.setup.clone(),
+            wide: F::WIDTH == <f64 as Float>::WIDTH,
+            edits,
+            room: u32::try_from(room).unwrap_or(u32::MAX),
+        };
+        // The reader keeps no connection alive.
+        let weak_connection = Arc::downgrade(&connection);
+        let PendingActivation {
+            connection: _,
+            instance,
+            identity,
+            has_editor,
+            setup,
+            sender,
+        } = self;
+        let answered = move |answer: Result<Answer, Error>| {
+            let Some(connection) = weak_connection.upgrade() else {
+                return sender.send(Err(lost(Error::new(
+                    ErrorKind::Gone,
+                    "activate: the server was dropped",
+                ))));
+            };
+            let pending = PendingActivation {
+                connection: Arc::clone(&connection),
+                instance,
+                identity: Arc::clone(&identity),
+                has_editor,
+                setup,
+                sender,
+            };
+            match answer {
+                Ok(Answer::Activated {
+                    activation,
+                    params,
                     bypass_param,
-                    values,
-                    has_ended,
                     realtime,
-                    has_editor,
-                    open: true,
-                    reports,
-                };
-                Ok((controller, processor))
+                    accepts,
+                    edits,
+                }) => {
+                    // The activation read the ports, parameters, latency and tail again.
+                    reports.rewrite_notices_until(report_position, Notice::before_activation);
+                    reports.set_tail(activation.tail());
+                    let (values, waiting) = values::channel(params, turn_table);
+                    let gestures = Arc::new(Gestures::new(waiting.ids()));
+                    let tracker = NoticeTracker {
+                        format: identity.plugin_id.format(),
+                        gestures: Arc::clone(&gestures),
+                        values: Arc::clone(&values),
+                    };
+                    connection.set_tracker(instance, tracker, &edits);
+                    let has_ended = Arc::new(AtomicBool::new(false));
+                    connection.flag_at_exit(Arc::downgrade(&has_ended));
+                    let processor = Processor::new(
+                        instance,
+                        exchange,
+                        shape,
+                        waiting,
+                        *accepts,
+                        gestures,
+                        Arc::clone(&has_ended),
+                        alive,
+                        Arc::clone(&reports),
+                    );
+                    let controller = Controller {
+                        connection,
+                        id: instance,
+                        identity,
+                        activation: *activation,
+                        bypass_param,
+                        values,
+                        has_ended,
+                        realtime,
+                        has_editor,
+                        open: true,
+                        reports,
+                    };
+                    pending.sender.send(Ok((controller, processor)));
+                }
+                // More parameters than the table had room for: asked again with room for them.
+                Ok(Answer::NeedsRoom(needed))
+                    if usize::try_from(needed)
+                        .is_ok_and(|needed| needed > room && needed <= table::MOST_PARAMETERS) =>
+                {
+                    pending.ask(needed as usize);
+                }
+                Ok(_) => pending.give_back(another("activate")),
+                Err(error) if error.kind() == ErrorKind::Gone => {
+                    connection.remove(instance);
+                    pending.sender.send(Err(lost(error)));
+                }
+                Err(error) => pending.give_back(error),
             }
-            Ok(_) => give_plugin_back(connection, another("activate")),
-            Err(error) if error.kind() == ErrorKind::Gone => {
-                connection.remove(instance);
-                Err(lost(error))
-            }
-            Err(error) => give_plugin_back(connection, error),
-        }
-    })
+        };
+        connection.ask_then(instance, ask, handles, Box::new(answered));
+    }
 }
 
 /// An exchange of `shape`'s slots, and the handles of the server's end.
@@ -410,12 +473,10 @@ impl Controller {
         self.check_server_running("set")?;
         let takes_values_at_once = takes_values_at_once(self.format());
         self.connection
-            .record_values(self.id, |send_to_controller| {
-                self.values.lock_table().store(id, value)?;
+            .record_values(self.id, takes_values_at_once, |send_to_controller| {
+                let turn = self.values.store(id, value)?;
                 let mark = self.values.new_written_mark();
-                if takes_values_at_once {
-                    send_to_controller(mark, &[(id, value)]);
-                }
+                send_to_controller(mark, &[(id, value, turn)]);
                 Ok(ValueMark(mark))
             })
     }
@@ -503,7 +564,13 @@ impl Controller {
     /// Returns the values you have [set](Self::set) that the plugin has not received yet, sorted by
     /// id.
     ///
-    /// A value leaves this list when you receive the block or flush that delivered it.
+    /// A value leaves this list once the plugin has run the block or flush that brought it, which
+    /// may be before you receive it. A value you [push](Processor::push_param) is listed from the
+    /// send of its block until the plugin has run it, and not at all if the block fails.
+    ///
+    /// An automatable parameter of an Audio Unit is given to it by a block and not by a flush: in
+    /// a server, a value set or restored stays listed until a block has run, though the unit may
+    /// hold it already.
     ///
     /// For a VST 3 plugin this includes values your user changed in the plugin's window. The values
     /// of a state you have asked to [restore](Self::restore) are included from that call on, except
@@ -595,11 +662,9 @@ impl Controller {
         self.check_server_running("set_all")?;
         let takes_values_at_once = takes_values_at_once(self.format());
         self.connection
-            .record_values(self.id, |send_to_controller| {
-                let mark = self.values.store_values(values)?;
-                if takes_values_at_once {
-                    send_to_controller(mark, values);
-                }
+            .record_values(self.id, takes_values_at_once, |send_to_controller| {
+                let (mark, written) = self.values.store_values(values)?;
+                send_to_controller(mark, &written);
                 Ok(ValueMark(mark))
             })
     }
@@ -661,7 +726,7 @@ impl Controller {
         self.check_server_running("value_mark")?;
         let takes_values_at_once = takes_values_at_once(self.format());
         self.connection
-            .record_values(self.id, |send_to_controller| {
+            .record_values(self.id, takes_values_at_once, |send_to_controller| {
                 let mark = self.values.new_written_mark();
                 // A server that gives its own controller each value reports no mark it was not told.
                 if takes_values_at_once {
@@ -743,17 +808,13 @@ impl Controller {
     pub fn read_values(&mut self) -> Result<ValueMark, Error> {
         self.check_server_running("read_values")?;
         let mark = ValueMark(next_mark());
-        let before = self.values.lock_table().pending_with_replacement_counts();
+        let before = self.values.lock_table().snapshot();
         let values = Arc::clone(&self.values);
         let reports = Arc::clone(&self.reports);
         let merged = move |mut read: Vec<(ParamId, Normalized)>| {
             let set = values.lock_table();
-            // Not those the plugin has replaced meanwhile: a notice before this answer said so.
-            let before = before
-                .into_iter()
-                .filter(|&(id, _, times)| !set.is_replaced_since(id, times))
-                .map(|(id, value, _)| (id, value))
-                .collect();
+            // Not those the plugin has something newer than by now.
+            let before = set.pending_of_snapshot(&before, |slot| set.table_turn(slot));
             merge_values(&mut read, before);
             merge_values(&mut read, set.pending());
             read
@@ -967,14 +1028,15 @@ impl Controller {
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn save(&mut self, purpose: StatePurpose) -> Reply<State> {
-        let number = self.values.lock_table().begin_save();
+        let before = self.values.lock_table().snapshot();
         let values = Arc::clone(&self.values);
         self.connection
             .ask(self.id, Ask::Save(purpose), move |answer| {
-                let pending = values.lock_table().finish_save(number);
-                let Answer::Saved(mut state) = answer? else {
+                let Answer::Saved { mut state, turns } = answer? else {
                     return Err(another("save"));
                 };
+                let has = |slot: usize| turns.get(slot).copied().unwrap_or(0);
+                let pending = values.lock_table().pending_of_snapshot(&before, has);
                 merge_values(&mut state.pending, pending);
                 Ok(state)
             })
@@ -983,34 +1045,49 @@ impl Controller {
     /// Restores a state that was saved earlier. The plugin can keep playing.
     ///
     /// The state replaces everything set before: values that were still [pending](Self::pending)
-    /// are discarded, and the ones in [`State::pending`] are set when the answer arrives. A value
-    /// you set in the meantime wins over the restored one, and is sent after the answer. A value
-    /// your user changes in the plugin's window is replaced if the plugin had not begun to load the
-    /// state. One changed after that wins over the state, but not over [`State::pending`].
+    /// are discarded, and the ones in [`State::pending`] go with the state, to be set as soon as
+    /// the plugin has it. A value you set after this call wins over them.
+    ///
+    /// A value your user changes in the plugin's window is replaced if the plugin had not begun to
+    /// load the state. One changed while it loads wins over the state, but not over
+    /// [`State::pending`]. One changed after that wins over both.
+    ///
+    /// An edit the plugin makes while it loads the state is reported, and then replaced by the
+    /// value [`State::pending`] has for that parameter, if it has one.
     ///
     /// The reply holds the values of [`State::pending`] that could not be set, each with the
     /// reason.
     ///
     /// If this fails, the values that were pending before still are.
     ///
+    /// A value you [push](crate::Processor::push_param) while the restore is unanswered reaches
+    /// the plugin again after the state, with the first block or flush you send once the reply is
+    /// there. If you deactivate before that, it is dropped.
+    ///
     /// # Blocks processed meanwhile
     ///
-    /// The server loads the state while its audio thread goes on with the blocks you send. The
-    /// values of [`State::pending`] do not go with the state: they are set on your side when the
-    /// answer arrives, and travel with the blocks or flushes you send after that. So a block sent
-    /// between this call and the reply plays without them, with the old state, the restored one or
-    /// a part of each. They are [pending](Self::pending) from this call on, and a
+    /// The server loads the state while its audio thread goes on with the blocks you send, and a
+    /// block it runs during the load may play the old state, the restored one or a part of each.
+    /// The first block or flush it runs after the load gives the plugin the values of
+    /// [`State::pending`], as many as [`Capacity::param_changes`](crate::Capacity::param_changes)
+    /// has room for, and the ones after it the rest. They are [pending](Self::pending) from this
+    /// call until the plugin has run the block or flush that brings them, and a
     /// [`save`](Self::save) asked for before the reply is there has them.
+    ///
+    /// The load waits for the block that runs. If that block takes longer than two seconds, the
+    /// load goes on, and the plugin can end with a value from before the state: you then get
+    /// [`Notice::ParamsChanged`], so read the values again. The server waits on the thread that
+    /// serves its requests: for that long it answers none, about this plugin or another.
+    ///
+    /// An Audio Unit has one value for its window and its audio, and the server sets them on it as
+    /// soon as the state is loaded: it plays with them, and no block brings them to it again. A
+    /// flush gives a unit nothing, so for it they are pending until a block has come back.
     ///
     /// To have no block play the state without its values,
     /// [receive](crate::Processor::recv_deadline) the block that is out, then
     /// [send](crate::Processor::send) and [flush](crate::Processor::flush) none from before this
-    /// call until the reply is there. The next
-    /// block then has the state and its values, as many as
-    /// [`Capacity::param_changes`](crate::Capacity::param_changes) has room for, and the ones after
-    /// it the rest. An Audio Unit takes no value from a flush. Or
-    /// [deactivate](Self::deactivate), restore the inactive plugin, activate it again and set the
-    /// values before the first block.
+    /// call until the reply is there. Or [deactivate](Self::deactivate), restore the inactive
+    /// plugin, activate it again and set the values before the first block.
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn restore(
@@ -1018,16 +1095,10 @@ impl Controller {
         state: &State,
         purpose: StatePurpose,
     ) -> Reply<Vec<(ParamId, Error)>> {
-        // The values go to the processor from here, after the state: the server gets none.
+        // The values of the state go with it: the server sets them as soon as the plugin has it.
         let pending = state.pending.clone();
-        let state = if pending.is_empty() {
-            Cow::Borrowed(state)
-        } else {
-            let mut stripped = state.clone();
-            stripped.pending.clear();
-            Cow::Owned(stripped)
-        };
-        self.replace_values(Ask::Restore(state, purpose), pending, |refused| refused)
+        let ask = |turn| Ask::Restore(Cow::Borrowed(state), purpose, turn);
+        self.replace_values(ask, pending, |refused| refused)
     }
 
     /// Has a CLAP plugin or an Audio Unit load a preset while it is active, like
@@ -1058,9 +1129,11 @@ impl Controller {
         location: impl Into<PresetLocation>,
         key: Option<&str>,
     ) -> Reply<()> {
-        let ask = Ask::LoadPreset {
-            location: Cow::Owned(location.into()),
+        let location = location.into();
+        let ask = |turn| Ask::LoadPreset {
+            location: Cow::Owned(location),
             key: key.map(Cow::Borrowed),
+            turn,
         };
         self.replace_values(ask, Vec::new(), |_| ())
     }
@@ -1068,52 +1141,31 @@ impl Controller {
     /// Asks for a call that replaces the plugin's values: those set before it are dropped, and
     /// `pending` are set when it has succeeded. `done` is given those of them the plugin takes no
     /// value for. If the call fails, the values from before it stand again.
-    fn replace_values<T: Send + 'static>(
+    fn replace_values<'a, T: Send + 'static>(
         &mut self,
-        ask: Ask<'_>,
+        ask: impl FnOnce(u64) -> Ask<'a>,
         pending: Vec<(ParamId, Normalized)>,
         done: impl FnOnce(Vec<(ParamId, Error)>) -> T + Send + 'static,
     ) -> Reply<T> {
-        let number = self.values.begin_restore(pending);
+        let (number, turn) = self.values.begin_restore(pending);
+        let ask = ask(turn);
         let values = Arc::clone(&self.values);
-        let weak_connection = Arc::downgrade(&self.connection);
-        let (instance, format, name) = (self.id, self.format(), ask.name());
+        let name = ask.name();
         self.connection.ask(self.id, ask, move |answer| {
             let replaced = match answer {
-                // An Audio Unit has its own edits, and a CLAP plugin's come with its blocks.
-                Ok(Answer::Replaced { edits }) if format == Format::Vst3 => Ok(edits),
-                Ok(Answer::Replaced { .. }) => Ok(Vec::new()),
+                Ok(Answer::Replaced { refused }) => Ok(refused),
                 Ok(_) => Err(another(name)),
                 Err(error) => Err(error),
             };
-            let finish_restore = || {
-                values
-                    .lock_table()
-                    .finish_restore(number, replaced.as_deref().ok())
-            };
-            // Also after a failure: what stands again may be the values of a restore answered before
-            // this one, which the plugin has not been told.
-            let restore_result = match weak_connection
-                .upgrade()
-                .filter(|_| takes_values_at_once(format))
-            {
-                Some(connection) => connection.record_values(instance, |send_to_controller| {
-                    let restore_result = finish_restore();
-                    if !restore_result.set_values.is_empty() {
-                        send_to_controller(values.new_written_mark(), &restore_result.set_values);
-                    }
-                    restore_result
-                }),
-                None => {
-                    let restore_result = finish_restore();
-                    if !restore_result.set_values.is_empty() {
-                        values.new_written_mark();
-                    }
-                    restore_result
-                }
-            };
+            // Nothing is told the server here: it has every value set since the call was asked,
+            // behind the call, and a value told again would replace what its user did after it.
+            let refused = replaced.as_ref().ok().map(Vec::as_slice);
+            let restore_result = values.lock_table().finish_restore(number, refused);
+            if restore_result.has_written {
+                values.new_written_mark();
+            }
             drop(restore_result.restore_guard);
-            replaced.map(|_| done(restore_result.refused))
+            replaced.map(done)
         })
     }
 
@@ -1276,11 +1328,9 @@ impl ValueSetter {
                 "set: the plugin is not active any more",
             ));
         };
-        connection.record_values(self.id, |send_to_controller| {
-            let mark = self.values.store_values(values)?;
-            if self.takes_values_at_once {
-                send_to_controller(mark, values);
-            }
+        connection.record_values(self.id, self.takes_values_at_once, |send_to_controller| {
+            let (mark, written) = self.values.store_values(values)?;
+            send_to_controller(mark, &written);
             Ok(ValueMark(mark))
         })
     }

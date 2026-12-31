@@ -152,17 +152,12 @@ struct PendingCall {
 /// at a time, so that a knob being turned sends no more than the server takes.
 #[derive(Default)]
 struct ValueSends {
-    unsent: BTreeMap<ParamId, Normalized>,
+    /// Each with its turn, by which the server passes over one that something newer replaced.
+    unsent: BTreeMap<ParamId, (Normalized, u64)>,
     /// The mark of the values given since the last message.
     unsent_mark: Option<u64>,
-    /// The calls on their way, each with the parameters it sets.
-    in_flight: Vec<(u64, Vec<ParamId>)>,
-}
-
-impl ValueSends {
-    fn is_in_flight(&self, id: ParamId) -> bool {
-        self.in_flight.iter().any(|(_, ids)| ids.contains(&id))
-    }
+    /// The calls on their way.
+    in_flight: Vec<u64>,
 }
 
 pub(crate) type AraNotifySink = Arc<dyn Fn(wire::ara::Notify) + Send + Sync>;
@@ -178,32 +173,15 @@ struct Plugin {
 }
 
 impl Plugin {
-    /// Keeps up with `notice` as it arrives.
-    fn handle_notice(&mut self, notice: &Notice) {
-        // An edit that arrives before the answer to a value of its parameter was made before the
-        // controller had that value, which is the newer: it stays for the processor too.
-        let is_older = matches!(
-            *notice,
-            Notice::Edit { id, kind: EditKind::Value(_) } if self.value_sends.is_in_flight(id)
-        );
-        let is_newest = !is_older
-            && self
-                .tracker
-                .as_ref()
-                .is_none_or(|tracker| tracker.notice(notice));
-        match *notice {
-            Notice::ParamsChanged { values: true, .. } if is_newest => {
-                self.value_sends.unsent.clear();
-            }
-            Notice::Edit {
-                id,
-                kind: EditKind::Value(_),
-            } if is_newest => {
-                self.value_sends.unsent.remove(&id);
-            }
-            Notice::TailChanged(tail) => self.reports.set_tail(tail),
-            _ => {}
+    /// Keeps up with `notice` as it arrives, whose value, if it is an edit's, has `turn`. Returns
+    /// whether the app is to be told it.
+    fn handle_notice(&mut self, notice: &Notice, turn: u64) -> bool {
+        if let Notice::TailChanged(tail) = *notice {
+            self.reports.set_tail(tail);
         }
+        self.tracker
+            .as_ref()
+            .is_none_or(|tracker| tracker.notice(notice, turn))
     }
 }
 
@@ -246,13 +224,22 @@ impl State {
         Ok(())
     }
 
-    fn set_values(&mut self, plugin: InstanceId, mark: u64, values: &[(ParamId, Normalized)]) {
+    /// Values for `plugin`'s controller. With `is_at_once` they go now; without, only ahead of the
+    /// next request, so that the server knows of them by what the plugin says in that call.
+    fn set_values(
+        &mut self,
+        plugin: InstanceId,
+        mark: u64,
+        values: &[(ParamId, Normalized, u64)],
+        is_at_once: bool,
+    ) {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        entry.value_sends.unsent.extend(values.iter().copied());
+        let values = values.iter().map(|&(id, value, turn)| (id, (value, turn)));
+        entry.value_sends.unsent.extend(values);
         entry.value_sends.unsent_mark = entry.value_sends.unsent_mark.max(Some(mark));
-        if entry.value_sends.in_flight.is_empty() {
+        if is_at_once && entry.value_sends.in_flight.is_empty() {
             self.send_unsent_values(plugin);
         }
     }
@@ -267,8 +254,8 @@ impl State {
         };
         let values: Vec<_> = mem::take(&mut entry.value_sends.unsent)
             .into_iter()
+            .map(|(id, (value, turn))| (id, value, turn))
             .collect();
-        let ids = values.iter().map(|&(id, _)| id).collect();
         let notify = entry.notify.clone();
         // Values are few, one for each parameter at most, so they are encoded under the lock.
         let ask = Ask::SetValues { mark, values };
@@ -279,7 +266,7 @@ impl State {
             return;
         };
         if let Some(entry) = self.plugins.get_mut(&plugin) {
-            entry.value_sends.in_flight.push((call, ids));
+            entry.value_sends.in_flight.push(call);
         }
         let pending_call = PendingCall {
             name: ask.name(),
@@ -296,10 +283,7 @@ impl State {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        entry
-            .value_sends
-            .in_flight
-            .retain(|&(sent, _)| sent != call);
+        entry.value_sends.in_flight.retain(|&sent| sent != call);
         if entry.value_sends.in_flight.is_empty() {
             self.send_unsent_values(plugin);
         }
@@ -590,10 +574,11 @@ impl Connection {
     pub(crate) fn record_values<R>(
         &self,
         plugin: InstanceId,
-        write: impl FnOnce(&mut dyn FnMut(u64, &[(ParamId, Normalized)])) -> R,
+        is_at_once: bool,
+        write: impl FnOnce(&mut dyn FnMut(u64, &[(ParamId, Normalized, u64)])) -> R,
     ) -> R {
         let mut state = self.shared.state();
-        write(&mut |mark, values| state.set_values(plugin, mark, values))
+        write(&mut |mark, values| state.set_values(plugin, mark, values, is_at_once))
     }
 
     /// Closes the plugin's stream and forgets it.
@@ -629,27 +614,29 @@ impl Connection {
             .unwrap_or_default()
     }
 
-    /// The plugin is active: `tracker` is told what the user does from here on, and what they did
-    /// that is not yet taken, but for the values of `replaced` that came by `position`: a restore
-    /// or a change of the plugin's values came after them.
+    /// The plugin is active: `tracker` is told what the user does from here on, and the gestures
+    /// of what they did that is not yet taken. Of those edits' values it is told the ones the
+    /// server gave the processor, `given`, each with its turn.
     pub(crate) fn set_tracker(
         &self,
         plugin: InstanceId,
         tracker: NoticeTracker,
-        position: u64,
-        replaced: &[ParamId],
+        given: &[(ParamId, u64)],
     ) {
         let mut state = self.shared.state();
         if let Some(plugin) = state.plugins.get_mut(&plugin) {
-            for (number, edit) in plugin.reports.queued_edits() {
-                let is_replaced = number <= position
-                    && matches!(
-                        &edit,
-                        Notice::Edit { id, kind: EditKind::Value(_) } if replaced.contains(id)
-                    );
-                if !is_replaced {
-                    tracker.notice(&edit);
-                }
+            for (_, edit) in plugin.reports.queued_edits() {
+                let turn = match edit {
+                    Notice::Edit {
+                        id,
+                        kind: EditKind::Value(_),
+                    } => match given.iter().find(|&&(given, _)| given == id) {
+                        Some(&(_, turn)) => turn,
+                        None => continue,
+                    },
+                    _ => 0,
+                };
+                tracker.notice(&edit, turn);
             }
             plugin.tracker = Some(tracker);
         }
@@ -751,6 +738,19 @@ impl Connection {
             answer(Err(error));
         }
         hosting::with_owner(reply, Arc::clone(self) as _)
+    }
+
+    /// Sends `ask`, whose answer, or why there is none, goes to `answer`.
+    pub(crate) fn ask_then(
+        &self,
+        plugin: InstanceId,
+        ask: Ask<'_>,
+        handles: Vec<OwnedHandle>,
+        answer: Box<dyn FnOnce(Result<Answer, Error>) + Send>,
+    ) {
+        if let Err((answer, error)) = self.send(plugin, ask, handles, answer) {
+            answer(Err(error));
+        }
     }
 
     #[expect(clippy::type_complexity, reason = "the answer is handed back with why")]
@@ -1024,11 +1024,23 @@ fn handle_message(shared: &Shared, message: Message) {
                 call_notify(call.notify);
             }
         }
-        Message::Notices { plugin, notices } => {
+        Message::Notices {
+            plugin,
+            mut notices,
+            turns,
+        } => {
             let to = shared.state().plugins.get_mut(&plugin).map(|entry| {
-                notices
-                    .iter()
-                    .for_each(|notice| entry.handle_notice(notice));
+                let mut turns = turns.into_iter();
+                notices.retain(|notice| {
+                    let turn = match notice {
+                        Notice::Edit {
+                            kind: EditKind::Value(_),
+                            ..
+                        } => turns.next().unwrap_or(0),
+                        _ => 0,
+                    };
+                    entry.handle_notice(notice, turn)
+                });
                 (Arc::clone(&entry.reports), entry.notify.clone())
             });
             if let Some((reports, notify)) = to {

@@ -134,9 +134,16 @@ impl Plugin {
         );
         // What was read while the plugin was inactive is older than what it has raised since.
         controller.keep_edits(*edits);
+        let (turn_table, blocks) = controller.ordering();
         Ok((
             controller,
-            Processor::new(activated.processor, activated.input, instance),
+            Processor::new(
+                activated.processor,
+                activated.input,
+                instance,
+                turn_table,
+                blocks,
+            ),
         ))
     }
 

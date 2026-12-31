@@ -23,7 +23,7 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
         ("a_value_the_plugin_wrote_reaches_the_controller", written),
         ("an_older_value_does_not_replace_a_pending_one", waiting_set),
         (
-            "a_block_does_not_replace_a_value_waiting_for_room",
+            "a_pushed_change_replaces_a_value_waiting_for_room",
             waiting_for_room,
         ),
         ("an_edit_after_a_block_is_not_overwritten", edit_after),
@@ -157,21 +157,25 @@ fn waiting_set(context: &CaseContext<'_>) {
     end(controller, processor);
 }
 
-/// With room for one parameter change a block, the set value waits while the block gives the parameter a pushed change.
+/// With room for one parameter change a block, the pushed change takes it, and the value set before is the older of
+/// the two: the controller is told the pushed one, and no later block gives the set one.
 fn waiting_for_room(context: &CaseContext<'_>) {
     let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.param_changes = NonZeroU32::new(1).expect("one");
     });
     let gain = id::GAIN;
     set(&mut controller, gain, 0.875);
+    // A server has the set and a block on two ways: asked for what the set told its controller, it
+    // has the set before the block that is sent next.
+    assert_eq!(told(&mut controller), [(gain, 0.875)], "the set's own call");
     push_value(&mut processor, 5, gain, 0.25);
     run(&mut processor);
-    assert_eq!(controller.pending().len(), 1, "the set value waits");
+    assert_eq!(controller.pending(), []);
     take(&mut controller);
-    assert_eq!(told(&mut controller), [(gain, 0.875)]);
+    assert_eq!(told(&mut controller), [(gain, 0.875), (gain, 0.25)]);
     run(&mut processor);
     take(&mut controller);
-    assert_eq!(told(&mut controller), [(gain, 0.875), (gain, 0.875)]);
+    assert_eq!(told(&mut controller), [(gain, 0.875), (gain, 0.25)]);
     end(controller, processor);
 }
 

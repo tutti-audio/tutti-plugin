@@ -15,8 +15,8 @@ use std::ffi::OsString;
 use std::sync::Arc;
 
 use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
-use tutti_plugin_host::Plugin;
 use tutti_plugin_host::tutti_plugin_db::{Format, PluginId};
+use tutti_plugin_host::{Controller, Plugin};
 use tutti_plugin_types::{EditKind, Error, ErrorKind, InstanceId, Notice, ParamId, Reply, Setup};
 use tutti_plugin_types::{Host, PluginSource, TryWaitError};
 use tutti_plugin_wire as wire;
@@ -128,7 +128,11 @@ impl Plugins {
         // What is read here is ordered with the notices: those from before the read go ahead of
         // its answer, and none from after it.
         let is_read_values = matches!(ask, Ask::ReadValues);
-        let is_restore = matches!(ask, Ask::Restore(..) | Ask::LoadPreset { .. });
+        let load_turn = match &ask {
+            Ask::Restore(_, _, turn) | Ask::LoadPreset { turn, .. } => Some(*turn),
+            _ => None,
+        };
+        let is_restore = load_turn.is_some();
         if is_read_values || is_restore || matches!(ask, Ask::Value { .. } | Ask::IsBypassed) {
             self.send_notices(plugin);
         }
@@ -137,7 +141,7 @@ impl Plugins {
             Some(instance) if is_restore => std::mem::take(&mut instance.edits),
             _ => Edits::new(),
         };
-        let mut answer = match ask {
+        let answer = match ask {
             // Answered once the audio thread has stopped.
             Ask::Deactivate => match self.request_end(plugin, call, ActivationEnd::Deactivate) {
                 Ok(()) => return true,
@@ -175,22 +179,22 @@ impl Plugins {
                     Err(error) => Err(error),
                 }
             }
-            ask => self.answer_request(plugin, ask, handles),
+            ask => {
+                self.begin_call(plugin);
+                let answer = self.answer_request(plugin, ask, handles);
+                self.end_call(plugin);
+                answer
+            }
         };
         // As an app takes after each of its own calls: a notice raised on this thread runs no wake.
         let has_new_values = !is_read_values && self.send_notices(plugin);
-        if is_restore && let Some(instance) = self.plugins.get_mut(&plugin) {
-            if answer.is_ok() {
-                let edits = instance.edits.iter();
-                let edits = edits.filter_map(|(&id, &value)| Some((id, value?)));
-                answer = Ok(Answer::Replaced {
-                    edits: edits.collect(),
-                });
-            } else {
-                for (id, value) in edits_before {
-                    let value = value.filter(|_| !has_new_values);
-                    instance.edits.entry(id).or_insert(value);
-                }
+        if is_restore
+            && answer.is_err()
+            && let Some(instance) = self.plugins.get_mut(&plugin)
+        {
+            for (id, value) in edits_before {
+                let value = value.filter(|_| !has_new_values);
+                instance.edits.entry(id).or_insert(value);
             }
         }
         self.send_answer(name, call, plugin, answer);
@@ -229,6 +233,7 @@ impl Plugins {
                 self.send_message(&Message::Notices {
                     plugin,
                     notices: vec![Notice::EditorClosed],
+                    turns: Vec::new(),
                 });
             }
         }
@@ -316,9 +321,60 @@ impl Plugins {
                 }));
         }
         if !notices.is_empty() {
-            self.send_message(&Message::Notices { plugin, notices });
+            let turns = self.turns_of_edits(plugin, &notices);
+            self.send_message(&Message::Notices {
+                plugin,
+                notices,
+                turns,
+            });
         }
         has_new_values
+    }
+
+    /// The turn of each value an edit among `notices` has.
+    fn turns_of_edits(&mut self, id: InstanceId, notices: &[Notice]) -> Vec<u64> {
+        let Some(State::Active(active)) = self.plugins.get_mut(&id).map(|i| &mut i.state) else {
+            return Vec::new();
+        };
+        let Ok(controller) = active.controller() else {
+            return Vec::new();
+        };
+        notices
+            .iter()
+            .filter_map(|notice| match *notice {
+                Notice::Edit {
+                    id,
+                    kind: EditKind::Value(_),
+                } => Some(controller.turn_of_value(id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The controller of `id`, while it is active.
+    fn controller(&mut self, id: InstanceId) -> Option<&mut Controller> {
+        match self.plugins.get_mut(&id).map(|i| &mut i.state) {
+            Some(State::Active(active)) => active.controller().ok(),
+            _ => None,
+        }
+    }
+
+    fn begin_call(&mut self, id: InstanceId) {
+        if let Some(controller) = self.controller(id) {
+            controller.begin_call();
+        }
+    }
+
+    fn end_call(&mut self, id: InstanceId) {
+        if let Some(controller) = self.controller(id) {
+            controller.end_call();
+        }
+    }
+
+    fn heard(&mut self, id: InstanceId, turn: u64) {
+        if let Some(controller) = self.controller(id) {
+            controller.heard(turn);
+        }
     }
 
     fn is_active(&self, id: InstanceId) -> bool {
@@ -383,11 +439,18 @@ impl Plugins {
             state: State::Active(active),
             window,
             ara,
-            edits,
+            mut edits,
         }) = self.plugins.remove(&id)
         else {
             return;
         };
+        // An edit that something newer has replaced is not given again to the next activation: the
+        // plugin's own value is.
+        for (&param, value) in &mut edits {
+            if active.is_edit_replaced(param) {
+                *value = None;
+            }
+        }
         let Some(ended) = active.finish() else {
             return;
         };
@@ -431,9 +494,12 @@ impl Plugins {
                     .max()
                     .map(|time| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)),
             )),
-            Ask::Activate { setup, wide, edits } => {
-                self.activate(name, id, setup, wide, edits, handles)
-            }
+            Ask::Activate {
+                setup,
+                wide,
+                edits,
+                room,
+            } => self.activate(name, id, setup, wide, (edits, room), handles),
             ask @ (Ask::EditorSize
             | Ask::EditorCanResize
             | Ask::EditorAdjustSize { .. }
@@ -537,15 +603,22 @@ impl Plugins {
         name: &str,
         id: InstanceId,
         mark: u64,
-        values: &[(ParamId, Normalized)],
+        values: &[(ParamId, Normalized, u64)],
     ) -> Result<Answer, Error> {
+        if let Some(turn) = values.iter().map(|&(.., turn)| turn).max() {
+            self.heard(id, turn);
+        }
         let active = self.active(name, id)?;
         active.controller_mark = active.controller_mark.max(mark);
         let controller = active.controller()?;
         let refused: Vec<Notice> = values
             .iter()
-            .filter(|&&(param, value)| controller.set_controller_value(param, value).is_err())
-            .map(|&(param, _)| Notice::SetRefused { id: param })
+            .filter(|&&(param, value, turn)| {
+                controller
+                    .set_controller_value_at(param, value, turn)
+                    .is_err()
+            })
+            .map(|&(param, ..)| Notice::SetRefused { id: param })
             .collect();
         if !refused.is_empty() {
             self.send_notice_list(id, refused);
@@ -570,7 +643,7 @@ impl Plugins {
         id: InstanceId,
         setup: Setup,
         wide: bool,
-        edited: Vec<ParamId>,
+        (edited, room): (Vec<ParamId>, u32),
         handles: Vec<OwnedHandle>,
     ) -> Result<Answer, Error> {
         let instance = self.plugins.remove(&id).ok_or_else(|| closed(name))?;
@@ -593,9 +666,25 @@ impl Plugins {
             .filter_map(|id| Some((id, *edits.get(&id)?)))
             .collect();
         let (state, answer) = if wide {
-            active::activate::<f64>(id, plugin, setup, handles, &given, &signal, self.workgroup)
+            active::activate::<f64>(
+                id,
+                plugin,
+                setup,
+                handles,
+                (&given, room),
+                &signal,
+                self.workgroup,
+            )
         } else {
-            active::activate::<f32>(id, plugin, setup, handles, &given, &signal, self.workgroup)
+            active::activate::<f32>(
+                id,
+                plugin,
+                setup,
+                handles,
+                (&given, room),
+                &signal,
+                self.workgroup,
+            )
         };
         if let Some(state) = state {
             let instance = Instance {
@@ -633,9 +722,12 @@ impl Plugins {
                 plugin.to_normalized(id, plain).map(Answer::Value)
             }
             (State::Inactive(plugin), Ask::Save(purpose)) => {
-                plugin.save(purpose).map(Answer::Saved)
+                plugin.save(purpose).map(|state| Answer::Saved {
+                    state,
+                    turns: Vec::new(),
+                })
             }
-            (State::Inactive(plugin), Ask::Restore(state, purpose)) => {
+            (State::Inactive(plugin), Ask::Restore(state, purpose, _)) => {
                 plugin.restore(&state, purpose).map(|()| Answer::Done)
             }
             (State::Inactive(plugin), Ask::SetTrack(track)) => {
@@ -701,17 +793,22 @@ impl Plugins {
                 .controller()?
                 .show_mapping(param, mapping.as_deref())
                 .map(|()| Answer::Done),
-            (State::Inactive(plugin), Ask::LoadPreset { location, key }) => plugin
+            (State::Inactive(plugin), Ask::LoadPreset { location, key, .. }) => plugin
                 .load_preset(location.into_owned(), key.as_deref())
                 .map(|()| Answer::Done),
-            (State::Active(active), Ask::LoadPreset { location, key }) => {
-                // As a restore: a block sent before the load gives the plugin no value after it.
-                instance.signal.count_restore();
-                active
-                    .controller()?
-                    .load_preset(location.into_owned(), key.as_deref())
-                    .map(|()| Answer::Done)
-            }
+            (
+                State::Active(active),
+                Ask::LoadPreset {
+                    location,
+                    key,
+                    turn,
+                },
+            ) => active
+                .controller()?
+                .load_preset_at(location.into_owned(), key.as_deref(), turn)
+                .map(|()| Answer::Replaced {
+                    refused: Vec::new(),
+                }),
             (State::Active(active), Ask::Params) => {
                 active.controller()?.params().map(Answer::Params)
             }
@@ -734,15 +831,17 @@ impl Plugins {
                 .to_normalized(id, plain)
                 .map(Answer::Value),
             (State::Active(active), Ask::Save(purpose)) => {
-                active.controller()?.save(purpose).map(Answer::Saved)
+                let controller = active.controller()?;
+                // Before the state is read: what the table has now is in it, or among its pending.
+                let turns = controller.table_turns();
+                controller
+                    .save(purpose)
+                    .map(|state| Answer::Saved { state, turns })
             }
-            (State::Active(active), Ask::Restore(state, purpose)) => {
-                // Before the plugin is called: a block sent before the restore gives it no value after it.
-                instance.signal.count_restore();
-                active
-                    .controller()?
-                    .restore(&state, purpose)
-                    .map(|_| Answer::Done)
+            (State::Active(active), Ask::Restore(state, purpose, turn)) => {
+                // Sets the values of `State::pending` too, as acts newer than `turn`.
+                let refused = active.controller()?.restore_at(&state, purpose, turn)?;
+                Ok(Answer::Replaced { refused })
             }
             _ => Err(Error::new(
                 ErrorKind::InvalidInput,

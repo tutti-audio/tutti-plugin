@@ -29,6 +29,7 @@ use super::run_loop::RunLoop;
 use super::state::{purpose, read_all, write_all};
 use super::view::{self, Window};
 use super::{fill_wide, menu, notices, representation};
+use crate::core::gate;
 use crate::core::spec::{self, PARAMS, Param};
 use crate::core::trigger::{self, Edit};
 use crate::core::{Core, modal, names};
@@ -350,7 +351,14 @@ impl IEditControllerTrait for Controller {
                 kResultFalse
             }
             Some(_) => {
+                if id == spec::TONE {
+                    gate::at("set");
+                }
                 self.core.set_normalized(id, value);
+                let told = self.core.trigger();
+                if id == spec::MODE && matches!(told, trigger::EDIT_AT_SET | trigger::EDIT_TWICE) {
+                    self.tell(told);
+                }
                 if self.core.trigger() == trigger::EDIT_ECHO && id != spec::SCRIPT {
                     // SAFETY: null or the live handler the host set.
                     let handler = unsafe { ComRef::from_raw(self.handler.load(Ordering::Acquire)) };
@@ -615,6 +623,7 @@ impl IInfoListenerTrait for Controller {
             // SAFETY: the handler is null or the live one the host set, and this is its main thread.
             unsafe { notices::tell(self.handler.load(Ordering::Acquire), trigger::VALUES) };
         }
+        gate::at("track");
         kResultOk
     }
 }

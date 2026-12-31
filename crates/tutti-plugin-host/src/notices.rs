@@ -4,6 +4,7 @@
 //! and turns them into [`Notice`]s. The layer keeps nothing but the flags an activation took and
 //! could not satisfy.
 
+use tutti_plugin_types::turn_table;
 use tutti_plugin_types::{
     ControlPageId, ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
 };
@@ -382,6 +383,13 @@ impl Controller {
 
     /// [`sync_controller`](Self::sync_controller) for what is collected already.
     fn apply_notices(&mut self) {
+        // A block that a load did not wait for may have given the plugin an older value, over the
+        // state's: the app is told to read the values again, and the controller takes what that
+        // block says it gave.
+        if self.inner.sender.take_late_block() {
+            self.inner.notices.values = true;
+            self.inner.sender.forget_controller();
+        }
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
         self.apply_values_change();
@@ -396,8 +404,14 @@ impl Controller {
                 self.follow_controller();
             } else {
                 // The new values took effect at once (for CLAP, `params.h`): a value set before and not yet taken is
-                // older.
-                self.inner.sender.new_epoch();
+                // older. In a call, only one set before what made the call.
+                if !self.inner.is_in_call {
+                    self.inner.sender.new_epoch();
+                }
+                for slot in 0..self.inner.sender.len() {
+                    let turn = self.said_turn(slot);
+                    self.inner.sender.replace(slot, turn);
+                }
             }
         }
     }
@@ -409,16 +423,35 @@ impl Controller {
         self.keep_edits(edits);
     }
 
+    /// The turn of what the plugin says now of the parameter in `slot`: an edit, or a value it
+    /// changed by itself.
+    fn said_turn(&self, slot: usize) -> u64 {
+        let table = self.inner.sender.turn_table();
+        match self.inner.heard {
+            Some(load) if self.inner.is_loading => turn_table::in_load(load),
+            // In a plugin server, during a call, which may be what made the plugin say it: after
+            // all the server has heard and what the plugin had as the call began, and before what
+            // the client asks for from then on.
+            Some(heard) if self.inner.is_in_call => {
+                let had = self.inner.had_at_call.get(slot).copied().unwrap_or(0);
+                turn_table::in_call(heard.max(had))
+            }
+            _ => table.draw(),
+        }
+    }
+
     /// [`collect_edits`](Self::collect_edits) for what is read already.
     pub(crate) fn keep_edits(&mut self, edits: Edits) {
         for (id, value) in edits.values {
             if let Some(slot) = self.inner.sender.slot(id) {
-                self.inner.sender.store(slot, value);
+                let turn = self.said_turn(slot);
+                self.inner.sender.store_edit(slot, value, turn);
             }
         }
         for (id, value) in edits.taken {
             if let Some(slot) = self.inner.sender.slot(id) {
-                self.inner.sender.sync(slot, value);
+                let turn = self.said_turn(slot);
+                self.inner.sender.sync_edit(slot, value, turn);
             }
         }
         self.inner.edits.extend(edits.notices);
@@ -440,10 +473,11 @@ impl Controller {
             if self.inner.sender.is_told(slot, reading.value) {
                 continue;
             }
+            let turn = self.said_turn(slot);
             if self.inner.sender.pending_in(slot).is_some() {
-                self.inner.sender.store(slot, reading.value);
+                self.inner.sender.store_at(slot, reading.value, turn);
             } else {
-                self.inner.sender.sync(slot, reading.value);
+                self.inner.sender.sync(slot, reading.value, turn);
             }
         }
     }

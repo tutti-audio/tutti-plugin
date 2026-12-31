@@ -3,9 +3,10 @@
 use std::num::NonZeroU32;
 use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tutti_plugin_client::Timed;
+use tutti_plugin_client::WaitTimeoutError;
 use tutti_plugin_client::tutti_buffers::{MaxBlock, Planes, PlanesMut};
 use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{
@@ -23,13 +24,17 @@ use crate::script::{VALUES, state, telling};
 use crate::support::*;
 
 const GAIN: ParamId = ParamId::new(0);
+const MODE: ParamId = ParamId::new(1);
 /// Script triggers of the test plugin.
 const EDIT_LONE: u8 = 28;
+const EDIT_TWICE: u8 = 29;
 const EDIT_HIDDEN: u8 = 32;
 /// Tells the host that the values changed.
 const VALUES_CHANGED: u8 = 8;
 const VALUES_AT_TRACK: u8 = 101;
 const EDIT_AT_TRACK: u8 = 102;
+/// The script word with which every block fails.
+const REFUSE_PROCESS: u32 = 1 << 18;
 const EDIT_THEN_VALUES: u8 = 115;
 
 fn value(of: f64) -> Normalized {
@@ -80,17 +85,13 @@ impl Active {
                 .push_param(Timed::new(Samples::ZERO, change))
                 .expect("pushed");
         }
+        self.send_silence();
+        self.receive();
+    }
+
+    /// Receives the reply to the block that is out.
+    fn receive(&mut self) {
         let layout = self.controller.activation().layout().clone();
-        let silence = [0.0_f32; 64 * 8];
-        let inputs: Vec<_> = layout
-            .inputs()
-            .iter()
-            .flatten()
-            .map(|map| {
-                let channels = map.channels();
-                Planes::new(&silence[..64 * channels.count()], channels).expect("planes")
-            })
-            .collect();
         let mut out = Output::new(&Capacity::default());
         let mut audio: Vec<_> = layout
             .outputs()
@@ -102,11 +103,26 @@ impl Active {
             .iter_mut()
             .map(|(samples, channels)| PlanesMut::new(samples, *channels).expect("planes"))
             .collect();
-        let block = Process::new(Samples::new(64)).audio_in(&inputs);
-        self.processor.send(block).expect("sent");
         self.processor
             .recv_deadline(Instant::now() + LIMIT, &mut outputs, &mut out)
             .expect("a reply");
+    }
+
+    /// Sends a block of silence, whose reply is still to be received.
+    fn send_silence(&mut self) {
+        let layout = self.controller.activation().layout().clone();
+        let silence = [0.0_f32; 64 * 8];
+        let inputs: Vec<_> = layout
+            .inputs()
+            .iter()
+            .flatten()
+            .map(|map| {
+                let channels = map.channels();
+                Planes::new(&silence[..64 * channels.count()], channels).expect("planes")
+            })
+            .collect();
+        let block = Process::new(Samples::new(64)).audio_in(&inputs);
+        self.processor.send(block).expect("sent");
     }
 
     fn flush(&mut self) {
@@ -563,27 +579,11 @@ fn a_value_written_from_another_thread_during_a_restore_stays() {
     }
 }
 
-/// The recipe of `ParamWrites::stamp`, with a model of one cell: a value the plugin says unasked
-/// goes in with the stamp of the last mark reached, and if it is refused the value is asked for.
-/// The app writes 0.875 while the plugin's user has turned the knob, which the server reports
-/// before it has the app's value: the report is refused, and both sides end with the app's.
+/// The app writes 0.875 while the plugin's user has turned the knob, which the server hears of
+/// after the app's write was made: before it has the value. The app is not told the older edit, and
+/// both sides end with the app's.
 #[test]
-fn an_edit_that_crossed_a_value_is_refused_and_both_sides_agree() {
-    struct Cell {
-        value: f64,
-        /// The number of the drain that last took the app's write.
-        accepted: u32,
-    }
-    impl Cell {
-        fn follow(&mut self, value: f64, stamp: u32) -> bool {
-            let is_followed = self.accepted <= stamp;
-            if is_followed {
-                self.value = value;
-            }
-            is_followed
-        }
-    }
-
+fn an_edit_that_crossed_a_value_is_not_told() {
     let plugin_files = PluginFiles::new();
     let (_server, mut active) = active(Format::Vst3, &plugin_files);
     while active.reports.try_next().is_some() {}
@@ -592,44 +592,44 @@ fn an_edit_that_crossed_a_value_is_refused_and_both_sides_agree() {
     let turned = active
         .controller
         .restore(&telling(EDIT_LONE), StatePurpose::Project);
-    let mut cell = Cell {
-        value: 0.875,
-        accepted: 1,
-    };
     let given = active
         .controller
-        .set_all(&[(GAIN, value(cell.value))])
+        .set_all(&[(GAIN, value(0.875))])
         .expect("set");
     get(turned);
     active.flush();
+    active.until_reached(given);
 
-    let (mut caught_up, mut refused, mut heard) = (0, false, false);
-    active.until(|report| {
-        match report {
-            Report::ValuesTaken(mark) if *mark >= given => caught_up = 1,
+    assert_eq!(active.read_of(GAIN), 0.875);
+    assert_eq!(active.processors(GAIN), 0.875);
+    let told = active.seen.iter().any(|report| {
+        matches!(
+            report,
             Report::Notice(Notice::Edit {
                 id: GAIN,
-                kind: EditKind::Value(said),
-            }) => {
-                heard = true;
-                refused |= !cell.follow(said.get(), caught_up);
-            }
-            _ => {}
-        }
-        (caught_up == 1).then_some(())
+                kind: EditKind::Value(_),
+            })
+        )
     });
-    assert!(
-        heard,
-        "the edit was not said before the mark: {:?}",
-        active.seen
-    );
-    assert!(refused, "the edit was followed: {:?}", active.seen);
+    assert!(!told, "{:?}", active.seen);
+}
 
-    // Asked with the stamp of now.
-    let answer = active.read_of(GAIN);
-    assert!(cell.follow(answer, 1));
-    assert_eq!(cell.value, 0.875);
-    assert_eq!(active.processors(GAIN), 0.875);
+/// A value pushed while a restore is unanswered reaches the plugin after the state, whether its
+/// block ran before the state was loaded or after.
+#[test]
+fn a_value_pushed_during_a_restore_reaches_the_plugin_after_the_state() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        let state = get(active.controller.save(StatePurpose::Project));
+        let restored = active.controller.restore(&state, StatePurpose::Project);
+        active.push_and_run(Some((GAIN, value(0.875))));
+        answer(restored).expect("restored");
+        active.flush();
+        active.flush();
+        assert_eq!(active.processors(GAIN), 0.875, "{format}");
+        assert_eq!(active.read_of(GAIN), 0.875, "{format}");
+    }
 }
 
 /// Restores, values and edits asked for without waiting leave what they would one after the other, in the processor,
@@ -965,4 +965,412 @@ fn an_edit_from_before_a_failed_restore_that_changed_values_does_not_return() {
     assert_eq!(active.controller.pending(), []);
     active.flush();
     assert_eq!(active.processors(GAIN), 0.25);
+}
+
+/// A knob that the plugin's user turns after a restore stands over the values that came with the
+/// state, whether the app has the restore's answer before its next call or not. The report, the
+/// processor, the value, the reading and a save agree.
+#[test]
+fn a_knob_turned_after_a_restore_stands_over_its_values() {
+    for answered_first in [false, true] {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(Format::Vst3, &plugin_files);
+        let mut with_value = telling(EDIT_AT_TRACK);
+        with_value.pending = vec![(GAIN, value(0.5))];
+        let mut restored = Some(
+            active
+                .controller
+                .restore(&with_value, StatePurpose::Project),
+        );
+        if answered_first {
+            let _ = answer(restored.take().expect("asked"));
+        }
+        // The test plugin turns its knob to 0.125 when it is told the track.
+        let turned = active.controller.set_track(&TrackInfo::default());
+        if let Some(restored) = restored {
+            let _ = answer(restored);
+        }
+        let _ = answer(turned);
+        active.flush();
+        active.flush();
+
+        let read = active.read_of(GAIN);
+        let told: Vec<f64> = active
+            .seen
+            .iter()
+            .filter_map(|report| match report {
+                Report::Notice(Notice::Edit {
+                    id: GAIN,
+                    kind: EditKind::Value(told),
+                }) => Some(told.get()),
+                _ => None,
+            })
+            .collect();
+        let shown = get(active.controller.value(GAIN)).get();
+        let processor = active.processors(GAIN);
+        assert_eq!(
+            (told, shown, read, processor),
+            (vec![0.125], 0.125, 0.125, 0.125),
+            "answered first {answered_first}: told, shown, read, the processor"
+        );
+        assert_eq!(active.controller.pending(), [], "{answered_first}");
+    }
+}
+
+/// A value the app sets while a restore is on its way stands over the one the state came with.
+#[test]
+fn a_value_set_during_a_restore_stands_over_its_values() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        let mut with_value = telling(0);
+        with_value.pending = vec![(GAIN, value(0.5))];
+        let restored = active
+            .controller
+            .restore(&with_value, StatePurpose::Project);
+        let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+        let _ = answer(restored);
+        active.flush();
+        active.flush();
+        assert_eq!(
+            (
+                get(active.controller.value(GAIN)).get(),
+                active.read_of(GAIN),
+                active.processors(GAIN)
+            ),
+            (0.75, 0.75, 0.75),
+            "{format}: shown, read, the processor"
+        );
+    }
+}
+
+/// The values of a restored state wait like any other until a block has carried the plugin past
+/// them: in `pending`, in a save and for the processor's side to see.
+#[test]
+fn the_values_of_a_restored_state_wait_for_the_plugin() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        active.flush();
+        let mut with_value = telling(0);
+        with_value.pending = vec![(GAIN, value(0.25))];
+        let refused = get(active
+            .controller
+            .restore(&with_value, StatePurpose::Project));
+        assert_eq!(refused.len(), 0, "{format}");
+        let waiting = [(GAIN, value(0.25))];
+        assert_eq!(active.controller.pending(), waiting, "{format}");
+        assert!(active.processor.has_pending_values(), "{format}");
+        assert_eq!(get(active.controller.value(GAIN)).get(), 0.25, "{format}");
+        let saved = get(active.controller.save(StatePurpose::Project));
+        assert_eq!(saved.pending, waiting, "{format}");
+
+        active.flush();
+        assert_eq!(active.controller.pending(), [], "{format}");
+        assert!(!active.processor.has_pending_values(), "{format}");
+        assert_eq!(active.processors(GAIN), 0.25, "{format}");
+    }
+}
+
+/// The plugin kept inside its blocks while the gate file of the test plugin is there.
+struct Gate(std::ffi::OsString, &'static str);
+
+impl Gate {
+    /// Has the copy of `format` that [`active`] loads look for gates, before it is activated.
+    fn install(format: Format, plugin_files: &PluginFiles, at: &'static str) -> Gate {
+        let file = plugin_files.shared(format);
+        let library = if cfg!(target_os = "macos") && format == Format::Vst3 {
+            file.path.join("Contents/MacOS/shared")
+        } else {
+            file.path
+        };
+        let gate = Gate(library.into_os_string(), at);
+        std::fs::write(gate.beside(".gates"), []).expect("the plugin looks for gates");
+        gate
+    }
+
+    fn beside(&self, suffix: &str) -> std::ffi::OsString {
+        let mut path = self.0.clone();
+        path.push(suffix);
+        path
+    }
+
+    fn shut(&self) {
+        std::fs::write(self.beside(&format!(".{}-gate", self.1)), []).expect("a gate");
+    }
+
+    /// Returns once the plugin waits at the gate.
+    fn wait_for_the_plugin(&self) {
+        let waiting = std::path::PathBuf::from(self.beside(&format!(".{}-waiting", self.1)));
+        let start = Instant::now();
+        while !waiting.exists() {
+            assert!(start.elapsed() < LIMIT, "the plugin never came to the gate");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn open(&self) {
+        std::fs::remove_file(self.beside(&format!(".{}-gate", self.1))).expect("the gate opens");
+    }
+}
+
+/// A pushed change is pending, and saved as such, from the send of its block until the plugin has
+/// run it.
+#[test]
+fn a_pushed_value_is_pending_until_the_plugin_has_run_its_block() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let gate = Gate::install(format, &plugin_files, "block");
+        let (_server, mut active) = active(format, &plugin_files);
+        active.push_and_run(None);
+        gate.shut();
+        let change = ParamChange {
+            id: GAIN,
+            value: value(0.75),
+        };
+        active
+            .processor
+            .push_param(Timed::new(Samples::ZERO, change))
+            .expect("pushed");
+        active.send_silence();
+        gate.wait_for_the_plugin();
+        assert_eq!(
+            active.controller.pending(),
+            [(GAIN, value(0.75))],
+            "{format}"
+        );
+        let saved = get(active.controller.save(StatePurpose::Project));
+        assert_eq!(saved.pending, [(GAIN, value(0.75))], "{format}");
+        gate.open();
+        active.receive();
+        assert_eq!(active.controller.pending(), [], "{format}");
+    }
+}
+
+/// A pushed change whose block the plugin did not run is not pending: it is lost with the block.
+#[test]
+fn a_pushed_value_of_a_failed_block_is_not_pending() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        get(active
+            .controller
+            .restore(&state(REFUSE_PROCESS, VALUES), StatePurpose::Project));
+        let change = ParamChange {
+            id: GAIN,
+            value: value(0.75),
+        };
+        active
+            .processor
+            .push_param(Timed::new(Samples::ZERO, change))
+            .expect("pushed");
+        assert!(!active.runs(false), "{format}: the block fails");
+        assert_eq!(active.controller.pending(), [], "{format}");
+    }
+}
+
+/// A push sent while the plugin is in a call, and run, is newer than what the plugin's window gives
+/// in that call, also when that is the value the app had set before (an echo of it).
+#[test]
+fn a_push_run_during_a_call_stands_over_what_the_plugin_says_in_it() {
+    let plugin_files = PluginFiles::new();
+    let gate = Gate::install(Format::Vst3, &plugin_files, "track");
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+    let _ = active.controller.set(GAIN, value(0.125)).expect("set");
+    active.push_and_run(None);
+    gate.shut();
+    let told = active.controller.set_track(&TrackInfo::default());
+    gate.wait_for_the_plugin();
+    active.push_and_run(Some((GAIN, value(0.75))));
+    gate.open();
+    get(told);
+    active.push_and_run(None);
+    assert_eq!(active.read_of(GAIN), 0.75);
+    assert_eq!(get(active.controller.value(GAIN)), value(0.75));
+    assert_eq!(active.processors(GAIN), 0.75);
+    assert_eq!(active.controller.pending(), []);
+}
+
+/// Two edits of one parameter in one call: the later one stands.
+#[test]
+fn the_later_of_two_edits_in_one_call_stands() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_TWICE), StatePurpose::Project));
+    let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+    active.push_and_run(None);
+    while active.reports.try_next().is_some() {}
+    // In this call the window gives `Gain` 0.25, then 0.5.
+    let _ = active.controller.set(MODE, value(1.0)).expect("set");
+    assert_eq!(get(active.controller.value(GAIN)), value(0.5));
+    let saved = get(active.controller.save(StatePurpose::Project));
+    assert!(saved.pending.contains(&(GAIN, value(0.5))), "{saved:?}");
+    let told = std::iter::from_fn(|| active.reports.try_next()).filter_map(|report| match report {
+        Report::Notice(Notice::Edit {
+            id: GAIN,
+            kind: EditKind::Value(value),
+        }) => Some(value.get()),
+        _ => None,
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [0.25, 0.5]);
+    active.push_and_run(None);
+    assert_eq!(active.processors(GAIN), 0.5);
+    assert_eq!(active.read_of(GAIN), 0.5);
+    // The controller is told of the block's `Mode`, at which the window edits again.
+    active.push_and_run(None);
+    assert_eq!(active.controller.pending(), []);
+}
+
+/// A value the plugin's window gave after one the app set, with no block between, is the one a
+/// save has.
+#[test]
+fn a_save_right_after_an_edit_has_the_edited_value() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+    active.push_and_run(None);
+    let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+    get(active.controller.set_track(&TrackInfo::default()));
+    let saved = get(active.controller.save(StatePurpose::Project));
+    assert_eq!(saved.pending, [(GAIN, value(0.125))]);
+}
+
+/// A server whose plugin has more parameters than the first table says so before it activates it,
+/// and the plugin sees one activation.
+#[test]
+fn a_table_too_small_is_asked_for_again_before_the_plugin_is_activated() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let server = server();
+        let (mut plugin, _reports) = reported(&server, &plugin_files.shared(format), &host());
+        let ports = get(plugin.ports());
+        let setup = Setup::new(
+            SampleRate::HZ_44100,
+            MaxBlock::new(Samples::new(64)).expect("a block size"),
+            Layout::default_for(&ports),
+        );
+        let (mut controller, _processor) = get(plugin.activate_with_table_room::<f32>(setup, 1));
+        assert!(get(controller.params()).len() > 1, "{format}");
+        let saved = get(controller.save(StatePurpose::Project));
+        let saved = transcript::parse(&saved.component).expect("a transcript");
+        assert_eq!(saved.of(transcript::Kind::Activate).count(), 1, "{format}");
+        let _ = controller.set(GAIN, value(0.75)).expect("set");
+        assert_eq!(get(controller.value(GAIN)), value(0.75), "{format}");
+    }
+}
+
+/// A CLAP value set goes to the server only ahead of a request: a save is one.
+#[test]
+fn a_value_set_with_no_request_after_it_is_what_a_save_has() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let (_server, mut active) = active(format, &plugin_files);
+        let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+        let saved = get(active.controller.save(StatePurpose::Project));
+        assert_eq!(saved.pending, [(GAIN, value(0.75))], "{format}");
+        active.flush();
+        assert_eq!(active.processors(GAIN), 0.75, "{format}");
+    }
+}
+
+/// A value set just before a call the app gives up on, or during which the server ends, leaves
+/// no two sides apart: the plugin has it when the call ends, and a server that ended has no side
+/// left but the app's, which still lists it.
+#[test]
+fn a_value_set_before_a_call_that_is_given_up_reaches_both_sides() {
+    for format in FORMATS {
+        let plugin_files = PluginFiles::new();
+        let gate = Gate::install(format, &plugin_files, "track");
+        let (server, mut active) = active(format, &plugin_files);
+        gate.shut();
+        let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+        let mut told = active.controller.set_track(&TrackInfo::default());
+        gate.wait_for_the_plugin();
+        let given_up = told.wait_timeout(Duration::from_millis(20));
+        assert!(
+            matches!(given_up, Err(WaitTimeoutError::Timeout)),
+            "{format}"
+        );
+        gate.open();
+        get(told);
+        active.push_and_run(None);
+        assert_eq!(get(active.controller.value(GAIN)), value(0.75), "{format}");
+        assert_eq!(active.processors(GAIN), 0.75, "{format}");
+        assert_eq!(active.controller.pending(), [], "{format}");
+
+        gate.shut();
+        let _ = active.controller.set(GAIN, value(0.25)).expect("set");
+        let told = active.controller.set_track(&TrackInfo::default());
+        gate.wait_for_the_plugin();
+        server.killer().kill();
+        assert!(answer(told).is_err(), "{format}");
+        assert_eq!(
+            active.controller.pending(),
+            [(GAIN, value(0.25))],
+            "{format}"
+        );
+    }
+}
+
+/// A restore that goes on without a block that takes more than 2 s: the plugin's audio side can
+/// end with that block's value, and `value` then says so.
+#[test]
+fn a_value_of_a_block_a_restore_did_not_wait_for_is_the_one_read() {
+    let plugin_files = PluginFiles::new();
+    let gate = Gate::install(Format::Vst3, &plugin_files, "block");
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    let _ = active.controller.set(GAIN, value(0.25)).expect("set");
+    active.push_and_run(None);
+    let state = get(active.controller.save(StatePurpose::Project));
+    let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+    gate.shut();
+    active.send_silence();
+    gate.wait_for_the_plugin();
+    get(active.controller.restore(&state, StatePurpose::Project));
+    gate.open();
+    active.receive();
+    active.push_and_run(None);
+    active.until(|report| {
+        matches!(report, Report::Notice(Notice::ParamsChanged { .. })).then_some(())
+    });
+    let plays = active.processors(GAIN);
+    assert_eq!(get(active.controller.value(GAIN)).get(), plays);
+    assert_eq!(active.read_of(GAIN), plays);
+}
+
+/// A change in the plugin's window whose notice the app has not taken, then a push that a block
+/// ran: a new activation has the pushed value, not the window's.
+#[test]
+fn an_edit_replaced_by_a_push_does_not_return_at_activation() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+    get(active.controller.set_track(&TrackInfo::default()));
+    active.push_and_run(Some((GAIN, value(0.75))));
+    let Active {
+        controller,
+        processor,
+        mut reports,
+        ..
+    } = active;
+    let layout = controller.activation().layout().clone();
+    let plugin = get(controller.deactivate(processor)).plugin;
+    let setup = Setup::new(
+        SampleRate::HZ_44100,
+        MaxBlock::new(Samples::new(64)).expect("a block size"),
+        layout,
+    );
+    let (mut controller, _processor) = get(plugin.activate::<f32>(setup));
+    assert_eq!(get(controller.value(GAIN)), value(0.75));
+    assert_eq!(controller.pending(), []);
+    while reports.try_next().is_some() {}
 }

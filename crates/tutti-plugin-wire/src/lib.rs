@@ -77,9 +77,10 @@ pub mod ara {
 #[cfg(feature = "ara")]
 pub mod audio;
 pub mod block;
+pub mod table;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 21;
+pub const PROTOCOL: u32 = 22;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -182,7 +183,8 @@ pub enum Ask<'a> {
     Ports,
     Params,
     Save(StatePurpose),
-    Restore(Cow<'a, State>, StatePurpose),
+    /// The last is the turn of this act, which the values it replaces are older than.
+    Restore(Cow<'a, State>, StatePurpose, u64),
     PortConfigs,
     CurrentPortConfig,
     SelectPortConfig(PortConfigId),
@@ -206,6 +208,7 @@ pub enum Ask<'a> {
     LoadPreset {
         location: Cow<'a, PresetLocation>,
         key: Option<Cow<'a, str>>,
+        turn: u64,
     },
     /// The plugin's items for a menu of the app's.
     MenuItems {
@@ -226,17 +229,19 @@ pub enum Ask<'a> {
         wide: bool,
         /// The parameters whose values the plugin's user edited, that no take of the app's has had.
         edits: Vec<ParamId>,
+        /// How many parameters the table sent with this has room for: its handle is the last.
+        room: u32,
     },
     /// Stops the audio thread and deactivates.
     Deactivate,
     /// The app dropped the controller of an active plugin.
     Abandon,
     /// The app set a value: a VST 3 edit controller or an Audio Unit is told at once.
-    /// Values for an active plugin's controller. `mark` is the client's count of the values it
-    /// has given, up to these.
+    /// Values for an active plugin's controller, each with its turn. `mark` is the client's count
+    /// of the values it has given, up to these.
     SetValues {
         mark: u64,
-        values: Vec<(ParamId, Normalized)>,
+        values: Vec<(ParamId, Normalized, u64)>,
     },
     /// Every value of an active plugin's controller.
     ReadValues,
@@ -352,6 +357,8 @@ pub enum Message {
     Notices {
         plugin: InstanceId,
         notices: Vec<Notice>,
+        /// Of each [`Notice::Edit`] with a value among them, in order: the turn of the value.
+        turns: Vec<u64>,
     },
     /// The counts of an active plugin's controller changed.
     Status {
@@ -393,7 +400,12 @@ pub enum Answer {
     },
     Ports(Ports),
     Params(Vec<Result<ParamInfo, Error>>),
-    Saved(State),
+    /// `turn_table` is what the table of an active plugin had of each parameter, in id order,
+    /// before the state was read.
+    Saved {
+        state: State,
+        turns: Vec<u64>,
+    },
     PortConfigs(Vec<PortConfig>),
     CurrentPortConfig(Option<PortConfigId>),
     NoteNames(Vec<NoteName>),
@@ -405,8 +417,9 @@ pub enum Answer {
     Done,
     /// Of [`Ask::Restore`] and [`Ask::LoadPreset`]: the plugin has the state.
     Replaced {
-        /// The values its user gave it since it began to load the state, which are newer.
-        edits: Vec<(ParamId, Normalized)>,
+        /// Those of [`State::pending`] the plugin takes no value for, each with why. Empty for a
+        /// preset.
+        refused: Vec<(ParamId, Error)>,
     },
     Activated {
         activation: Box<Activation>,
@@ -418,9 +431,9 @@ pub enum Answer {
         realtime: Option<Error>,
         /// What the processor accepts, for the client's pushes.
         accepts: Box<Accepts>,
-        /// Those of the request's `edits` whose values the processor was given: not one that a
-        /// restore or a change of the plugin's values came after.
-        edits: Vec<ParamId>,
+        /// Those of the request's `edits` whose values the processor was given, each with its
+        /// turn: not one that a restore or a change of the plugin's values came after.
+        edits: Vec<(ParamId, u64)>,
     },
     Deactivated {
         stop_error: Option<Error>,
@@ -429,6 +442,9 @@ pub enum Answer {
     /// Of [`Ask::Value`], [`Ask::TextToValue`] and [`Ask::ToNormalized`].
     Value(Normalized),
     Values(Vec<(ParamId, Normalized)>),
+    /// Of [`Ask::Activate`]: the plugin has this many parameters, more than the table sent has
+    /// room for. Nothing was activated.
+    NeedsRoom(u32),
     /// The longest any audio thread has been in the block it is in, in nanoseconds.
     Blocked(Option<u64>),
     Bypassed(bool),

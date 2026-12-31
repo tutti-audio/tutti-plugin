@@ -127,6 +127,9 @@ mod source;
 mod state;
 mod track;
 mod transport;
+/// Shared by this repository's host, server and client. Not part of the public API.
+#[doc(hidden)]
+pub mod turn_table;
 
 pub use accepts::{Accepts, MidiAccepts, ParamAccepts, PortAccepts};
 pub use activation::Activation;

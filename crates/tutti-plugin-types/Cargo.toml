@@ -49,8 +49,14 @@ tutti-buffers.workspace = true
 tutti-midi1.workspace = true
 tutti-music.workspace = true
 tutti-events.workspace = true
+# A pushed value and its turn, written by the audio thread and read on another, as one.
+tutti-rt-seqlock.workspace = true
 serde_bytes = { workspace = true, optional = true, features = ["alloc"] }
 base64 = { workspace = true, optional = true }
+
+# The orderings between a block and a load, which CI checks over loom's atomics.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
 
 [dev-dependencies]
 tutti-test-support.workspace = true

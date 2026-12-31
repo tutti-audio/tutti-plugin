@@ -793,10 +793,34 @@ impl Controller {
         }
     }
 
+    /// Asks the server for a change of the track, and does not wait for its answer.
+    ///
+    /// # Panics
+    ///
+    /// In process, where the call returns once the plugin has.
+    pub(crate) fn begin_set_track(&mut self, track: &TrackInfo) -> client::Reply<()> {
+        match self {
+            Controller::Local(..) => panic!("an in-process call has no answer to wait for"),
+            Controller::Remote(controller, _) => controller.set_track(track),
+        }
+    }
+
     pub(crate) fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
         match self {
             Controller::Local(controller, _) => controller.set_track(track),
             Controller::Remote(controller, _) => answer(&mut controller.set_track(track)),
+        }
+    }
+
+    /// Asks the server for the state, and does not wait for its answer.
+    ///
+    /// # Panics
+    ///
+    /// In process, where the call returns once the plugin has.
+    pub(crate) fn begin_save(&mut self, purpose: StatePurpose) -> client::Reply<State> {
+        match self {
+            Controller::Local(..) => panic!("an in-process call has no answer to wait for"),
+            Controller::Remote(controller, _) => controller.save(purpose),
         }
     }
 
@@ -806,6 +830,14 @@ impl Controller {
             Controller::Remote(controller, ids) => {
                 ids.numbered_state(answer(&mut controller.save(purpose)))
             }
+        }
+    }
+
+    /// What [`begin_save`](Self::begin_save) was answered, with the ids the test uses.
+    pub(crate) fn finish_save(&mut self, mut reply: client::Reply<State>) -> Result<State, Error> {
+        match self {
+            Controller::Local(..) => panic!("an in-process call has no answer to wait for"),
+            Controller::Remote(_, ids) => ids.numbered_state(answer(&mut reply)),
         }
     }
 

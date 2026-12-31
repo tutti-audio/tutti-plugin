@@ -648,6 +648,8 @@ pub mod trigger {
     pub const EDIT_AT_FLUSH: u8 = 100;
     /// From the next track the plugin is given, `Gain` is 0.25 and the values changed.
     pub const VALUES_AT_TRACK: u8 = 101;
+    /// VST 3: from the next track the plugin is given, its user turns `Gain` to 0.125.
+    pub const EDIT_AT_TRACK: u8 = 102;
     /// A gesture on `Gain` begins and performs 0.75.
     pub const EDIT_OPEN: u8 = 25;
     /// The gesture on `Gain` ends.
@@ -656,6 +658,8 @@ pub mod trigger {
     pub const EDIT_AGAIN: u8 = 27;
     /// `Gain` is performed at 0.125 with no gesture.
     pub const EDIT_LONE: u8 = 28;
+    /// Told when the host sets `Mode` on a running plugin.
+    pub const EDIT_AT_SET: u8 = 122;
     /// Two gestures on `Gain`, at 0.25 and at 0.5.
     pub const EDIT_TWICE: u8 = 29;
     /// `Tone`'s gesture begins, then `Gain`'s; `Tone` is performed at 0.25 and `Gain` at 0.75; `Gain`'s ends first.

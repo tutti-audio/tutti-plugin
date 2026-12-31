@@ -2,10 +2,11 @@
 //! request has it.
 
 use tutti_events::Timed;
+use tutti_param::ParamId;
 use tutti_plugin_types::{
     Accepts, Event, MAX_SYSEX_BYTES, ParamChange, ParamModulation, PushErrorKind, check_place,
 };
-use tutti_units::Samples;
+use tutti_units::{Normalized, Samples};
 
 use tutti_plugin_wire::block::{self, Put, Shape};
 
@@ -55,32 +56,32 @@ impl List {
 
 /// The parameters the pushed changes are of, by place in [`Accepts::params`].
 struct ChangedParams {
-    changed: Box<[bool]>,
+    /// Each with the last value pushed for it.
+    changed: Box<[Option<Normalized>]>,
     len: usize,
 }
 
 impl ChangedParams {
     fn new(params: usize) -> ChangedParams {
         ChangedParams {
-            changed: vec![false; params].into_boxed_slice(),
+            changed: vec![None; params].into_boxed_slice(),
             len: 0,
         }
     }
 
     /// Whether a change of `param` fits, when changes are of `most` parameters at the most.
     fn has_room(&self, param: usize, most: usize) -> bool {
-        self.changed[param] || self.len < most
+        self.changed[param].is_some() || self.len < most
     }
 
-    fn insert(&mut self, param: usize) {
-        if !self.changed[param] {
-            self.changed[param] = true;
+    fn insert(&mut self, param: usize, value: Normalized) {
+        if self.changed[param].replace(value).is_none() {
             self.len += 1;
         }
     }
 
     fn clear(&mut self) {
-        self.changed.fill(false);
+        self.changed.fill(None);
         self.len = 0;
     }
 }
@@ -110,6 +111,12 @@ impl BlockInput {
             changed: ChangedParams::new(accepts.params.len()),
             accepts,
         }
+    }
+
+    /// The parameters the pushed changes are of, each with the last value pushed.
+    pub(super) fn changed_params(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
+        let changed = self.changed.changed.iter().zip(self.accepts.params.iter());
+        changed.filter_map(|(&value, param)| Some((param.id, value?)))
     }
 
     /// What a push is checked against.
@@ -161,7 +168,7 @@ impl BlockInput {
         if !self.param_changes.append(change.offset, write) {
             return Err(PushErrorKind::Full);
         }
-        self.changed.insert(param);
+        self.changed.insert(param, change.value.value);
         Ok(())
     }
 
@@ -187,6 +194,11 @@ impl BlockInput {
     /// How many events were pushed.
     pub(super) fn events(&self) -> usize {
         self.events.count
+    }
+
+    /// Whether a parameter change was pushed.
+    pub(super) fn has_changes(&self) -> bool {
+        self.param_changes.count > 0
     }
 
     /// How many parameter changes and modulations were pushed.

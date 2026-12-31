@@ -125,7 +125,7 @@ fn a_header_reads_back_as_written() {
             flush: false,
             reset: true,
             frames: 512,
-            restores: 3,
+            pushed_at: 3,
             mark: 5,
             steady_time: Some(Frame::new(1 << 40)),
             transport: Some(transport()),
@@ -134,7 +134,7 @@ fn a_header_reads_back_as_written() {
             flush: true,
             reset: false,
             frames: 0,
-            restores: 0,
+            pushed_at: 0,
             mark: 5,
             steady_time: None,
             transport: None,
@@ -143,7 +143,7 @@ fn a_header_reads_back_as_written() {
             flush: false,
             reset: false,
             frames: 1,
-            restores: u32::MAX,
+            pushed_at: u64::MAX,
             mark: 5,
             steady_time: None,
             transport: Some(Transport::default()),
@@ -256,7 +256,7 @@ fn no_bytes_panic_a_read() {
         flush: false,
         reset: false,
         frames: 64,
-        restores: 1,
+        pushed_at: 1,
         mark: 5,
         steady_time: None,
         transport: Some(transport()),
@@ -345,7 +345,7 @@ fn the_longest_block_fits_its_slots() {
         flush: false,
         reset: true,
         frames: 32,
-        restores: 1,
+        pushed_at: 1,
         mark: 5,
         steady_time: Some(Frame::new(u64::MAX)),
         transport: Some(transport()),
@@ -355,7 +355,7 @@ fn the_longest_block_fits_its_slots() {
         put.count(4);
     }
     for _ in 0..4 {
-        put_value(&mut put, ParamId::new(1), Normalized::new(1.0).unwrap());
+        put_value(&mut put, ParamId::new(1), Normalized::new(1.0).unwrap(), 4);
         put_point(
             &mut put,
             Samples::ZERO,

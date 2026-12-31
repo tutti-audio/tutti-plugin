@@ -3,27 +3,35 @@ use std::time::Duration;
 use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_param::ParamId;
+use tutti_plugin_types::turn_table::TurnTable;
+use tutti_plugin_types::{ParamAccepts, ParamFlags};
 use tutti_units::{Normalized, Velocity};
 
 use super::*;
 use crate::gestures::Gestures;
 use crate::values;
 
-/// The count of restores a request's header has, and how many values follow it.
-fn read(server: &mut Responder, request: &mut [u8]) -> (u32, usize) {
+/// The values that follow a request's header, each with its turn.
+fn read(server: &mut Responder, request: &mut [u8]) -> Vec<(u32, u64)> {
     // A limit that only a hang runs out.
     let received = server
         .recv_timeout(Duration::from_secs(60), request)
         .expect("a request");
     let mut get = Get::new(&request[..received.len]);
-    let header = Header::get(&mut get).expect("a header");
-    let values = get.count().expect("a count");
+    Header::get(&mut get).expect("a header");
+    let count = get.count().expect("a count");
+    let values = (0..count)
+        .map(|_| {
+            let (value, turn) = block::get_value(&mut get).expect("a value");
+            (value.id.get(), turn)
+        })
+        .collect();
     server.reply(received.seq, &[]).expect("replied");
-    (header.restores, values)
+    values
 }
 
 #[test]
-fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new() {
+fn a_request_out_before_a_restore_has_older_turns_and_the_next_one_newer() {
     let shape = Shape {
         max_block: 64,
         inputs: Vec::new(),
@@ -40,7 +48,7 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
     let mut server = Responder::open_owned(peer.into(), slots).expect("the other end");
     let mut request = vec![0; shape.request_len()];
     let id = ParamId::new(1);
-    let (values, waiting) = values::channel(vec![(id, None)]);
+    let (values, waiting) = values::channel(vec![(id, None)], TurnTable::new(1));
     let mut processor = Processor::<f32>::new(
         InstanceId(1),
         exchange,
@@ -55,19 +63,21 @@ fn a_request_out_before_a_restore_has_the_older_count_and_the_next_one_the_new()
     let value = Normalized::new(0.5).expect("in range");
     let block = || Process::new(Samples::new(64));
 
-    values.lock_table().store(id, value).expect("stored");
+    let before = values.store(id, value).expect("stored");
     processor.send(block()).expect("sent");
     // The restore is asked for while that block is out.
-    let restore = values.begin_restore(Vec::new());
-    assert_eq!(read(&mut server, &mut request), (0, 1));
+    let (restore, turn) = values.begin_restore(Vec::new());
+    assert_eq!(read(&mut server, &mut request), [(1, before)]);
+    assert!(before < turn);
 
     // Its answer is never read, so the next send takes the late one. What is set now waits for the restore.
-    values.lock_table().store(id, value).expect("stored");
+    let after = values.store(id, value).expect("stored");
     values.lock_table().finish_restore(restore, Some(&[]));
     let deadline = Instant::now();
     let _ = processor.recv_deadline(deadline, &mut [], &mut Output::new(&Default::default()));
     processor.send(block()).expect("sent");
-    assert_eq!(read(&mut server, &mut request), (1, 1));
+    assert_eq!(read(&mut server, &mut request), [(1, after)]);
+    assert!(after > turn);
 }
 
 /// A flush is no block: one that is given up loses none.
@@ -104,7 +114,7 @@ fn a_gesture_of_a_late_answer_is_known() {
     let mut request = vec![0; shape.request_len()];
     let mut reply = vec![0; shape.reply_len()];
     let id = ParamId::new(1);
-    let (_values, waiting) = values::channel(vec![(id, None)]);
+    let (_values, waiting) = values::channel(vec![(id, None)], TurnTable::new(1));
     let gestures = Arc::new(Gestures::new(waiting.ids()));
     let mut processor = Processor::<f32>::new(
         InstanceId(1),
@@ -168,7 +178,7 @@ fn late_sysex_messages_come_with_the_next_block_or_are_counted() {
     let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
     let (exchange, mut server) = tutti_ipc_exchange::channel(slots).expect("an exchange");
     let (mut request, mut reply) = (vec![0; shape.request_len()], vec![0; shape.reply_len()]);
-    let (_values, waiting) = values::channel(Vec::new());
+    let (_values, waiting) = values::channel(Vec::new(), TurnTable::new(0));
     let gestures = Arc::new(Gestures::new(waiting.ids()));
     let mut processor = Processor::<f32>::new(
         InstanceId(1),
@@ -263,7 +273,7 @@ fn a_spinning_wait_takes_an_answer_and_ends_at_its_deadline() {
     let mut server = Responder::open_owned(peer.into(), slots).expect("the other end");
     let mut request = vec![0; shape.request_len()];
     let mut reply = vec![0; shape.reply_len()];
-    let (_values, waiting) = values::channel(Vec::new());
+    let (_values, waiting) = values::channel(Vec::new(), TurnTable::new(0));
     let mut processor = Processor::<f32>::new(
         InstanceId(1),
         exchange,
@@ -337,7 +347,7 @@ fn processor() -> (Processor<f32>, Responder) {
         InstanceId(1),
         exchange,
         shape,
-        values::channel(Vec::new()).1,
+        values::channel(Vec::new(), TurnTable::new(0)).1,
         Accepts::default(),
         Arc::new(Gestures::new(std::iter::empty())),
         Arc::default(),
@@ -453,4 +463,55 @@ fn a_note_of_a_late_block_from_before_a_reset_does_not_come_after_it() {
         })
         .collect();
     assert_eq!(got, [("off", 60), ("on", 61), ("off", 61)]);
+}
+
+/// A block that could not be sent because the server has ended carried its push nowhere.
+#[test]
+fn a_push_of_a_block_not_sent_is_not_pending() {
+    let shape = Shape {
+        max_block: 64,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        events: 4,
+        param_changes: 4,
+        out_events: 4,
+        out_sysex_bytes: 8,
+        out_param_changes: 4,
+        sample: size_of::<f32>(),
+    };
+    let slots = Slots::new(shape.request_len(), shape.reply_len(), 2).expect("slots");
+    let (exchange, peer) = Requester::create(slots).expect("an exchange");
+    let server = Responder::open_owned(peer.into(), slots).expect("the other end");
+    let disconnect = exchange.disconnect_handle();
+    let id = ParamId::new(1);
+    let (values, waiting) = values::channel(vec![(id, None)], TurnTable::new(1));
+    let gestures = Arc::new(Gestures::new(waiting.ids()));
+    let mut processor = Processor::<f32>::new(
+        InstanceId(1),
+        exchange,
+        shape,
+        waiting,
+        Accepts {
+            event_inputs: Vec::new(),
+            params: vec![ParamAccepts::new(id, ParamFlags::AUTOMATABLE)],
+            most_params_changed: 4,
+        },
+        gestures,
+        Arc::default(),
+        Arc::new(()),
+        Arc::default(),
+    );
+    disconnect.disconnect();
+    drop(server);
+    let change = ParamChange {
+        id,
+        value: Normalized::MAX,
+    };
+    processor
+        .push_param(Timed::new(Samples::ZERO, change))
+        .expect("pushed");
+    processor
+        .send(Process::new(Samples::new(64)))
+        .expect_err("the server has ended");
+    assert_eq!(values.lock_table().pending(), []);
 }

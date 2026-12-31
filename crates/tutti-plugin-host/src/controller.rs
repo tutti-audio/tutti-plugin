@@ -3,7 +3,9 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 use tutti_plugin_types::rgb::RGBA8;
+use tutti_plugin_types::turn_table::{Blocks, TurnTable};
 
 use crate::plugin::Identity;
 use tutti_buffers::Float;
@@ -248,6 +250,16 @@ pub(crate) struct Inner {
     instance: InstanceId,
     identity: Rc<Identity>,
     pub(crate) sender: ParamSender,
+    /// In a plugin server, the turn of the last request heard from the client: see
+    /// [`Controller::heard`].
+    pub(crate) heard: Option<u64>,
+    /// The plugin is in a call, during which its edits are older than any request the server has
+    /// not heard.
+    pub(crate) is_in_call: bool,
+    /// What the plugin had of each parameter, in slot order, as the call began.
+    pub(crate) had_at_call: Vec<u64>,
+    /// The call is a load, whose turn [`heard`](Self::heard) is.
+    pub(crate) is_loading: bool,
     pub(crate) values_clamped: u64,
     /// The notices dropped for want of room since the plugin was loaded, but for those still
     /// counted in [`notices`](Self::notices).
@@ -286,6 +298,10 @@ impl Controller {
                 instance,
                 identity,
                 sender,
+                heard: None,
+                is_in_call: false,
+                had_at_call: Vec::new(),
+                is_loading: false,
                 values_clamped: 0,
                 notices_lost,
                 notices,
@@ -572,6 +588,68 @@ impl Controller {
                 inner,
             })
         })
+    }
+}
+
+impl Controller {
+    /// The table and the block count the processor shares with this controller.
+    pub(crate) fn ordering(&self) -> (TurnTable, Arc<Blocks>) {
+        (
+            self.inner.sender.turn_table().clone(),
+            self.inner.sender.blocks(),
+        )
+    }
+
+    /// Takes `turn_table` as the table, which a plugin server shares with its client. Only before the
+    /// first block, and with [`Processor::share`](crate::Processor::share).
+    #[doc(hidden)]
+    pub fn share(&mut self, turn_table: &TurnTable) {
+        self.inner.sender.share(turn_table);
+    }
+
+    /// A plugin server has heard of the act of `turn` from its client: an edit of the plugin's
+    /// read from now on was made after it, and before what the server has yet to hear of.
+    #[doc(hidden)]
+    pub fn heard(&mut self, turn: u64) {
+        self.inner.heard = self.inner.heard.max(Some(turn));
+    }
+}
+
+impl Controller {
+    /// A plugin server is about to call into the plugin for its client: what the plugin says
+    /// from here until [`end_call`](Self::end_call) is ordered after what the server has heard
+    /// and what the plugin had as the call began, and before what the client asked for since.
+    #[doc(hidden)]
+    pub fn begin_call(&mut self) {
+        // What was said before the call is ordered as it is at any time.
+        self.sync_controller();
+        let turn_table = self.inner.sender.turn_table();
+        let marks = (0..self.inner.sender.len()).map(|slot| turn_table.turn_of(slot));
+        self.inner.had_at_call.clear();
+        self.inner.had_at_call.extend(marks);
+        self.inner.is_in_call = true;
+    }
+
+    #[doc(hidden)]
+    pub fn end_call(&mut self) {
+        self.sync_controller();
+        self.inner.is_in_call = false;
+    }
+
+    /// What is read until [`end_load`](Self::end_load) was said while the plugin loaded what the
+    /// act of `turn` asked for. Returns what is to be given back to it.
+    pub(crate) fn begin_load(&mut self, turn: u64) -> (bool, Option<u64>) {
+        let was_in_call = std::mem::replace(&mut self.inner.is_in_call, true);
+        self.inner.is_loading = true;
+        (was_in_call, self.inner.heard.replace(turn))
+    }
+
+    pub(crate) fn end_load(&mut self, turn: u64, (was_in_call, before): (bool, Option<u64>)) {
+        self.inner.is_in_call = was_in_call;
+        self.inner.is_loading = false;
+        // A server has heard of the load, and what is edited from here on is newer than the values
+        // it set.
+        self.inner.heard = before.map(|before| before.max(turn.saturating_add(1)));
     }
 }
 

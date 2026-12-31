@@ -6,6 +6,7 @@ use tutti_au::tutti_ump::sysex7::Packet as SysEx7;
 use tutti_au::{AudioBufferMut, Event, OutEvents, Process as Block, Processor};
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_midi_receiver::ChannelSettings;
+use tutti_plugin_types::turn_table::TurnTable;
 use tutti_plugin_types::{
     ErrorKind, Layout, MAX_AUDIO_PORTS, Output, ParamId, Ports, Process, ProcessError,
     ProcessStatus, Setup,
@@ -156,7 +157,8 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         self.processor
             .process(call)
             .map_err(|e| failed(e, "process: the block was not processed"))?;
-        self.params.delivered(listed.values);
+        self.params
+            .delivered(listed.values, input.params.changes(), input.params.turn);
         // Counted once the block ran: of one that failed, every event is lost.
         input.drop_events(listed.events_lost);
         input.drop_events(self.processor.midi_lost().saturating_sub(midi_lost));
@@ -183,8 +185,12 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         self.params.in_gesture(id)
     }
 
-    fn set(&mut self, slot: usize, value: Normalized) {
-        self.params.put(slot, value);
+    fn share(&mut self, turn_table: &TurnTable) {
+        self.params.share(turn_table);
+    }
+
+    fn set(&mut self, slot: usize, value: Normalized, turn: u64) {
+        self.params.put(slot, value, turn);
     }
 
     fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)> {

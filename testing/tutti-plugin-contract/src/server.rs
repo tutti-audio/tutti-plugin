@@ -22,6 +22,8 @@ pub fn server_cases(format: Format) -> Vec<(&'static str, Case)> {
     list.extend(crate::flush::cases(format));
     list.extend(crate::params::cases(format));
     list.extend(crate::values::cases(format));
+    list.extend(crate::loads::cases(format));
+    list.extend(crate::loads::server_only_cases(format));
     list.extend(crate::bypass::cases(format));
     list.extend(crate::replacement::cases(format));
     list.extend(crate::notices::cases(format));

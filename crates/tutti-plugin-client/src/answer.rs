@@ -103,7 +103,7 @@ impl FromAnswer for Vec<MenuItem> {
 impl FromAnswer for State {
     fn from_answer(answer: Answer) -> Option<State> {
         match answer {
-            Answer::Saved(state) => Some(state),
+            Answer::Saved { state, .. } => Some(state),
             _ => None,
         }
     }

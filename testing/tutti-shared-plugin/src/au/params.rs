@@ -14,6 +14,7 @@ use objc2_foundation::{NSArray, NSString, ns_string};
 
 use super::render::Shared;
 use crate::core::spec::{self, PARAMS};
+use crate::core::trigger;
 
 /// What of the script changes how the parameters are declared.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,7 +111,13 @@ pub(super) fn tree(
         // What the unit publishes is the value it has, rounded to the parameter's 32 bits.
         if !observed.publishing.load(Ordering::Relaxed) {
             observed.core.set_plain(address as u32, f64::from(value));
-            if address as u32 == spec::SCRIPT {
+            // A host in this process restores the script by setting `Script`, which is to edit
+            // nothing under `EDIT_AT_SET`.
+            let asks = match observed.core.trigger() {
+                trigger::EDIT_AT_SET => spec::MODE,
+                _ => spec::SCRIPT,
+            };
+            if address as u32 == asks {
                 script_set();
             }
         }

@@ -43,6 +43,7 @@ mod harness;
 mod hosting;
 mod ids;
 mod lifecycle;
+mod loads;
 mod menus;
 mod midi_mapping;
 mod modulation;

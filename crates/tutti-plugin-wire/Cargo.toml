@@ -19,7 +19,9 @@ tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db", features = [
 tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types", features = ["serde"] }
 tutti-buffers.workspace = true
 tutti-events.workspace = true
+tutti-ipc-channel.workspace = true
 tutti-ipc-exchange = { workspace = true, optional = true }
+tutti-ipc-shm.workspace = true
 tutti-midi1.workspace = true
 tutti-music.workspace = true
 tutti-units.workspace = true

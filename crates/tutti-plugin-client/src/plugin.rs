@@ -445,6 +445,7 @@ impl Plugin {
         let ask = Ask::LoadPreset {
             location: Cow::Owned(location.into()),
             key: key.map(Cow::Borrowed),
+            turn: 0,
         };
         self.connection.ask_for(self.id, ask)
     }
@@ -567,7 +568,7 @@ impl Plugin {
     /// See [`Plugin`]'s [examples](Plugin#examples).
     pub fn restore(&mut self, state: &State, purpose: StatePurpose) -> Reply<()> {
         self.connection
-            .ask_for(self.id, Ask::Restore(Cow::Borrowed(state), purpose))
+            .ask_for(self.id, Ask::Restore(Cow::Borrowed(state), purpose, 0))
     }
 
     /// Returns the plugin's editor, or `None` for a CLAP plugin that has no window for this
@@ -614,6 +615,13 @@ impl Plugin {
     /// See [`Plugin`]'s [examples](Plugin#examples).
     pub fn activate<F: Float>(self, setup: Setup) -> Activate<F> {
         activation::activate(self, setup)
+    }
+
+    /// [`activate`](Self::activate) with a first table of parameters for `room` of them, for a
+    /// test of the second ask.
+    #[doc(hidden)]
+    pub fn activate_with_table_room<F: Float>(self, setup: Setup, room: usize) -> Activate<F> {
+        activation::activate_with_room(self, setup, room)
     }
 
     /// Gives up this handle for another of the same instance.

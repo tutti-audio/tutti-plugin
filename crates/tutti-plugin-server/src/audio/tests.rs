@@ -29,36 +29,19 @@ fn a_panic_past_the_guard_runs_it_and_an_ordinary_end_does_not() {
 }
 
 #[test]
-fn values_taken_before_a_restore_that_has_run_are_given_to_nobody() {
+fn a_requests_values_are_read_with_their_turns() {
     let id = ParamId::new(3);
     let value = Normalized::new(0.25).expect("in range");
-    let header = Header {
-        mark: 7,
-        flush: false,
-        reset: false,
-        frames: 0,
-        restores: 1,
-        steady_time: None,
-        transport: None,
-    };
     let mut bytes = [0; 64];
     let mut put = Put::new(&mut bytes);
     put.count(1);
-    block::put_value(&mut put, id, value);
+    block::put_value(&mut put, id, value, 12);
     let len = put.written().expect("room");
-    let given = |restores| {
-        let mut given = Vec::new();
-        let mut get = Get::new(&bytes[..len]);
-        let mark =
-            apply_request_values(&mut get, &header, restores, |v| given.push((v.id, v.value)))
-                .expect("read");
-        // The values are read either way, so that what follows them is.
-        assert!(get.rest().is_empty());
-        (given, mark)
-    };
-    assert_eq!(given(1), (vec![(id, value)], Some(7)));
-    // Nor does the request's mark count: the plugin never has what it stands for.
-    assert_eq!(given(2), (vec![], None));
+    let mut given = Vec::new();
+    let mut get = Get::new(&bytes[..len]);
+    apply_request_values(&mut get, |v, turn| given.push((v.id, v.value, turn))).expect("read");
+    assert!(get.rest().is_empty());
+    assert_eq!(given, [(id, value, 12)]);
 }
 
 /// With room for one a reply, a second changed parameter goes with the next reply, and one that changed again before

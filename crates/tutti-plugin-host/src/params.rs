@@ -90,7 +90,47 @@ impl Controller {
         match self.binding.send(slot, param, value)? {
             ValueDelivery::WithNextBlock => self.inner.sender.store(slot, value),
             // The processor may have an older value waiting, which is not to follow this one.
-            ValueDelivery::Applied => self.inner.sender.set_at_the_call(slot, value),
+            ValueDelivery::Applied => {
+                let turn = self.inner.sender.turn_table().draw();
+                self.inner.sender.set_at_the_call(slot, value, turn, true);
+            }
+        }
+        Ok(())
+    }
+
+    /// [`set`](Self::set) as the act of `turn`, which a plugin server's client drew. A value the
+    /// plugin takes at the call stays to be given while a block is also to bring it.
+    #[doc(hidden)]
+    pub fn set_at(&mut self, id: ParamId, value: Normalized, turn: u64) -> Result<(), Error> {
+        let (slot, _) = self.writable("set", id)?;
+        if self.binding.separate_controller() {
+            self.collect_edits();
+        } else {
+            self.sync_param_rescan();
+        }
+        // What the controller was given by a newer act stands.
+        if turn < self.inner.sender.turn_table().turn_of(slot) {
+            return Ok(());
+        }
+        self.set_after_load(id, value, turn)
+    }
+
+    /// Gives the plugin `value` as the act of `turn`.
+    pub(crate) fn set_after_load(
+        &mut self,
+        id: ParamId,
+        value: Normalized,
+        turn: u64,
+    ) -> Result<(), Error> {
+        let (slot, param) = self.writable("set", id)?;
+        match self.binding.send(slot, param, value)? {
+            ValueDelivery::WithNextBlock => self.inner.sender.store_at(slot, value, turn),
+            ValueDelivery::Applied => {
+                let is_blocks_to_bring = param.flags.contains(ParamFlags::AUTOMATABLE);
+                self.inner
+                    .sender
+                    .set_at_the_call(slot, value, turn, !is_blocks_to_bring);
+            }
         }
         Ok(())
     }
@@ -138,19 +178,105 @@ impl Controller {
     ///
     /// Those of [`set`](Self::set).
     pub fn set_controller_value(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
+        self.tell_controller(id, value).map(drop)
+    }
+
+    /// [`set_controller_value`](Self::set_controller_value) as the act of `turn`, which a plugin
+    /// server's client drew. Nothing is done when the plugin has something newer.
+    #[doc(hidden)]
+    pub fn set_controller_value_at(
+        &mut self,
+        id: ParamId,
+        value: Normalized,
+        turn: u64,
+    ) -> Result<(), Error> {
         let (slot, param) = self.writable("set_controller_value", id)?;
-        let separate = self.binding.separate_controller();
-        if separate {
-            // What the edits and blocks so far brought is older than this value.
-            self.sync_controller();
+        // Read before the turns are compared, not after: a block that runs between the two has
+        // its value told the controller later. Read after, its value would be told now and this
+        // one over it.
+        self.sync_separate_controller();
+        if turn < self.inner.sender.turn_table().turn_of(slot) {
+            return Ok(());
         }
-        self.binding.send(slot, param, value)?;
-        // A controller may keep another value than the one told, a step for one. With no answer there is nothing to
-        // recognize it by.
-        if separate && let Ok(reading) = self.binding.reading(slot) {
-            self.inner.sender.told(slot, reading.value);
+        self.inner.sender.controller_has(slot, turn);
+        // With no block to bring it, this call is the value's one way to the plugin.
+        if self.send_to_controller(slot, param, value)? == ValueDelivery::Applied
+            && !param.flags.contains(ParamFlags::AUTOMATABLE)
+        {
+            self.inner.sender.turn_table().advance(slot, turn);
         }
         Ok(())
+    }
+
+    /// Whether the plugin has been given something newer than the last edit of the parameter `id`,
+    /// for a plugin server, which then gives a new activation the plugin's own value.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_edit_replaced(&self, id: ParamId) -> bool {
+        let sender = &self.inner.sender;
+        sender.slot(id).is_some_and(|slot| {
+            let edited = sender.turn_edited(slot);
+            edited > 0 && sender.turn_table().turn_of(slot) > edited
+        })
+    }
+
+    /// The turn of the value the processor is to have of the parameter `id`: the last set or
+    /// edited, for an activation's answer.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn turn_of_given(&self, id: ParamId) -> u64 {
+        let sender = &self.inner.sender;
+        let set = sender.slot(id).map_or(0, |slot| sender.turn_set(slot));
+        set.max(self.turn_of_value(id))
+    }
+
+    /// The turn of the last edit of the parameter `id`, for a plugin server to send beside it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn turn_of_value(&self, id: ParamId) -> u64 {
+        let sender = &self.inner.sender;
+        sender.slot(id).map_or(0, |slot| sender.turn_edited(slot))
+    }
+
+    /// What the table has of each parameter, in id order.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn table_turns(&self) -> Vec<u64> {
+        let turn_table = self.inner.sender.turn_table();
+        (0..self.inner.sender.len())
+            .map(|slot| turn_table.turn_of(slot))
+            .collect()
+    }
+
+    fn tell_controller(&mut self, id: ParamId, value: Normalized) -> Result<ValueDelivery, Error> {
+        let (slot, param) = self.writable("set_controller_value", id)?;
+        // What the edits and blocks so far brought is older than this value.
+        self.sync_separate_controller();
+        self.send_to_controller(slot, param, value)
+    }
+
+    fn sync_separate_controller(&mut self) {
+        if self.binding.separate_controller() {
+            self.sync_controller();
+        }
+    }
+
+    /// Tells the controller `value`, once it has what came before.
+    fn send_to_controller(
+        &mut self,
+        slot: usize,
+        param: Param,
+        value: Normalized,
+    ) -> Result<ValueDelivery, Error> {
+        let delivery = self.binding.send(slot, param, value)?;
+        // A controller may keep another value than the one told, a step for one. With no answer there is nothing to
+        // recognize it by.
+        if self.binding.separate_controller()
+            && let Ok(reading) = self.binding.reading(slot)
+        {
+            self.inner.sender.told(slot, reading.value);
+        }
+        Ok(delivery)
     }
 
     /// The slot of the parameter `id`, which takes a value.
