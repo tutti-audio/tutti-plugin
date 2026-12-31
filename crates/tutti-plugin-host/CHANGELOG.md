@@ -16,6 +16,8 @@
   parameter.
 - A restore and a preset wait for the block that runs, up to two seconds. If they go on without it
   and it ends later, `take_notices` says the values changed.
+- A VST 3 edit controller is told what such a late block gave once the block has ended. It could
+  miss it: `value` then answered the restored value while the plugin played the block's.
 - A pushed value is in `pending` and in a save from the push's block until the plugin has run it.
 - A change you make in a VST 3 plugin's window is ordered when it is read, at `take_notices` or a
   call, so it wins over a value pushed between the change and then.

@@ -60,7 +60,7 @@ pub(crate) struct ParamSender {
     /// The processor's blocks.
     blocks: Arc<Blocks>,
     /// A load went on while a block ran, which is not yet reported.
-    is_block_late: bool,
+    late_block: Option<u64>,
     /// The turn of the newest value the controller has in each slot: of what the processor says
     /// it has, the controller takes nothing older.
     controller: Box<[u64]>,
@@ -105,7 +105,7 @@ pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
         controller: vec![0; params.len()].into_boxed_slice(),
         edited: vec![0; params.len()].into_boxed_slice(),
         blocks: Arc::default(),
-        is_block_late: false,
+        late_block: None,
         params,
         carrier,
         turn_table,
@@ -219,15 +219,28 @@ impl ParamSender {
             std::thread::sleep(Duration::from_micros(50));
             start.elapsed() < BLOCK_WAIT
         });
-        self.is_block_late |= !has_ended;
+        if !has_ended {
+            // None if it has ended since the wait gave up: what it gave the plugin is before the
+            // load's, which replaces it.
+            self.late_block = self.blocks.running().or(self.late_block);
+        }
         guard
+    }
+
+    /// Whether a load went on while a block ran that has not been seen to end.
+    pub(crate) fn has_late_block(&self) -> bool {
+        self.late_block.is_some()
     }
 
     /// Whether a load went on while a block ran, and that block has ended since: the plugin may
     /// then have a value from before the load. Answers so once.
     pub(crate) fn take_late_block(&mut self) -> bool {
-        let is_over = self.is_block_late && self.blocks.wait_for_running(|| false);
-        self.is_block_late &= !is_over;
+        let is_over = self
+            .late_block
+            .is_some_and(|block| self.blocks.has_ended(block));
+        if is_over {
+            self.late_block = None;
+        }
         is_over
     }
 
@@ -429,5 +442,21 @@ mod tests {
         drop(loading);
         assert_eq!(given(&mut receiver), []);
         assert!(!receiver.any_waiting());
+    }
+
+    /// A block that a load did not wait for has ended, though the next one runs.
+    #[test]
+    fn a_late_block_is_over_once_it_has_ended() {
+        let (mut sender, _receiver) = one_param();
+        let blocks = sender.blocks();
+        let late = blocks.enter();
+        let loading = sender.loading();
+        drop(loading);
+        assert!(sender.has_late_block());
+        assert!(!sender.take_late_block(), "it runs");
+        drop(late);
+        let _next = blocks.enter();
+        assert!(sender.take_late_block());
+        assert!(!sender.has_late_block());
     }
 }

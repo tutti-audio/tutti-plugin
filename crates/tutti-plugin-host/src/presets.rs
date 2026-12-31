@@ -106,7 +106,7 @@ impl Controller {
     ) -> Result<(), Error> {
         let location = location.into();
         // No block that starts during the load gives an earlier value over the preset's.
-        let loading = self.inner.sender.loading();
+        let loading = self.loading_without_late_values();
         self.binding.load_preset(&location, key)?;
         let before = self.begin_load(turn);
         self.inner.sender.new_epoch();

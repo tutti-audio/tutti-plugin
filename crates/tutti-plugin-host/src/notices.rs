@@ -10,6 +10,8 @@ use tutti_plugin_types::{
 };
 use tutti_units::Tail;
 
+use tutti_rt_seqlock::WriteGuard;
+
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::{Controller, Plugin};
@@ -395,8 +397,22 @@ impl Controller {
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
         self.apply_values_change();
-        // After the edits and a values change, so that what they brought is not overwritten.
-        self.binding.send_values_to_controller(&self.inner.sender);
+        // After the edits and a values change, so that what they brought is not overwritten. Not
+        // while a late block runs: what it gave is for the controller once it has ended, and
+        // would be passed over as older than the state now.
+        if !self.inner.sender.has_late_block() {
+            self.binding.send_values_to_controller(&self.inner.sender);
+        }
+    }
+
+    /// [`ParamSender::loading`]. With a block that goes on, what earlier blocks gave is told
+    /// the controller first: the load replaces it.
+    pub(crate) fn loading_without_late_values(&mut self) -> WriteGuard {
+        let loading = self.inner.sender.loading();
+        if self.inner.sender.has_late_block() {
+            self.binding.send_values_to_controller(&self.inner.sender);
+        }
+        loading
     }
 
     /// Follows a values change the plugin reported, if one is kept.
