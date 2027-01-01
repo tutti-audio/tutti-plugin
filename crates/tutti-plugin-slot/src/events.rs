@@ -30,7 +30,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// The next thing the slot says, waking `cx` when there is more to take.
     ///
     /// A plugin in a server wakes it by itself, and one in this process through what
-    /// [`in_process`](Self::in_process) set up.
+    /// `in_process` set up.
     pub fn poll_next_event(&mut self, cx: &mut Context<'_>) -> Poll<SlotEvent> {
         self.waker.clone_from(cx.waker());
         loop {

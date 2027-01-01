@@ -8,9 +8,8 @@ use tutti_units::Normalized;
 /// turn its knobs where it cannot be loaded.
 ///
 /// You get one from [`PluginSlot::save`](crate::PluginSlot::save) or
-/// [`PluginSlot::to_saved`](crate::PluginSlot::to_saved), and give it to
-/// [`PluginSlot::from_saved`](crate::PluginSlot::from_saved) or
-/// [`PluginSlot::restore`](crate::PluginSlot::restore).
+/// [`PluginSlot::to_saved`](crate::PluginSlot::to_saved), and give it to a new slot (`from_saved`,
+/// or `in_process_from_saved`) or to [`PluginSlot::restore`](crate::PluginSlot::restore).
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SavedSlot {

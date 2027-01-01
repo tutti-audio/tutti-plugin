@@ -683,8 +683,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         &self.params
     }
 
-    /// The ports, the layout and the latency of the newest activation, or those of
-    /// [`from_saved`](Self::from_saved).
+    /// The ports, the layout and the latency of the newest activation, or those the
+    /// slot was made from (`from_saved`, or `in_process_from_saved`).
     #[must_use]
     pub fn activation(&self) -> Option<&Activation> {
         self.activation.as_ref()
