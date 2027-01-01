@@ -497,14 +497,19 @@ impl Plugin {
         }
     }
 
-    pub(crate) fn restore(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
+    pub(crate) fn restore(
+        &mut self,
+        state: &State,
+        purpose: StatePurpose,
+    ) -> Result<Vec<(ParamId, Error)>, Error> {
         match self {
             Plugin::Local(plugin) => {
                 let ids = ids_of(&plugin.plugin_id());
-                plugin.restore(&ids.state_to_host(state), purpose)
+                ids.errors(plugin.restore(&ids.state_to_host(state), purpose))
             }
             Plugin::Remote(plugin, ids) => {
-                answer(&mut plugin.restore(&ids.state_to_host(state), purpose))
+                let state = ids.state_to_host(state);
+                ids.errors(answer(&mut plugin.restore(&state, purpose)))
             }
         }
     }

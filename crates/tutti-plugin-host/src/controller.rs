@@ -449,7 +449,9 @@ impl Controller {
     ///
     /// - [`pending`](Deactivated::pending): parameter values you set, here or with
     ///   [`Processor::set_value`](crate::Processor::set_value), that the plugin did not get to see.
-    ///   Set them again after the next activation, or add them to the state you save, as below.
+    ///   The plugin keeps them: its next activation gives them to it, and until then its
+    ///   [`value`](crate::Plugin::value) answers them and a
+    ///   [`save`](crate::Plugin::save) has them in [`State::pending`](crate::State::pending).
     /// - [`stop_error`](Deactivated::stop_error): the error of a VST 3 plugin that did not want to
     ///   stop. It is deactivated anyway.
     ///
@@ -466,7 +468,7 @@ impl Controller {
     ///
     /// # Examples
     ///
-    /// Stop the plugin and save its state, including the values it has not seen yet:
+    /// Stop the plugin and save its state, which has the values it has not seen yet:
     ///
     /// ```
     /// use tutti_plugin_host::{Controller, Plugin, Processor, State, StatePurpose};
@@ -476,8 +478,7 @@ impl Controller {
     ///     processor: Processor<f32>,
     /// ) -> Result<(Plugin, State), Box<dyn std::error::Error>> {
     ///     let mut deactivated = controller.deactivate(processor)?;
-    ///     let mut state = deactivated.plugin.save(StatePurpose::Project)?;
-    ///     state.pending = deactivated.pending;
+    ///     let state = deactivated.plugin.save(StatePurpose::Project)?;
     ///     Ok((deactivated.plugin, state))
     /// }
     /// # let _ = deactivate_and_save;
@@ -559,6 +560,7 @@ impl Controller {
                 let queued = inner.reporting.into_due(notices, reading);
                 let menus = inner.menus;
                 let identity = inner.identity;
+                let pending = deactivated.pending.clone();
                 let mut deactivated = deactivated.map(|loaded| Plugin {
                     loaded,
                     instance: inner.instance,
@@ -566,6 +568,8 @@ impl Controller {
                     carried: Box::new(Carried {
                         notices_lost,
                         queued,
+                        pending,
+                        raised: PendingNotices::default(),
                     }),
                     resize,
                     menus,
@@ -579,6 +583,7 @@ impl Controller {
                     let edits = each_format!(&mut deactivated.plugin.loaded, Loaded(plugin) => {
                         FormatPlugin::finish_take(plugin, &mut raised)
                     });
+                    deactivated.plugin.carried.drop_edited(&edits);
                     let flushed = edits.notices.into_iter().map(Report::Notice);
                     deactivated.plugin.carried.queued.extend(flushed);
                 }
@@ -610,6 +615,11 @@ impl Controller {
 }
 
 impl Controller {
+    /// Says that a value kept for the plugin while it was inactive was refused.
+    pub(crate) fn refuse_kept(&mut self, id: ParamId) {
+        self.inner.edits.push(Notice::SetRefused { id });
+    }
+
     /// The table and the block count the processor shares with this controller.
     pub(crate) fn ordering(&self) -> (TurnTable, Arc<Blocks>, Arc<ValueProgress>) {
         (
@@ -619,8 +629,8 @@ impl Controller {
         )
     }
 
-    /// Takes `turn_table` as the table, which a plugin server shares with its client. Only before the
-    /// first block, and with [`Processor::share`](crate::Processor::share).
+    /// Takes `turn_table` as the table, which a plugin server shares with its client. Only before
+    /// the first block, and with [`Processor::share`](crate::Processor::share).
     #[doc(hidden)]
     pub fn share(&mut self, turn_table: &TurnTable) {
         self.inner.sender.share(turn_table);

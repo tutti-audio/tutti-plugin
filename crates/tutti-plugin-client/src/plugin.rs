@@ -15,7 +15,8 @@ use crate::Editor;
 use crate::Reply;
 use crate::activation::{self, Activate};
 use crate::connection::Connection;
-use tutti_plugin_wire::Ask;
+use crate::reply::another;
+use tutti_plugin_wire::{Answer, Ask};
 
 /// Which plugin an instance is, as the server said when it loaded it.
 pub(crate) struct Identity {
@@ -559,16 +560,26 @@ impl Plugin {
     ///
     /// Use it only with a state of the same plugin.
     ///
-    /// An inactive plugin cannot take the values in [`State::pending`]:
-    /// [set](crate::Controller::set) those after you activate it.
+    /// The plugin keeps the values of [`State::pending`], and its next activation gives them to
+    /// it, as in your own process. The reply holds those it did not keep, for a parameter it does
+    /// not have or one that only reads, each with why.
     ///
     /// Fails with [`ErrorKind::InvalidInput`](tutti_plugin_types::ErrorKind::InvalidInput) if the
     /// state is too large to send between the processes. Nothing is restored then.
     ///
     /// See [`Plugin`]'s [examples](Plugin#examples).
-    pub fn restore(&mut self, state: &State, purpose: StatePurpose) -> Reply<()> {
+    pub fn restore(
+        &mut self,
+        state: &State,
+        purpose: StatePurpose,
+    ) -> Reply<Vec<(ParamId, Error)>> {
+        let ask = Ask::Restore(Cow::Borrowed(state), purpose, 0);
+        let name = ask.name();
         self.connection
-            .ask_for(self.id, Ask::Restore(Cow::Borrowed(state), purpose, 0))
+            .ask(self.id, ask, move |answer| match answer? {
+                Answer::Replaced { refused } => Ok(refused),
+                _ => Err(another(name)),
+            })
     }
 
     /// Returns the plugin's editor, or `None` for a CLAP plugin that has no window for this

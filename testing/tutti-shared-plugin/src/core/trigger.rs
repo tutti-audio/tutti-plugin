@@ -162,7 +162,7 @@
 //! | [`EDIT_ECHO`] | nothing now; from then on VST 3's `setParamNormalized` performs the value it is given |
 //! | [`EDIT_AT_ACTIVATION`] | from `setActive(true)`: as [`EDIT_GESTURE`] (VST 3) |
 //! | [`VALUES_AT_TRACK`] | when told the track (`track_info.changed`, `setChannelContextInfos`): `Gain` becomes 0.25, then as [`VALUES`] |
-//! | [`EDIT_AT_TRACK`] | when told the track, after 20 ms: as [`EDIT_LONE`] (VST 3) |
+//! | [`EDIT_AT_TRACK`] | when told the track, CLAP asks for a flush, which gives [`EDIT_LONE`]; VST 3 after 20 ms: as [`EDIT_LONE`] |
 //! | [`EDIT_AT_FLUSH`] | CLAP asks for a flush, and each flush of no events gives [`EDIT_GESTURE`]; VST 3 as [`EDIT_GESTURE`] |
 //! | [`EDIT_THEN_VALUES`] | as [`EDIT_LONE`] (CLAP: from a flush it asks for); when told the track, as [`VALUES_AT_TRACK`] |
 //! | [`EDIT_AT_SET`] | nothing at a restore; then, each time the host sets `Mode` (VST 3's `setParamNormalized`, the Audio Unit's parameter): as [`EDIT_LONE`] |

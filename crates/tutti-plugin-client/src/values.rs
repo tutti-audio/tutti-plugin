@@ -397,6 +397,11 @@ impl ValueTable {
     /// The value of `slot` that the plugin is not known to have taken: the newer of what was set
     /// and what a block was sent with.
     fn pending_in_slot(&self, slot: usize) -> Option<Normalized> {
+        Some(self.pending_and_turn(slot)?.0)
+    }
+
+    /// [`pending_in_slot`](Self::pending_in_slot) with the turn of the value.
+    fn pending_and_turn(&self, slot: usize) -> Option<(Normalized, u64)> {
         // A push from before a restore that is unanswered is replaced by it.
         let pushed = self
             .pushed_in_slot(slot)
@@ -406,7 +411,9 @@ impl ValueTable {
             .into_iter()
             .chain(pushed)
             .max_by_key(|&(_, turn)| turn)?;
-        self.turn_table.is_newer(slot, turn).then_some(value)
+        self.turn_table
+            .is_newer(slot, turn)
+            .then_some((value, turn))
     }
 
     /// The values pending now, to be asked again with
@@ -485,6 +492,29 @@ impl ValueTable {
     /// The value set for `id` that the plugin is not known to have taken.
     pub(crate) fn pending_of(&self, id: ParamId) -> Option<Normalized> {
         self.pending_in_slot(self.slot(id)?)
+    }
+
+    /// [`pending`](Self::pending) with each value's turn, by which the server knows whether it
+    /// has something newer.
+    pub(crate) fn pending_with_turns(&self) -> Vec<(ParamId, Normalized, u64)> {
+        (0..self.params.len())
+            .filter_map(|slot| {
+                let (value, turn) = self.pending_and_turn(slot)?;
+                Some((self.params[slot].0, value, turn))
+            })
+            .collect()
+    }
+
+    /// Of [`pending_with_turns`](Self::pending_with_turns), those a block was sent with, which the
+    /// server may never have run.
+    pub(crate) fn pushed_with_turns(&self) -> Vec<(ParamId, Normalized, u64)> {
+        (0..self.params.len())
+            .filter_map(|slot| {
+                let (value, turn) = self.pending_and_turn(slot)?;
+                let (_, pushed) = self.pushed_in_slot(slot)?;
+                (pushed == turn).then_some((self.params[slot].0, value, turn))
+            })
+            .collect()
     }
 
     /// Every value the plugin is not known to have taken, in id order.

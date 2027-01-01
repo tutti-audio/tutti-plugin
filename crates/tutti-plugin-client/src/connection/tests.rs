@@ -212,7 +212,13 @@ fn a_menu_item_has_no_limit() {
 
 #[test]
 fn what_is_made_after_a_menu_item_is_not_counted_while_it_is_unanswered() {
-    for behind in [Ask::Ports, Ask::Close, Ask::Deactivate] {
+    for behind in [
+        Ask::Ports,
+        Ask::Close,
+        Ask::Deactivate {
+            pending: Vec::new(),
+        },
+    ] {
         let name = behind.name();
         assert!(!is_overdue_after(DAY, &[menu_item(), behind]), "{name}");
     }
@@ -222,7 +228,15 @@ fn what_is_made_after_a_menu_item_is_not_counted_while_it_is_unanswered() {
 /// after it may keep it from.
 #[test]
 fn a_deactivation_made_before_a_menu_item_is_not_counted_while_it_is_unanswered() {
-    assert!(!is_overdue_after(DAY, &[Ask::Deactivate, menu_item()]));
+    assert!(!is_overdue_after(
+        DAY,
+        &[
+            Ask::Deactivate {
+                pending: Vec::new()
+            },
+            menu_item()
+        ]
+    ));
 }
 
 #[test]
@@ -237,7 +251,14 @@ fn what_is_made_before_a_menu_item_keeps_its_limit() {
 /// for a menu item, which has none.
 #[test]
 fn what_ends_an_editor_an_activation_or_a_plugin_has_the_long_limit() {
-    let asks = [Ask::CloseEditor, Ask::Close, Ask::Abandon, Ask::Deactivate];
+    let asks = [
+        Ask::CloseEditor,
+        Ask::Close,
+        Ask::Abandon,
+        Ask::Deactivate {
+            pending: Vec::new(),
+        },
+    ];
     for ask in asks {
         let name = format!("{ask:?}");
         assert!(!is_overdue_after(299, std::slice::from_ref(&ask)), "{name}");

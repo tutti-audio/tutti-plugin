@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::hosting::{Controller, Hosting, Processor};
+use crate::hosting::{Controller, Hosting, Plugin, Processor};
 use tutti_plugin_types::{
     EditKind, ErrorKind, Notice, ParamChange, ParamFlags, ParamId, PresetLocation, ProcessMode,
     PushErrorKind, Report, Setup, StatePurpose, TrackInfo,
@@ -103,6 +103,23 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             reports_outlive_a_deactivation,
         ),
     ];
+    // An Audio Unit has a value at the call, so a deactivation finds none waiting.
+    if format != Format::Au {
+        list.extend([
+            (
+                "a_value_left_pending_is_given_by_the_next_activation",
+                pending_is_given_by_the_next_activation as Case,
+            ),
+            (
+                "a_save_of_an_inactive_plugin_has_what_was_left_pending",
+                a_save_has_what_was_left_pending,
+            ),
+            (
+                "a_restore_of_an_inactive_plugin_replaces_what_was_left_pending",
+                a_restore_replaces_what_was_left_pending,
+            ),
+        ]);
+    }
     if format == Format::Au {
         // In process an Audio Unit's parameter is set at the call. A server adds the case it leaves out.
         let (pending, _) = pending_case();
@@ -304,6 +321,81 @@ fn reports_outlive_a_deactivation(context: &CaseContext<'_>) {
     };
     assert!(values.contains(&(gain, n(0.25))), "{values:?}");
     close(deactivated.plugin);
+}
+
+/// An inactive plugin with `Gain` set to 0.25 and no block since.
+fn left_pending(context: &CaseContext<'_>) -> Plugin {
+    let gain = id(spec::id::GAIN);
+    let (mut controller, processor) = start(context, 0);
+    set(&mut controller, spec::id::GAIN, 0.25);
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_eq!(deactivated.pending, [(gain, n(0.25))]);
+    deactivated.plugin
+}
+
+/// Activates `plugin`, runs a block and asserts that `Gain` is `expected`, by what the host reads
+/// and by what the plugin saves.
+fn plays_gain(context: &CaseContext<'_>, plugin: Plugin, expected: f64) {
+    let (mut controller, mut processor) = plugin
+        .activate::<f32>(setup(layout(context, false)))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
+    controller.wait_for_the_controller();
+    run(&mut processor);
+    assert_eq!(value(&mut controller, spec::id::GAIN), expected);
+    let state = controller.save(StatePurpose::Project).expect("save");
+    let saved = transcript::parse(&state.component).expect("the test plugin saves a transcript");
+    assert_eq!(saved.values[spec::id::GAIN as usize], expected);
+    assert_eq!(state.pending, []);
+    end(controller, processor);
+}
+
+fn pending_is_given_by_the_next_activation(context: &CaseContext<'_>) {
+    let gain = id(spec::id::GAIN);
+    let mut plugin = left_pending(context);
+    assert_eq!(plugin.value(gain).expect("a value"), n(0.25));
+    // Nothing was run in between: it is left pending again.
+    let (controller, processor) = plugin
+        .activate::<f32>(setup(layout(context, false)))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_eq!(deactivated.pending, [(gain, n(0.25))]);
+    plays_gain(context, deactivated.plugin, 0.25);
+}
+
+fn a_save_has_what_was_left_pending(context: &CaseContext<'_>) {
+    let gain = id(spec::id::GAIN);
+    let mut plugin = left_pending(context);
+    let state = plugin.save(StatePurpose::Project).expect("save");
+    assert_eq!(state.pending, [(gain, n(0.25))]);
+    close(plugin);
+    let mut other = load(context);
+    other
+        .restore(&state, StatePurpose::Project)
+        .expect("restore");
+    assert_eq!(other.value(gain).expect("a value"), n(0.25));
+    plays_gain(context, other, 0.25);
+}
+
+fn a_restore_replaces_what_was_left_pending(context: &CaseContext<'_>) {
+    let gain = id(spec::id::GAIN);
+    let mut other = load(context);
+    let before = other.save(StatePurpose::Project).expect("save");
+    let had = other.value(gain).expect("a value");
+    close(other);
+    let mut plugin = left_pending(context);
+    plugin
+        .restore(&before, StatePurpose::Project)
+        .expect("restore");
+    assert_eq!(plugin.value(gain).expect("a value"), had);
+    assert_eq!(
+        plugin.save(StatePurpose::Project).expect("save").pending,
+        []
+    );
+    plays_gain(context, plugin, had.get());
 }
 
 /// The controller refuses `Gain`: in the end neither it nor the processor has the value, nothing waits, and the

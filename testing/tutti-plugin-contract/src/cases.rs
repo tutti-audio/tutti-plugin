@@ -241,9 +241,10 @@ pub(crate) fn scripted(au: bool, blob: Vec<u8>) -> State {
 fn configure_blob(plugin: &mut Plugin, blob: Vec<u8>) {
     if matches!(plugin, Plugin::Remote(..)) {
         let state = scripted(plugin.is_au(), blob);
-        return plugin
+        plugin
             .restore(&state, StatePurpose::Project)
             .expect("the test plugin takes its script");
+        return;
     }
     if crate::au::configure(plugin, &blob) {
         return;

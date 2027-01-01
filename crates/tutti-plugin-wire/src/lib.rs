@@ -80,7 +80,7 @@ pub mod block;
 pub mod table;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 23;
+pub const PROTOCOL: u32 = 24;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -232,8 +232,12 @@ pub enum Ask<'a> {
         /// How many parameters the table sent with this has room for: its handle is the last.
         room: u32,
     },
-    /// Stops the audio thread and deactivates.
-    Deactivate,
+    /// Stops the audio thread and deactivates. `pending` are the values the client does not know
+    /// the plugin to have, each with its turn: the server may never have had them, and the
+    /// deactivated plugin keeps those the server has nothing newer than.
+    Deactivate {
+        pending: Vec<(ParamId, Normalized, u64)>,
+    },
     /// The app dropped the controller of an active plugin.
     Abandon,
     /// The app set a value: a VST 3 edit controller or an Audio Unit is told at once.
@@ -322,7 +326,7 @@ impl Ask<'_> {
             Ask::MenuItems { .. } => "menu_items",
             Ask::RunMenuItem(_) => "run_menu_item",
             Ask::Activate { .. } => "activate",
-            Ask::Deactivate => "deactivate",
+            Ask::Deactivate { .. } => "deactivate",
             Ask::Abandon => "abandon",
             Ask::SetValues { .. } => "set",
             Ask::ReadValues => "read_values",

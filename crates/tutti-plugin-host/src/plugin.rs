@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,6 +10,7 @@ use tutti_plugin_types::Report;
 use tutti_plugin_types::{
     Closed, Error, Failed, Host, InstanceId, Notify, ParamId, ParamInfo, PluginSource, Ports,
 };
+use tutti_plugin_types::{EditKind, Notice};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Losses;
 use tutti_units::Normalized;
@@ -42,6 +43,35 @@ pub(crate) struct Carried {
     pub(crate) notices_lost: Losses,
     /// What an activation gathered for the app and the app has not read.
     pub(crate) queued: VecDeque<Report>,
+    /// The values the plugin has not taken, which the next activation gives it: those the last
+    /// deactivation left, or those of a state restored since. In id order, each id once.
+    pub(crate) pending: Vec<(ParamId, Normalized)>,
+    /// What was [taken in](Plugin::take_in) from the plugin and the next take is to give.
+    pub(crate) raised: PendingNotices,
+}
+
+impl Carried {
+    /// Gives up the values left pending for the parameters the plugin's user has edited since:
+    /// what the user did is newer.
+    pub(crate) fn drop_edited(&mut self, edits: &Edits) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let edited: BTreeSet<ParamId> = edits
+            .values
+            .iter()
+            .chain(&edits.taken)
+            .map(|&(id, _)| id)
+            .chain(edits.notices.iter().filter_map(|notice| match *notice {
+                Notice::Edit {
+                    id,
+                    kind: EditKind::Value(_),
+                } => Some(id),
+                _ => None,
+            }))
+            .collect();
+        self.pending.retain(|(id, _)| !edited.contains(id));
+    }
 }
 
 /// A loaded plugin that is not playing yet.
@@ -167,22 +197,46 @@ impl Plugin {
         })
     }
 
-    /// Runs `load`, which replaces the plugin's values. The edits made before it are read first:
-    /// their notices are kept for the next take, and their values are dropped unless the load
-    /// fails. What the plugin edits during the load stays with the plugin, and is newer.
+    /// Runs `load`, which replaces the plugin's values: those set or edited before it are
+    /// dropped, unless it fails, and their notices are kept for the next take. What the plugin
+    /// edits or reports during the load is taken in as part of it, before this returns, so that
+    /// what is set after this is newer.
     pub(crate) fn replace_values(
         &mut self,
         load: impl FnOnce(&mut Loaded) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        // A take with nothing raised makes no call into the plugin and reads its edits alone.
-        let edits = each_format!(&mut self.loaded, Loaded(plugin) => {
-            FormatPlugin::finish_take(plugin, &mut PendingNotices::default())
-        });
-        self.edits.append(edits);
+        self.take_in(false);
         load(&mut self.loaded)?;
+        self.carried.pending.clear();
         self.edits.values.clear();
         self.edits.taken.clear();
+        self.take_in(false);
         Ok(())
+    }
+
+    /// Takes in what the plugin has reported since the last time: its user's edits, and the
+    /// flags it raised, for the next take.
+    ///
+    /// Everything that reads or replaces the values of an inactive plugin does this first, so
+    /// that the values left pending and what the plugin reported are in the order they happened:
+    /// an edit, or a report that the values changed, replaces what was pending then. A flush the
+    /// plugin asked for runs here, as its user's edits may come by one. Other work it asked to
+    /// have run on the main thread runs only `with_its_work`, which a take of the app's does.
+    pub(crate) fn take_in(&mut self, with_its_work: bool) {
+        let mut raised = self.take_raised();
+        let is_work_asked = std::mem::take(&mut raised.callback)
+            | std::mem::take(&mut self.carried.raised.callback);
+        raised.callback = is_work_asked && with_its_work;
+        let edits = each_format!(&mut self.loaded, Loaded(plugin) => {
+            FormatPlugin::finish_take(plugin, &mut raised)
+        });
+        raised.callback |= is_work_asked && !with_its_work;
+        if raised.values {
+            self.carried.pending.clear();
+        }
+        self.carried.drop_edited(&edits);
+        self.edits.append(edits);
+        self.carried.raised.merge(raised);
     }
 
     /// Returns the id of this instance.
@@ -234,7 +288,9 @@ impl Plugin {
 
     /// Returns the underlying CLAP plugin, or `None` if this is not a CLAP plugin.
     ///
-    /// Use it for features that only CLAP has.
+    /// Use it for features that only CLAP has. A value you set through it is replaced at the next
+    /// activation by a value kept for that parameter, if there is one: what the last deactivation
+    /// left, or [`State::pending`](crate::State::pending) of a state restored since.
     #[cfg(feature = "clap")]
     pub fn as_clap_mut(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Inactive>> {
         each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut())
@@ -242,7 +298,9 @@ impl Plugin {
 
     /// Returns the underlying VST 3 plugin, or `None` if this is not a VST 3 plugin.
     ///
-    /// Use it for features that only VST 3 has.
+    /// Use it for features that only VST 3 has. A value you set through it is replaced at the next
+    /// activation by a value kept for that parameter, if there is one: what the last deactivation
+    /// left, or [`State::pending`](crate::State::pending) of a state restored since.
     #[cfg(feature = "vst3")]
     pub fn as_vst3_mut(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Inactive>> {
         each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut())
@@ -346,8 +404,10 @@ impl Plugin {
     /// Returns the plugin's value of a parameter, as
     /// [`Controller::value`](crate::Controller::value) does for a plugin that is active.
     ///
-    /// Nothing is pending on an inactive plugin: this is the plugin's own value. A value outside
-    /// the parameter's range is moved to the nearest end of it.
+    /// A value left pending by the last [deactivation](crate::Controller::deactivate), or by a
+    /// state [restored](Self::restore) since, is what this returns: the next activation gives it
+    /// to the plugin. Otherwise it is the plugin's own value. A value outside the parameter's
+    /// range is moved to the nearest end of it.
     ///
     /// # Errors
     ///
@@ -356,6 +416,14 @@ impl Plugin {
     ///
     /// See [`Controller::value`](crate::Controller::value) for an example.
     pub fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
+        self.take_in(false);
+        if let Ok(at) = self
+            .carried
+            .pending
+            .binary_search_by_key(&id, |&(id, _)| id)
+        {
+            return Ok(self.carried.pending[at].1);
+        }
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::value(plugin, id))
     }
 
