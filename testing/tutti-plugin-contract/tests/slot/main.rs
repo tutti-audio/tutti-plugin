@@ -604,9 +604,7 @@ fn install_takes_the_same_plugin_only() {
     // What was saved of it is not for a slot of another, and the other way round.
     let first = slot.to_saved();
     let mut processor = slot.processor();
-    let call = slot
-        .replace(other, setup.clone())
-        .expect("asked");
+    let call = slot.replace(other, setup.clone()).expect("asked");
     slot.wait(call).expect("replaced");
     assert_eq!(block(&mut processor, &setup.layout), Err(Away::Stale));
     let second = slot.to_saved();
@@ -639,9 +637,7 @@ fn a_replacement_that_fails_keeps_the_old_one() {
     let other = in_server(&server, &files, Format::Vst3);
     let none = Layout::default_for(&tutti_plugin_types::Ports::default());
     let wrong = Setup::new(SampleRate::HZ_44100, setup.max_block, none);
-    let call = slot
-        .replace(other, wrong)
-        .expect("asked");
+    let call = slot.replace(other, wrong).expect("asked");
     assert!(
         slot.wait(call).is_err(),
         "a layout the plugin does not take"
@@ -785,8 +781,7 @@ fn main() {
                         let setup = setup(&files, format);
                         let (notifiers, tick) = Notifiers::new();
                         std::thread::spawn(move || tick.expect("a tick").run());
-                        let slot =
-                            PluginSlot::in_process(setup.clone(), &notifiers, test_host()).0;
+                        let slot = PluginSlot::in_process(setup.clone(), &notifiers, test_host()).0;
                         let load = || in_process(&files, format, &test_host());
                         turns::$test(slot, load, &setup);
                     }),

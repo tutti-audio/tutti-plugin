@@ -273,7 +273,11 @@ pub(crate) fn an_app_that_turns_a_knob_without_pause_reaches_the_plugin<P: Insta
             knob(&slot, spec::id::GAIN, if half == 0 { 0.25 } else { 0.75 });
             std::hint::black_box(slot.to_saved());
         }
-        assert_eq!(audio.join().expect("blocks"), 20, "the plugin was not reached");
+        assert_eq!(
+            audio.join().expect("blocks"),
+            20,
+            "the plugin was not reached"
+        );
     });
 }
 

@@ -242,10 +242,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
 /// Pushes every knob turned to `processor`, which its next block plays; what it refuses stays
 /// turned. Returns whether anything is on its way. Nothing here allocates, frees, locks or
 /// waits.
-fn push_knobs<P: Instance, F: Float>(
-    knobs: &mut Knobs,
-    processor: &mut P::Processor<F>,
-) -> bool {
+fn push_knobs<P: Instance, F: Float>(knobs: &mut Knobs, processor: &mut P::Processor<F>) -> bool {
     knobs.take_for_block(|id, value| {
         let change = Timed::new(Samples::ZERO, ParamChange { id, value });
         P::push_param::<F>(processor, change).is_ok()

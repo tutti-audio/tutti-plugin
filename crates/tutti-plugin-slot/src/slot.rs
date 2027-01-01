@@ -10,18 +10,18 @@ use std::task::{Context, Poll, Waker};
 use tutti_buffers::Float;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Activation, Deactivated, Error, ErrorKind, Notice, ParamId, PresetLocation, Reply,
-    Report, RestartReasons, Setup, State, TrackInfo, ValueMark,
+    Activation, Deactivated, Error, ErrorKind, Notice, ParamId, PresetLocation, Reply, Report,
+    RestartReasons, Setup, State, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Listener;
 use tutti_units::{Frame, Normalized};
 
 use crate::calls::{Answer, Call, CallId, InstallError, Place, Setting, SlotEvent, next_number};
 use crate::fade::Joint;
+use crate::handover::{Handover, PlayingProcessor, ProcessorPlace};
 use crate::hosting::{Activated, Deactivation};
 use crate::knobs::{Knobs, Moment, SlotParams};
 use crate::saved::{SavedParam, SavedSlot};
-use crate::handover::{Handover, PlayingProcessor, ProcessorPlace};
 use crate::{Instance, SlotProcessor};
 
 /// What the app has set beside the knobs, for every instance. `None`: never set.
@@ -1472,7 +1472,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 replacement: Some(_),
                 old: Some(old),
                 ..
-            } => self.bypass_knob(&old.control).filter(|&is_bypassed| is_bypassed),
+            } => self
+                .bypass_knob(&old.control)
+                .filter(|&is_bypassed| is_bypassed),
             _ => None,
         };
         let bypass = self.settings.bypass.or(carried);
