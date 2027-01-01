@@ -204,6 +204,15 @@ impl Knobs {
         }
     }
 
+    /// Forgets that a knob was turned where the instance has its value already, as `had` says.
+    pub(crate) fn forget_writes_of(&mut self, had: &[(ParamId, Normalized)]) {
+        let Knobs { ids, writes, .. } = self;
+        writes.drain(|at, value| {
+            had.iter()
+                .any(|&(id, has)| id == ids[at] && has.get() == value)
+        });
+    }
+
     /// Whether a knob was turned and its value not yet taken.
     pub(crate) fn has_writes(&self) -> bool {
         self.writes.bank().has_writes()

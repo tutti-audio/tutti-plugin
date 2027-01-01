@@ -1579,6 +1579,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 live.needs_reading |= knobs.follow(id, value, asked, false);
             }
             self.make_knobs(&mut knobs, &values);
+            // Not to be given a second time: a VST 3 plugin in a server takes a value given again
+            // only when its controller has answered, and the first block would not have it.
+            knobs.forget_writes_of(&values);
         }
         drop(knobs);
         if let Some(is_bypassed) = carried {
