@@ -44,6 +44,7 @@ fn a_parameter(context: &CaseContext<'_>) {
         assert_eq!(pending.len(), 1);
         assert_eq!((pending[0].0, pending[0].1.get()), (mode, end));
         assert_eq!(controller.is_bypassed().expect("an answer"), bypass);
+        controller.wait_for_the_controller();
         run(&mut processor);
         assert_eq!(controller.pending(), []);
         assert_eq!(controller.is_bypassed().expect("an answer"), bypass);

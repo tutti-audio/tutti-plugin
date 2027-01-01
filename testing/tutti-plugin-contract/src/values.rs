@@ -226,6 +226,7 @@ fn values_set_together_are_reported(context: &CaseContext<'_>) {
         !early.iter().any(|report| is_taken(report, given)),
         "no block has run: {early:?}"
     );
+    controller.wait_for_the_controller();
     run(&mut processor);
     let reports = reports_until(&mut controller, |report| is_taken(report, given));
     let taken = reports
@@ -281,6 +282,7 @@ fn reports_outlive_a_deactivation(context: &CaseContext<'_>) {
     let gain = id(spec::id::GAIN);
     let (mut controller, mut processor) = start(context, 0);
     let given = controller.set_all(&[(gain, n(0.25))]).expect("set");
+    controller.wait_for_the_controller();
     run(&mut processor);
     let asked = controller.read_values().expect("asked");
     let deactivated = controller
@@ -619,6 +621,7 @@ fn a_value_is_pending_until_delivered(context: &CaseContext<'_>) {
     assert_near(value(&mut controller, spec::id::MODE), 0.4);
     assert_eq!(pending(&controller), [(spec::id::MODE, 0.4)]);
     assert!(processor.has_pending_values());
+    controller.wait_for_the_controller();
     run(&mut processor);
     assert!(!processor.has_pending_values());
     assert_eq!(pending(&controller), []);
@@ -639,6 +642,7 @@ fn a_stepped_value(context: &CaseContext<'_>) {
             spec::id::MODE,
             value,
         );
+        controller.wait_for_the_controller();
         run(&mut processor);
     }
     let sent = |value| {
@@ -670,6 +674,7 @@ fn only_the_latest_is_sent(context: &CaseContext<'_>) {
         spec::id::GAIN,
         0.25,
     );
+    controller.wait_for_the_controller();
     run(&mut processor);
     assert_eq!(
         processor_records(&mut controller, Kind::ParamIn),
@@ -954,6 +959,7 @@ fn values_past_capacity_follow(context: &CaseContext<'_>) {
             .map(|&(id, _)| id)
             .collect::<Vec<_>>()
     };
+    controller.wait_for_the_controller();
     run(&mut processor);
     assert_eq!(sent(&mut controller), [first, second]);
     // What the block gave the plugin is pending no more, and what had no room still is.

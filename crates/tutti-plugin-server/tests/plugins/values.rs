@@ -136,6 +136,12 @@ impl Active {
         self.processor.send(block).expect("sent");
     }
 
+    /// Returns once the plugin's controller has every value set so far, so that a block or flush
+    /// sent from here on brings them: any request is answered after them.
+    fn wait_for_the_controller(&mut self) {
+        get(self.controller.value_to_text(GAIN, Normalized::MIN));
+    }
+
     fn flush(&mut self) {
         let mut out = Output::new(&Capacity::default());
         self.processor.flush().expect("sent");
@@ -290,6 +296,7 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
 
         // A flush carries a mark as a block does.
         let given = active.controller.value_mark().expect("a mark");
+        active.wait_for_the_controller();
         active.flush();
         active.until_reached(given);
     }
@@ -395,6 +402,7 @@ fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
         let given = active.controller.value_mark().expect("a mark");
         let is_reached =
             |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
+        active.wait_for_the_controller();
         for _ in 1..values.len() {
             active.flush();
             get(active.controller.save(StatePurpose::Project));
@@ -516,6 +524,7 @@ fn writes_from_two_threads_reach_the_plugin_in_their_order() {
             });
             let written = writers.map(|writer| writer.join().expect("no panic"));
             let (given, last) = written.into_iter().max_by_key(|w| w.0).expect("two");
+            active.wait_for_the_controller();
             active.flush();
             active.until_reached(given);
             assert_eq!(active.read_of(GAIN), last.get(), "{format}, round {round}");
@@ -531,6 +540,7 @@ fn a_single_write_has_a_mark_too() {
         let first = active.controller.set(GAIN, value(0.25)).expect("set");
         let second = active.controller.set(GAIN, value(0.75)).expect("set");
         assert!(second > first, "{format}");
+        active.wait_for_the_controller();
         active.flush();
         active.until_reached(second);
         assert_eq!(active.read_of(GAIN), 0.75, "{format}");
@@ -588,6 +598,7 @@ fn a_value_written_from_another_thread_during_a_restore_stays() {
         while restored.try_wait().is_err() {
             active.flush();
         }
+        active.wait_for_the_controller();
         active.flush();
         active.until_reached(given);
         assert_eq!(active.read_of(GAIN), last.get(), "{format}");
@@ -613,6 +624,7 @@ fn an_edit_that_crossed_a_value_is_not_told() {
         .set_all(&[(GAIN, value(0.875))])
         .expect("set");
     get(turned);
+    active.wait_for_the_controller();
     active.flush();
     active.until_reached(given);
 
@@ -1046,6 +1058,7 @@ fn a_value_set_during_a_restore_stands_over_its_values() {
             .restore(&with_value, StatePurpose::Project);
         let _ = active.controller.set(GAIN, value(0.75)).expect("set");
         let _ = answer(restored);
+        active.wait_for_the_controller();
         active.flush();
         active.flush();
         assert_eq!(
@@ -1258,6 +1271,7 @@ fn the_later_of_two_edits_in_one_call_stands() {
         .controller
         .restore(&telling(EDIT_TWICE), StatePurpose::Project));
     let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+    active.wait_for_the_controller();
     active.push_and_run(None);
     while active.reports.try_next().is_some() {}
     // In this call the window gives `Gain` 0.25, then 0.5.

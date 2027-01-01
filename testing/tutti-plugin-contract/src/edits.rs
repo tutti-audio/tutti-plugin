@@ -307,6 +307,7 @@ fn while_it_plays(context: &CaseContext<'_>) {
     controller
         .set(ParamId::new(id::MODE), n(1.0 / 3.0))
         .expect("a value");
+    controller.wait_for_the_controller();
     run(&mut processor);
     assert_eq!(controller.take_notices(), [value(gain, 0.125)]);
     run(&mut processor);
