@@ -28,7 +28,7 @@ pub type Cell = AtomicU64;
 /// | turn | whose |
 /// |---|---|
 /// | +0 | a turn drawn: a set, a push, a restore or preset load, and what the plugin says between calls |
-/// | +1 | nothing's own: what an edit made while a state loaded replaces before the plugin has it, and what takes the place of a value a controller refused |
+/// | +1 | nothing's own: what an edit made while a state loaded replaces before the plugin has it |
 /// | +2 | the values set on top of a loaded state, and what the plugin says while it loads |
 /// | +3 | what the plugin says during another call into it |
 ///

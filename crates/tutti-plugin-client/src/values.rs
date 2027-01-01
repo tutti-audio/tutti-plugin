@@ -66,6 +66,10 @@ const SERVER_HAS_BITS: u64 = u64::MAX - 1;
 /// One slot: the bits of a value, or of one of the two above, and its turn.
 type ValueAndTurn = [u64; 2];
 
+/// The turn of a value the controller refused, and what the server still had for the plugin then,
+/// with its turn.
+type Refusal = (u64, Option<(Normalized, u64)>);
+
 /// What the app did to each parameter, and the restores the server has not answered.
 pub(crate) struct ValueTable {
     /// In id order, which is slot order, each with what `set` answers for it whatever the value.
@@ -76,6 +80,9 @@ pub(crate) struct ValueTable {
     pushed: Box<[PushedReader]>,
     /// The last value each parameter was given, here or by the plugin's side.
     cells: Box<[Option<GivenValue>]>,
+    /// The last value of each parameter the controller refused: its turn, and what the server still
+    /// had for the plugin then.
+    refused: Box<[Option<Refusal>]>,
     /// The restores the server has not answered, oldest first.
     loads: Vec<Load>,
     /// The number of the next restore.
@@ -147,8 +154,8 @@ pub(crate) fn merge_values(
     values.sort_by_key(|(id, _)| *id);
 }
 
-/// The two ends of an activation's values. `refusals` is what the server listed, and `turn_table` the
-/// table it shares.
+/// The two ends of an activation's values. `refusals` is what the server listed, and `turn_table`
+/// the table it shares.
 pub(crate) fn channel(
     mut refusals: Vec<(ParamId, Option<Error>)>,
     turn_table: TurnTable,
@@ -166,6 +173,7 @@ pub(crate) fn channel(
             turn_table: turn_table.clone(),
             pushed: pushed_readers.into(),
             cells: vec![None; slots].into_boxed_slice(),
+            refused: vec![None; slots].into_boxed_slice(),
             loads: Vec::new(),
             next_request: RequestNumber::default(),
             value_slots,
@@ -190,6 +198,8 @@ pub(crate) fn channel(
         restores_seen: 0,
         swept_mark: 0,
         sent_mark: 0,
+        is_asked_first: false,
+        asked: vec![0; slots].into_boxed_slice(),
         unconfirmed: UnconfirmedRestore::Nothing,
     };
     (values, waiting)
@@ -291,6 +301,31 @@ impl SharedValues {
 }
 
 impl ValueTable {
+    /// The controller refused the value of `turn` given to `id`: it was never a value of the
+    /// plugin's. `before` is what still waits for the plugin in the server, with its turn.
+    pub(crate) fn remove_refused_value(
+        &mut self,
+        id: ParamId,
+        turn: u64,
+        before: Option<(Normalized, u64)>,
+    ) {
+        let Some(slot) = self.slot(id) else {
+            return;
+        };
+        self.refused[slot] = Some((turn, before));
+        // One given since stands.
+        if self.cells[slot].is_none_or(|given| given.turn != turn) {
+            return;
+        }
+        match before {
+            Some((value, turn)) => self.write(slot, value, turn),
+            None => {
+                self.cells[slot] = None;
+                self.value_slots.write(slot, [PLUGIN_OWNED_BITS, turn]);
+            }
+        }
+    }
+
     /// The slot of `id`, or why it takes no value.
     fn writable_slot(&self, id: ParamId) -> Result<usize, Error> {
         let slot = self.slot(id).ok_or_else(|| {
@@ -374,8 +409,8 @@ impl ValueTable {
         self.turn_table.is_newer(slot, turn).then_some(value)
     }
 
-    /// The values pending now, to be asked again with [`pending_of_snapshot`](Self::pending_of_snapshot)
-    /// once a save or a read is answered.
+    /// The values pending now, to be asked again with
+    /// [`pending_of_snapshot`](Self::pending_of_snapshot) once a save or a read is answered.
     pub(crate) fn snapshot(&self) -> Snapshot {
         let mut taken = Vec::new();
         for slot in 0..self.params.len() {
@@ -413,15 +448,19 @@ impl ValueTable {
     ) -> Vec<(ParamId, Normalized)> {
         let mut newest = BTreeMap::new();
         for taken in &snapshot.0 {
+            // One refused since the snapshot was taken leaves what was there before it.
+            let (turn, value) = match self.refused[taken.slot] {
+                Some((turn, Some((value, before)))) if turn == taken.turn => (before, value),
+                Some((turn, None)) if turn == taken.turn => continue,
+                _ => (taken.turn, taken.value),
+            };
             let has = turn_table(taken.slot);
-            if taken.turn <= has || taken.load.is_some_and(|load| has < load) {
+            if turn <= has || taken.load.is_some_and(|load| has < load) {
                 continue;
             }
-            let entry = newest
-                .entry(taken.slot)
-                .or_insert((taken.turn, taken.value));
-            if taken.turn >= entry.0 {
-                *entry = (taken.turn, taken.value);
+            let entry = newest.entry(taken.slot).or_insert((turn, value));
+            if turn >= entry.0 {
+                *entry = (turn, value);
             }
         }
         newest
@@ -531,6 +570,11 @@ pub(crate) struct UnsentValues {
     /// The mark of the values sent so far.
     sent_mark: u64,
     unconfirmed: UnconfirmedRestore,
+    /// A VST 3 controller is asked first: the server gives the processor a set value, and no
+    /// request of the processor's carries it.
+    is_asked_first: bool,
+    /// Then the turn of the value set last in each slot, or 0.
+    asked: Box<[u64]>,
 }
 
 /// Whether the server has values of a restored state that no block has confirmed.
@@ -544,6 +588,18 @@ enum UnconfirmedRestore {
 }
 
 impl UnsentValues {
+    /// Leaves what is set to the server's controller, which is asked first.
+    pub(crate) fn ask_controller_first(&mut self) {
+        self.is_asked_first = true;
+    }
+
+    /// Whether a value left to the controller still waits for the plugin.
+    pub(crate) fn has_values_with_controller(&self) -> bool {
+        let turn_table = &self.values.turns.turn_table;
+        (0..self.asked.len())
+            .any(|slot| self.asked[slot] > 0 && turn_table.is_newer(slot, self.asked[slot]))
+    }
+
     /// Takes what was set since the last request, to send unless a restore is waiting for its
     /// answer.
     pub(crate) fn collect_written(&mut self) {
@@ -557,6 +613,8 @@ impl UnsentValues {
             restores_seen,
             swept_mark,
             unconfirmed,
+            is_asked_first,
+            asked,
             ..
         } = self;
         // Read before the guards are looked at.
@@ -568,9 +626,14 @@ impl UnsentValues {
                     *unconfirmed = UnconfirmedRestore::Values;
                 }
                 if bits == PLUGIN_OWNED_BITS || bits == SERVER_HAS_BITS {
+                    asked[slot] = 0;
                     if unsent[slot].take().is_some() {
                         unsent_slots.retain(|&other| other != slot);
                     }
+                    return;
+                }
+                if *is_asked_first {
+                    asked[slot] = turn;
                     return;
                 }
                 // The writer stores what a `Normalized` holds, so nothing is changed here.

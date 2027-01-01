@@ -29,6 +29,10 @@ impl Controller {
     /// audio, call [`Processor::flush`](crate::Processor::flush) to deliver it. Until then the
     /// value is [pending](Self::pending), and [`value`](Self::value) already returns it.
     ///
+    /// The plugin takes the value in this call, on the main thread. So you hear it later while its
+    /// window or another call keeps that thread busy. What must be on time goes through the
+    /// processor, with [`Processor::push_param`](crate::Processor::push_param).
+    ///
     /// If you set the same parameter several times before the next block, the plugin gets only the
     /// last value. To change a parameter at an exact point in the audio, use
     /// [`Processor::push_param`](crate::Processor::push_param).
@@ -43,7 +47,7 @@ impl Controller {
     /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter of a CLAP plugin or an Audio
     ///   Unit has an invalid range.
     /// - For VST 3, any other error with which the plugin rejects the value. A refused value is
-    ///   never heard here; a plugin in a server can play it for about a block.
+    ///   never heard.
     ///
     /// # Examples
     ///
@@ -192,11 +196,15 @@ impl Controller {
         turn: u64,
     ) -> Result<(), Error> {
         let (slot, param) = self.writable("set_controller_value", id)?;
-        if !self.claim_controller(slot, turn) {
+        // Read before the turns are compared, not after: a block that runs between the two has
+        // its value told the controller later. Read after, its value would be told now and this
+        // one over it.
+        self.sync_separate_controller();
+        if turn < self.inner.sender.turn_table().turn_of(slot) {
             return Ok(());
         }
         // With no block to bring it, this call is the value's one way to the plugin.
-        if self.send_to_controller(slot, param, value)? == ValueDelivery::Applied
+        if self.send_to_controller(slot, param, value, turn)? == ValueDelivery::Applied
             && !param.flags.contains(ParamFlags::AUTOMATABLE)
         {
             self.inner.sender.turn_table().advance(slot, turn);
@@ -204,21 +212,14 @@ impl Controller {
         Ok(())
     }
 
-    /// For a plugin server, whose processor may have the value of `turn` that the controller has
-    /// refused: gives it what the controller has, unless it was given something newer.
+    /// The value set for the parameter `id` that the plugin has not yet taken, with its turn, for
+    /// a plugin server.
     #[doc(hidden)]
-    pub fn give_back_refused(&mut self, id: ParamId, turn: u64) {
-        let Ok((slot, param)) = self.writable("set", id) else {
-            return;
-        };
-        // A processor takes no value of another parameter from a block.
-        if !param.flags.contains(ParamFlags::AUTOMATABLE) {
-            return;
-        }
-        let Ok(reading) = self.binding.reading(slot) else {
-            return;
-        };
-        self.inner.sender.give_back(slot, reading.value, turn);
+    #[must_use]
+    pub fn waiting_value(&self, id: ParamId) -> Option<(Normalized, u64)> {
+        let sender = &self.inner.sender;
+        let slot = sender.slot(id)?;
+        Some((sender.pending_in(slot)?, sender.turn_set(slot)))
     }
 
     /// Whether the plugin has been given something newer than the last edit of the parameter `id`,
@@ -265,7 +266,8 @@ impl Controller {
         let (slot, param) = self.writable("set_controller_value", id)?;
         // What the edits and blocks so far brought is older than this value.
         self.sync_separate_controller();
-        self.send_to_controller(slot, param, value)
+        let turn = self.inner.sender.turn_table().draw();
+        self.send_to_controller(slot, param, value, turn)
     }
 
     fn sync_separate_controller(&mut self) {
@@ -274,28 +276,16 @@ impl Controller {
         }
     }
 
-    /// Whether the controller is to be told in `slot` the value of the act of `turn`, which from
-    /// here on counts as told.
-    fn claim_controller(&mut self, slot: usize, turn: u64) -> bool {
-        // Read before the turns are compared, not after: a block that runs between the two has
-        // its value told the controller later. Read after, its value would be told now and this
-        // one over it.
-        self.sync_separate_controller();
-        if turn < self.inner.sender.turn_table().turn_of(slot) {
-            return false;
-        }
-        self.inner.sender.controller_has(slot, turn);
-        true
-    }
-
     /// Tells the controller `value`, once it has what came before.
     fn send_to_controller(
         &mut self,
         slot: usize,
         param: Param,
         value: Normalized,
+        turn: u64,
     ) -> Result<ValueDelivery, Error> {
         let delivery = self.binding.send(slot, param, value)?;
+        self.inner.sender.record_sent_turn(slot, turn);
         // A controller may keep another value than the one told, a step for one. With no answer there is nothing to
         // recognize it by.
         if self.binding.separate_controller()

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use crate::hosting::{Controller, Hosting, Processor};
 use tutti_plugin_types::{
-    EditKind, ErrorKind, Notice, ParamChange, ParamFlags, ParamId, PresetLocation, PushErrorKind,
-    Report, Setup, StatePurpose, TrackInfo,
+    EditKind, ErrorKind, Notice, ParamChange, ParamFlags, ParamId, PresetLocation, ProcessMode,
+    PushErrorKind, Report, Setup, StatePurpose, TrackInfo,
 };
 use tutti_shared_plugin::transcript::{self, Kind};
 use tutti_units::{Losses, Normalized};
@@ -36,6 +36,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             a_stepped_value,
         ),
         ("only_the_latest_value_is_sent", only_the_latest_is_sent),
+        (
+            "an_offline_block_after_a_restore_with_waiting_values_does_not_stall",
+            an_offline_block_after_a_restore,
+        ),
         (
             "the_processors_value_is_newer",
             the_processors_value_is_newer,
@@ -141,6 +145,10 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 a_refused_value_is_given_to_nobody,
             ),
             (
+                "a_refused_value_is_in_no_list_before_the_refusal_is_known",
+                a_refused_value_is_in_no_list,
+            ),
+            (
                 "an_edit_is_reported_before_a_reading_that_has_it",
                 an_edit_comes_before_the_reading,
             ),
@@ -218,6 +226,7 @@ fn values_set_together_are_reported(context: &CaseContext<'_>) {
         !early.iter().any(|report| is_taken(report, given)),
         "no block has run: {early:?}"
     );
+    controller.wait_for_the_controller();
     run(&mut processor);
     let reports = reports_until(&mut controller, |report| is_taken(report, given));
     let taken = reports
@@ -273,6 +282,7 @@ fn reports_outlive_a_deactivation(context: &CaseContext<'_>) {
     let gain = id(spec::id::GAIN);
     let (mut controller, mut processor) = start(context, 0);
     let given = controller.set_all(&[(gain, n(0.25))]).expect("set");
+    controller.wait_for_the_controller();
     run(&mut processor);
     let asked = controller.read_values().expect("asked");
     let deactivated = controller
@@ -333,6 +343,41 @@ fn a_refused_value_is_given_to_nobody(context: &CaseContext<'_>) {
     assert_eq!(saved[spec::id::GAIN as usize], before, "{state:?}");
     assert_eq!(saved[spec::id::TONE as usize], 0.25, "{state:?}");
     end(controller, processor);
+}
+
+/// Sets that the controller has not answered yet when the app saves or deactivates: the refused one is
+/// in neither, and the one the controller took before it stands.
+fn a_refused_value_is_in_no_list(context: &CaseContext<'_>) {
+    let gain = id(spec::id::GAIN);
+    let (mut controller, mut processor) = start(context, 0);
+    trigger_controller(&mut controller, 0, trigger::REFUSE_GAIN_SET, None);
+    run(&mut processor);
+    let set_back_to_back = |controller: &mut Controller| {
+        for value in [0.25, 0.375, 0.75] {
+            // In this process the refusal is the call's answer.
+            if let Err(error) = controller.set(gain, n(value)) {
+                assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+            }
+        }
+    };
+
+    set_back_to_back(&mut controller);
+    let state = controller.save(StatePurpose::Project).expect("save");
+    let saved = transcript::parse(&state.component).expect("the test plugin saves a transcript");
+    let waiting = state.pending.iter().find(|&&(id, _)| id == gain);
+    let restored = waiting.map_or(saved.values[spec::id::GAIN as usize], |&(_, v)| v.get());
+    assert_eq!(restored, 0.375, "{state:?}");
+
+    set_back_to_back(&mut controller);
+    let deactivated = controller.deactivate(processor).expect("a deactivation");
+    let waiting = deactivated.pending.iter().find(|&&(id, _)| id == gain);
+    assert_eq!(
+        waiting,
+        Some(&(gain, n(0.375))),
+        "{:?}",
+        deactivated.pending
+    );
+    deactivated.plugin.close().expect("a close");
 }
 
 /// `Mode` is declared badly, which only its range or its steps say: its id is known and it is not read-only.
@@ -576,6 +621,7 @@ fn a_value_is_pending_until_delivered(context: &CaseContext<'_>) {
     assert_near(value(&mut controller, spec::id::MODE), 0.4);
     assert_eq!(pending(&controller), [(spec::id::MODE, 0.4)]);
     assert!(processor.has_pending_values());
+    controller.wait_for_the_controller();
     run(&mut processor);
     assert!(!processor.has_pending_values());
     assert_eq!(pending(&controller), []);
@@ -596,6 +642,7 @@ fn a_stepped_value(context: &CaseContext<'_>) {
             spec::id::MODE,
             value,
         );
+        controller.wait_for_the_controller();
         run(&mut processor);
     }
     let sent = |value| {
@@ -627,6 +674,7 @@ fn only_the_latest_is_sent(context: &CaseContext<'_>) {
         spec::id::GAIN,
         0.25,
     );
+    controller.wait_for_the_controller();
     run(&mut processor);
     assert_eq!(
         processor_records(&mut controller, Kind::ParamIn),
@@ -640,6 +688,27 @@ fn only_the_latest_is_sent(context: &CaseContext<'_>) {
 
 /// Of a value set on the controller and then one given to the processor, both before a block, the plugin is given the
 /// processor's.
+fn an_offline_block_after_a_restore(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) =
+        start_with(context, 0, |setup| setup.mode = ProcessMode::Offline);
+    set(&mut controller, spec::id::TONE, 0.25);
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+
+    // A block that waits for a value that will not come gives up only after seconds.
+    let start = Instant::now();
+    run(&mut processor);
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_near(value(&mut controller, spec::id::TONE), 0.25);
+    end(controller, processor);
+}
+
 fn the_processors_value_is_newer(context: &CaseContext<'_>) {
     let (mut controller, mut processor) = start(context, 0);
     let gain = spec::id::GAIN;
@@ -890,6 +959,7 @@ fn values_past_capacity_follow(context: &CaseContext<'_>) {
             .map(|&(id, _)| id)
             .collect::<Vec<_>>()
     };
+    controller.wait_for_the_controller();
     run(&mut processor);
     assert_eq!(sent(&mut controller), [first, second]);
     // What the block gave the plugin is pending no more, and what had no room still is.

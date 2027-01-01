@@ -503,6 +503,7 @@ fn pending_after_activation(context: &CaseContext<'_>) {
     for &(param, value) in &state.pending {
         second.set(param, value).expect("a value");
     }
+    second.wait_for_the_controller();
     run(&mut processor);
     let sent: Vec<_> = waiting
         .iter()
@@ -561,6 +562,7 @@ fn waiting_before(context: &CaseContext<'_>) {
     });
     set(&mut controller, id::GAIN, 0.875);
     set(&mut controller, id::MODE, 1.0);
+    controller.wait_for_the_controller();
     run(&mut processor);
     restore(&mut controller, &saved(context.format, 0));
     assert_eq!(pending(&controller), []);
@@ -795,6 +797,7 @@ fn deactivated(context: &CaseContext<'_>) {
     });
     set(&mut controller, id::GAIN, 0.25);
     set(&mut controller, id::MODE, 1.0);
+    controller.wait_for_the_controller();
     run(&mut processor);
     // The first went with the block; the second had no room, and alone is pending.
     let gone = controller.deactivate(processor).expect("a deactivation");
@@ -804,6 +807,7 @@ fn deactivated(context: &CaseContext<'_>) {
 
     let (mut controller, mut processor) = start(context, 0);
     set(&mut controller, id::GAIN, 0.25);
+    controller.wait_for_the_controller();
     run(&mut processor);
     let gone = controller.deactivate(processor).expect("a deactivation");
     assert_eq!(gone.pending, []);
@@ -1139,6 +1143,7 @@ fn survives_a_deactivation(context: &CaseContext<'_>) {
     for &(id, value) in &state.pending {
         controller.set(id, value).expect("a value");
     }
+    controller.wait_for_the_controller();
     run(&mut processor);
     let gain: Vec<f64> = given(&mut controller)
         .into_iter()

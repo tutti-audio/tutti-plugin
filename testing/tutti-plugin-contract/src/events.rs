@@ -862,6 +862,7 @@ fn changes_as_the_format_reads_them(context: &CaseContext<'_>) {
     controller
         .set(ParamId::new(gain), n(0.5))
         .expect("a set value");
+    controller.wait_for_the_controller();
     push_value(&mut processor, 20, gain, 0.0);
     run(&mut processor);
     given(

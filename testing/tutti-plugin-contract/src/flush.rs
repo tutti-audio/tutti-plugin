@@ -276,6 +276,7 @@ fn leaves_what_was_pushed(context: &CaseContext<'_>) {
     push_value(&mut processor, 10, id::GAIN, 0.75);
     push(&mut processor, 5, on(60, None));
     set(&mut controller, id::MODE, 1.0);
+    controller.wait_for_the_controller();
     flush(&mut processor);
     let mode = (id::MODE, sent(context.format, id::MODE, 1.0), 0);
     assert_eq!(param_changes(&mut controller), [mode]);
@@ -411,6 +412,7 @@ fn past_the_room(context: &CaseContext<'_>) {
     for (param, value) in set_values {
         set(&mut controller, param, value);
     }
+    controller.wait_for_the_controller();
     flush(&mut processor);
     assert_eq!(param_changes(&mut controller).len(), 2);
     // What the call gave the plugin is pending no more, and what had no room still is.
@@ -430,6 +432,7 @@ fn outlasted_by_a_push(context: &CaseContext<'_>) {
     });
     set(&mut controller, id::GAIN, 0.25);
     set(&mut controller, id::MODE, 1.0);
+    controller.wait_for_the_controller();
     // Room for one value beside the push: `Gain` goes, `Mode` does not.
     push_value(&mut processor, 0, id::MODE, 0.0);
     run(&mut processor);
@@ -478,6 +481,7 @@ fn in_f64(context: &CaseContext<'_>) {
         .activate::<f64>(setup(layout(context, false)))
         .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
     set(&mut controller, id::GAIN, 0.25);
+    controller.wait_for_the_controller();
     let mut out = Output::new(&Capacity::default());
     let flushed = on_audio_thread(|| assert_no_alloc(|| processor.flush(&mut out)));
     if let Err(error) = flushed {
@@ -582,6 +586,7 @@ fn a_refused_stop(context: &CaseContext<'_>) {
     let (mut controller, mut processor) = start(context, script::EMIT);
     trigger_controller(&mut controller, script::EMIT, trigger::REFUSE_STOP, None);
     set(&mut controller, id::MODE, 1.0);
+    controller.wait_for_the_controller();
     let mut out = Output::new(&Capacity::default());
     let error = flush_into(&mut processor, &mut out).expect_err("the plugin will not stop");
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");

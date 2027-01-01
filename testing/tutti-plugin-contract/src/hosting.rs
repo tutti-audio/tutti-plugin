@@ -570,6 +570,18 @@ impl Controller {
         }
     }
 
+    /// Returns once the plugin's controller has every value set so far, so that a block or flush
+    /// sent from here on brings them. A server asks it first, on its main thread; in this process
+    /// it has them when `set` returns.
+    #[track_caller]
+    pub(crate) fn wait_for_the_controller(&mut self) {
+        if let Controller::Remote(controller, _) = self {
+            // Any request is answered after the values given before it.
+            let id = controller.check_writable()[0].0;
+            answer(&mut controller.value_to_text(id, Normalized::MIN)).expect("an answer");
+        }
+    }
+
     pub(crate) fn set_all(&mut self, values: &[(ParamId, Normalized)]) -> Result<ValueMark, Error> {
         let (Controller::Local(_, ids) | Controller::Remote(_, ids)) = self;
         let values: Vec<_> = values

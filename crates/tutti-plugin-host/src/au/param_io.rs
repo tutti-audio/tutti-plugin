@@ -298,6 +298,10 @@ impl ControllerBinding for AuControllerBinding {
         raised
     }
 
+    fn forget_sent_value(&mut self, slot: usize) {
+        self.given[slot] = None;
+    }
+
     fn take_edits(&mut self) -> Edits {
         let mut edits = notices::edits(self.plugin.unit.take_edits(), &self.table);
         edits.notices.retain(|notice| {

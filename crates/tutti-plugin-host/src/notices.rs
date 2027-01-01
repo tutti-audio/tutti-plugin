@@ -254,6 +254,13 @@ impl Controller {
     /// when the host's [`with_notify`](crate::Host::with_notify) function runs. Do not rely on it
     /// alone, because some changes do not cause one. It never waits.
     ///
+    /// Until you call it, or [`try_next_report`](Self::try_next_report):
+    ///
+    /// - you do not learn that the plugin needs a restart or changed its parameters or latency;
+    /// - a CLAP plugin's main-thread work that it asked for does not run;
+    /// - a VST 3 plugin's window does not follow the values the audio was given, and a knob your
+    ///   user turns there is not sure to reach the audio.
+    ///
     /// # Examples
     ///
     /// ```
@@ -302,8 +309,11 @@ impl Controller {
     ///
     /// # Activating and deactivating
     ///
-    /// - An activation reads the ports, parameters, latency and tail again, so earlier changes of
-    ///   these are not reported. Everything else the plugin raised before is in the first call.
+    /// - An activation reads the ports, parameters, latency and tail again. What the plugin raised
+    ///   about these while it was inactive, and no take or
+    ///   [`try_next_report`](Self::try_next_report) had gathered, is dropped; everything else it
+    ///   raised is in the first call. A notice already gathered and not given stays, also one of
+    ///   these.
     /// - Notices you have not taken when you deactivate the plugin stay with it: take them from
     ///   [`Plugin::take_notices`](crate::Plugin::take_notices) or
     ///   [`Plugin::try_next_report`](crate::Plugin::try_next_report). [`close`](Self::close) loses
@@ -474,6 +484,11 @@ impl Controller {
     /// Reads the edits, keeps their notices for the take and gives the processor the values it has
     /// not heard of.
     pub(crate) fn collect_edits(&mut self) {
+        for slot in 0..self.inner.sender.len() {
+            if self.inner.sender.is_given_newer_than_sent(slot) {
+                self.binding.forget_sent_value(slot);
+            }
+        }
         let edits = self.binding.take_edits();
         self.keep_edits(edits);
     }

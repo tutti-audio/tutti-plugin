@@ -44,7 +44,8 @@
 //! with [`Reports::try_next`], await it as a stream, or have it wake a
 //! [`Notifier`](tutti_rt_notify::Notifier).
 //!
-//! The values you give reach the plugin in the order you give them, with the next block or flush.
+//! The values you give reach the plugin in the order you give them, with the blocks and flushes you
+//! send, a VST 3 one once its controller took it: see [`Controller::set`].
 //! [`Controller::set_all`] and [`ValueSetter::set_all`] return a [`ValueMark`] for them, and
 //! [`Report::ValuesTaken`] follows once the plugin has them. So a change the plugin reports before
 //! that mark was made before it had your values: this is what `ParamWrites::stamp` of `tutti-param`

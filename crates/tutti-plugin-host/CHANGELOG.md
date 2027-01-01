@@ -3,8 +3,12 @@
 ## Unreleased
 
 - An Audio Unit's edit that only repeats the value last set, outside a gesture, is not reported.
-- A VST 3 value that the controller refuses is not given to the plugin. In a server, whose block
-  may have taken it already, the processor is given the controller's value back.
+- A VST 3 value that the controller refuses is not given to the plugin, in this process and in a
+  server.
+- In a server, a VST 3 value you set reaches the processing only after the plugin's controller took
+  it on the server's main thread: with the first block or flush sent after that, so not with one sent
+  right after `set`. To deliver values while not processing, flush until `has_pending_values` is false.
+  An offline block waits for it, and fails with `TimedOut` after 5 seconds without it.
 - **Breaking:** `Deactivated` has no `notices`. What you had not read stays in the stream,
   which `Plugin::try_next_report` and `Plugin::take_notices` give, and the next activation's
   `Controller` goes on with it. It is lost on `close`.

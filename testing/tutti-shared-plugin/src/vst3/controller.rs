@@ -350,7 +350,11 @@ impl IEditControllerTrait for Controller {
             Some(_) if self.core.trigger() == trigger::REFUSE_SET && id != spec::SCRIPT => {
                 kResultFalse
             }
-            Some(_) if self.core.trigger() == trigger::REFUSE_GAIN_SET && id == spec::GAIN => {
+            Some(_)
+                if self.core.trigger() == trigger::REFUSE_GAIN_SET
+                    && id == spec::GAIN
+                    && value > 0.5 =>
+            {
                 kResultFalse
             }
             Some(_) => {

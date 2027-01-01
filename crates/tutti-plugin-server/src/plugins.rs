@@ -20,7 +20,7 @@ use tutti_plugin_host::{Controller, Plugin};
 use tutti_plugin_types::{EditKind, Error, ErrorKind, InstanceId, Notice, ParamId, Reply, Setup};
 use tutti_plugin_types::{Host, PluginSource, TryWaitError};
 use tutti_plugin_wire as wire;
-use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
+use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Refused, Request, VERSION};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Normalized;
 
@@ -597,8 +597,9 @@ impl Plugins {
         Ok(Answer::Done)
     }
 
-    /// Gives the plugin's main side a value its processor gets with a block: a VST 3 edit
-    /// controller, or an Audio Unit, whose window is told of no value a block brings.
+    /// Gives a VST 3 edit controller, then through it the processor, the values the app set; an
+    /// Audio Unit the values its processor also gets with a block, since its window is told of no
+    /// value a block brings.
     fn set_values(
         &mut self,
         name: &str,
@@ -609,23 +610,35 @@ impl Plugins {
         if let Some(turn) = values.iter().map(|&(.., turn)| turn).max() {
             self.heard(id, turn);
         }
-        let active = self.active(name, id)?;
+        let Some(instance) = self.plugins.get_mut(&id) else {
+            return Err(closed(name));
+        };
+        let State::Active(active) = &mut instance.state else {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "set: the plugin is not active",
+            ));
+        };
         active.controller_mark = active.controller_mark.max(mark);
+        let is_asked_first = active.is_asked_first();
         let controller = active.controller()?;
         let mut refused = Vec::new();
         for &(param, value, turn) in values {
-            if controller
-                .set_controller_value_at(param, value, turn)
-                .is_err()
-            {
-                controller.give_back_refused(param, turn);
-                refused.push(Notice::SetRefused { id: param });
+            let set = match is_asked_first {
+                true => controller.set_at(param, value, turn),
+                false => controller.set_controller_value_at(param, value, turn),
+            };
+            if set.is_err() {
+                refused.push(Refused {
+                    id: param,
+                    turn,
+                    before: controller.waiting_value(param),
+                });
             }
         }
-        if !refused.is_empty() {
-            self.send_notice_list(id, refused);
-        }
-        Ok(Answer::Done)
+        // After the processor has them: a block that begins from here on says it has the mark.
+        instance.signal.record_given_mark(active.controller_mark);
+        Ok(Answer::ValuesSet { refused })
     }
 
     fn read_values(&mut self, name: &str, id: InstanceId) -> Result<Answer, Error> {

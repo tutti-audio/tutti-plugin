@@ -391,6 +391,7 @@ fn set_after_the_knob(context: &CaseContext<'_>) {
     run(&mut processor);
     gate.open();
     reply.wait_timeout(LIMIT).expect("the track");
+    controller.wait_for_the_controller();
     run(&mut processor);
     run(&mut processor);
     // The knob was turned before the call of `set`, which is the newer.

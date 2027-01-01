@@ -490,6 +490,12 @@ impl<F: Float> Processor<F> {
     ///   ([`Capacity::out_events`](crate::Capacity::out_events) and the like); the rest is counted
     ///   in [`Output::losses`]. Until the plugin is done, [`send`](Self::send) fails with
     ///   [`ErrorKind::Busy`].
+    ///
+    ///   An [offline](crate::ProcessMode::Offline) block also fails with this kind when the plugin
+    ///   has not taken a value you set before it, after 5 seconds of waiting. It ran without that
+    ///   value: stop the render, or send blocks until
+    ///   [`Report::ValuesTaken`](crate::Report::ValuesTaken) says the plugin has it. Its events
+    ///   are in `out`, and you can send the next block at once.
     /// - [`ErrorKind::Gone`]: the server has ended. This does not wait for the deadline.
     /// - [`ErrorKind::InvalidInput`]: you have sent nothing, or `audio` does not match the block.
     ///   In the second case you can call this again.
@@ -574,6 +580,10 @@ impl<F: Float> Processor<F> {
         };
         // The server has counted this one.
         if let Some(failure) = failure {
+            // An offline block without a value set before it: the plugin's controller was late.
+            if failure.kind() == ErrorKind::TimedOut {
+                self.count_lost_block(flush, Losses::late(1));
+            }
             self.values.take_back_pushed(pushed_at);
             return Err(failure);
         }
@@ -634,6 +644,7 @@ impl<F: Float> Processor<F> {
         !self.has_ended.load(Ordering::Acquire)
             && (!self.is_every_value_taken
                 || self.values.has_unsent()
+                || self.values.has_values_with_controller()
                 || self.values.has_server_values())
     }
 
