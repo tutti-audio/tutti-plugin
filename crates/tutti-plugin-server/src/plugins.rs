@@ -434,6 +434,10 @@ impl Plugins {
         if active.requested_end.is_none() || active.processor.is_none() {
             return;
         }
+        // What the audio thread stored after its last answer, which the client may have read and
+        // ended the activation on, goes ahead of the answer to the end: the mark, and what that
+        // block left for the controller. The thread is joined, so all of it is here.
+        self.send_notices(id);
         let Some(Instance {
             signal,
             state: State::Active(active),

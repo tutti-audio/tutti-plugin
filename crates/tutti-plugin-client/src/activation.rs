@@ -465,8 +465,8 @@ impl Controller {
     /// have it, and it is longer while the plugin is busy on that thread, as when it opens its
     /// window. When you are not processing, [flush](crate::Processor::flush) and receive, and
     /// flush again until [`Report::ValuesTaken`](crate::Report::ValuesTaken) has a mark at least as
-    /// great as this call's. Wait between flushes, for the reports' stream: an Audio Unit takes no
-    /// value from a flush, so for one no flush ends the wait.
+    /// great as this call's. Wait a little between flushes; an Audio Unit takes no value from a flush,
+    /// so for one no flush ends the wait.
     ///
     /// While the controller is busy, up to 1,024 values wait for it in order, and one it refuses
     /// then leaves its parameter on the one given before it. Past that only the latest of each
