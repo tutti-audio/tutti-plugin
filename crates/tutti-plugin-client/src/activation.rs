@@ -452,9 +452,9 @@ impl Controller {
     ///
     /// The plugin gets the new value with the next block or
     /// [`Processor::flush`](crate::Processor::flush) you send, or a later one if more values wait
-    /// than one carries. Until then the value is [pending](Self::pending), and [`value`](Self::value) already returns it. If you also
-    /// [push](crate::Processor::push_param) a change of the same parameter for that block, the
-    /// pushed one wins.
+    /// than one carries. Until then the value is [pending](Self::pending), and
+    /// [`value`](Self::value) already returns it. If you also [push](crate::Processor::push_param)
+    /// a change of the same parameter for that block, the pushed one wins.
     ///
     /// The window of a VST 3 plugin or an Audio Unit shows the value at once, without a block. An
     /// Audio Unit takes no value from a flush: it stays pending until the next block.
@@ -591,9 +591,9 @@ impl Controller {
     ///
     /// For a VST 3 plugin this includes values your user changed in the plugin's window. The values
     /// of a state you have asked to [restore](Self::restore) are included from that call on, except
-    /// those the plugin takes no value for. If the restore fails they leave the list, and those from
-    /// before it are back. A value your user changes in the window while the plugin loads the state
-    /// is in the list once the restore is answered.
+    /// those the plugin takes no value for. If the restore fails they leave the list, and those
+    /// from before it are back. A value your user changes in the window while the plugin loads the
+    /// state is in the list once the restore is answered.
     #[must_use]
     pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
         self.values.lock_table().pending()

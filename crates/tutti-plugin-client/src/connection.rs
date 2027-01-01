@@ -155,8 +155,9 @@ const MOST_VALUES_TO_SEND: usize = 1024;
 /// A value given to a parameter, with its turn.
 type ValueToSend = (ParamId, Normalized, u64);
 
-/// Adds `values` to those that wait. What waits never gets longer than [`MOST_VALUES_TO_SEND`], or than the
-/// number of parameters if that is greater, and always ends each parameter on its latest value.
+/// Adds `values` to those that wait. What waits never gets longer than [`MOST_VALUES_TO_SEND`], or
+/// than the number of parameters if that is greater, and always ends each parameter on its latest
+/// value.
 fn add_values_to_send(unsent: &mut Vec<ValueToSend>, values: &[ValueToSend]) {
     unsent.extend_from_slice(values);
     if unsent.len() > MOST_VALUES_TO_SEND {

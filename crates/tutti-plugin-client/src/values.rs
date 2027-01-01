@@ -154,8 +154,8 @@ pub(crate) fn merge_values(
     values.sort_by_key(|(id, _)| *id);
 }
 
-/// The two ends of an activation's values. `refusals` is what the server listed, and `turn_table` the
-/// table it shares.
+/// The two ends of an activation's values. `refusals` is what the server listed, and `turn_table`
+/// the table it shares.
 pub(crate) fn channel(
     mut refusals: Vec<(ParamId, Option<Error>)>,
     turn_table: TurnTable,
@@ -409,8 +409,8 @@ impl ValueTable {
         self.turn_table.is_newer(slot, turn).then_some(value)
     }
 
-    /// The values pending now, to be asked again with [`pending_of_snapshot`](Self::pending_of_snapshot)
-    /// once a save or a read is answered.
+    /// The values pending now, to be asked again with
+    /// [`pending_of_snapshot`](Self::pending_of_snapshot) once a save or a read is answered.
     pub(crate) fn snapshot(&self) -> Snapshot {
         let mut taken = Vec::new();
         for slot in 0..self.params.len() {
