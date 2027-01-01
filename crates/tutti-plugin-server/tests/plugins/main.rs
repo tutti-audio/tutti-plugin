@@ -7,6 +7,8 @@ mod support;
 mod agreement;
 mod calls;
 mod close;
+#[cfg(target_os = "linux")]
+mod memory;
 mod menu;
 #[cfg(not(feature = "ara"))]
 mod no_ara;
