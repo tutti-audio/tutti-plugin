@@ -807,7 +807,7 @@ fn the_editor(context: &CaseContext<'_>) {
 }
 
 /// A CLAP plugin that is not active asks for a flush to hand over its user's edit: the take runs it, or the
-/// deactivation when no block or flush has run since it asked, whether or not a take has told the app, and no flush
+/// deactivation, whether or not a take has told the app, and no flush
 /// is left for the app. VST 3 performs the edit at once.
 fn flushed(context: &CaseContext<'_>) {
     let gain = id::GAIN;

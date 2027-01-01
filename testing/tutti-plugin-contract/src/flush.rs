@@ -81,8 +81,8 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
                 told_and_not_answered,
             ),
             (
-                "a_request_a_block_answered_is_not_flushed_at_the_deactivation",
-                answered_by_a_block,
+                "a_request_is_flushed_at_the_deactivation_after_a_block_too",
+                flushed_after_a_block,
             ),
         ],
         Format::Au => vec![],
@@ -552,9 +552,13 @@ fn requested(context: &CaseContext<'_>) {
 fn told_and_not_answered(context: &CaseContext<'_>) {
     use tutti_plugin_types::Notice;
 
-    let (mut controller, processor) = start(context, 0);
+    let (mut controller, mut processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_AT_FLUSH, None);
     assert_eq!(controller.take_notices(), [Notice::FlushRequested]);
+    // A block the processor refuses calls no plugin.
+    let inputs = [main_signal(2, 0)];
+    let mut outputs = [Audio::unwritten(2, 0)];
+    block(&mut processor, 0, None, &inputs, &mut outputs).expect_err("no frames");
     let deactivated = controller
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
@@ -567,7 +571,7 @@ fn told_and_not_answered(context: &CaseContext<'_>) {
     deactivated.plugin.close().expect("a close");
 }
 
-fn answered_by_a_block(context: &CaseContext<'_>) {
+fn flushed_after_a_block(context: &CaseContext<'_>) {
     use tutti_plugin_types::Notice;
 
     let (mut controller, mut processor) = start(context, 0);
@@ -578,10 +582,11 @@ fn answered_by_a_block(context: &CaseContext<'_>) {
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect("a block");
+    // The block may have answered the request, which is not looked at.
     let mut plugin = deactivate(controller, processor);
     assert_eq!(
         flushes(&transcripts(&mut plugin).swap_remove(0).records),
-        before
+        before + 1
     );
     close(plugin);
 }

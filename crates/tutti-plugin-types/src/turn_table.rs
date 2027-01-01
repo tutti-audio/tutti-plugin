@@ -270,20 +270,6 @@ impl Blocks {
 }
 
 impl Blocks {
-    /// Where the blocks and flushes are now, to ask [`has_run_since`](Self::has_run_since) of
-    /// later.
-    #[must_use]
-    pub fn mark(&self) -> u64 {
-        self.count.load(Ordering::Relaxed)
-    }
-
-    /// Whether a block or flush that began after `mark` was taken has ended.
-    #[must_use]
-    pub fn has_run_since(&self, mark: u64) -> bool {
-        // The one that ran at the mark, if one did, ends first; then the next begins and ends.
-        self.count.load(Ordering::Acquire) >= mark + mark % 2 + 2
-    }
-
     /// The block or flush that runs now, to ask [`has_ended`](Self::has_ended) of later.
     #[must_use]
     pub fn running(&self) -> Option<u64> {

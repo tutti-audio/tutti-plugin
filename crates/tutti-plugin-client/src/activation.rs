@@ -1220,8 +1220,8 @@ impl Controller {
     /// is still using it. The reply holds the inactive plugin, and any parameter values and notices
     /// that were still waiting.
     ///
-    /// A CLAP plugin that asked for a flush and has had no block or flush since is flushed first,
-    /// whether or not you were told [`Notice::FlushRequested`](crate::Notice::FlushRequested).
+    /// A CLAP plugin that asked for a flush while it was active is flushed first, also if you have
+    /// run a block or a flush since.
     ///
     /// # Errors
     ///
