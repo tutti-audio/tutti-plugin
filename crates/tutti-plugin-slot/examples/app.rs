@@ -1,6 +1,7 @@
 //! What an app does with one slot, for a plugin in a server. The crate's documentation shows this
 //! file.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use tutti_plugin_client::{Plugin, Reports, Server, Timeouts};
@@ -30,76 +31,111 @@ pub fn play(
     }
 }
 
-// Loads `source` into the slot: the first time, and after a crash.
-fn load(
-    slot: &mut Slot,
-    server: &Server,
-    source: &PluginSource,
-    host: &Host,
-) -> Result<(), Failure> {
-    let loaded = server.load(source.clone(), host).wait()?;
-    let call = slot.install(loaded)?;
-    Ok(slot.wait(call)?)
+/// What the app keeps for the slot, on the main thread.
+#[derive(Debug)]
+pub struct App {
+    /// The place for the plugin.
+    pub slot: Slot,
+    /// The server the plugin is in. A crash of the plugin ends it.
+    pub server: Server,
+    server_path: PathBuf,
+    source: PluginSource,
+    setup: Setup,
+    host: Host,
 }
 
-/// On the main thread. `to_audio` sends a processor to the audio thread.
-///
-/// # Errors
-///
-/// What the server or the slot refuses.
-pub fn run(
-    slot: &mut Slot,
-    server: &Server,
-    host: &Host,
-    setup: Setup,
-    first: &PluginSource,
-    second: &PluginSource,
-    to_audio: &mut dyn FnMut(Processor),
-) -> Result<(), Failure> {
-    load(slot, server, first, host)?;
-    to_audio(slot.processor());
-
-    let call = slot.save()?;
-    let saved = slot.wait(call)?;
-
-    // Another plugin in the same place: the one that plays does so until this one is ready.
-    let other = server.load(second.clone(), host).wait()?;
-    let call = slot
-        .replace(other, setup.clone())
-        .map_err(|failed| failed.into_parts().1)?;
-    slot.wait(call)?;
-
-    while let Some(event) = slot.try_next_event() {
-        match event {
-            // Its server is gone, a crash for one. The knobs and the last saved state are
-            // the slot's, so the new instance gets them.
-            SlotEvent::Ended(_) if slot.is_ready() && slot.instance_mut().is_none() => {
-                load(slot, server, second, host)?;
-            }
-            // The ports or the parameters are others: the old processor gets gaps.
-            SlotEvent::NeedsNewProcessor => to_audio(slot.processor()),
-            _ => {}
-        }
+impl App {
+    /// Starts a server and puts the plugin of `source` in a new slot, with the layout the app
+    /// wants: here, what the plugin offers.
+    ///
+    /// # Errors
+    ///
+    /// What the server or the slot refuses.
+    pub fn new(server_path: PathBuf, source: PluginSource) -> Result<App, Failure> {
+        let host = Host::new("app", "1.0");
+        let server = Server::spawn(&server_path, Timeouts::new()).wait()?;
+        let mut loaded = server.load(source.clone(), &host).wait()?;
+        let ports = loaded.0.ports().wait()?;
+        let block = MaxBlock::new(Samples::new(512)).ok_or("no frames in a block")?;
+        let setup = Setup::new(SampleRate::HZ_44100, block, Layout::default_for(&ports));
+        let mut slot = Slot::new(setup.clone());
+        let call = slot.install(loaded)?;
+        slot.wait(call)?;
+        Ok(App {
+            slot,
+            server,
+            server_path,
+            source,
+            setup,
+            host,
+        })
     }
 
-    // In another run of the app. What was saved is of `first`, and says so.
-    let mut again = Slot::from_saved(saved, setup);
-    load(&mut again, server, first, host)
+    /// The setup its plugin is activated with.
+    pub fn setup(&self) -> &Setup {
+        &self.setup
+    }
+
+    /// Each time the app's loop goes round. `to_audio` sends a processor to the audio thread.
+    ///
+    /// # Errors
+    ///
+    /// What a new server or the slot refuses.
+    pub fn go_on(&mut self, to_audio: &mut dyn FnMut(Processor)) -> Result<(), Failure> {
+        while let Some(event) = self.slot.try_next_event() {
+            match event {
+                // The plugin crashed, and its server is gone with it. The knobs and the last
+                // saved state are the slot's, so the next instance gets them.
+                SlotEvent::Ended(_) if self.slot.is_empty() => {
+                    self.server = Server::spawn(&self.server_path, Timeouts::new()).wait()?;
+                    let loaded = self.server.load(self.source.clone(), &self.host).wait()?;
+                    let call = self.slot.install(loaded)?;
+                    self.slot.wait(call)?;
+                }
+                // The ports or the layout are others: the old processor gets gaps.
+                SlotEvent::NeedsNewProcessor => to_audio(self.slot.processor()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Another plugin in the same place: the one that plays does so until this one is ready.
+    ///
+    /// # Errors
+    ///
+    /// What the server or the slot refuses. The old plugin then stays.
+    pub fn replace(&mut self, source: PluginSource) -> Result<(), Failure> {
+        let loaded = self.server.load(source.clone(), &self.host).wait()?;
+        let call = self.slot.replace(loaded, self.setup.clone())?;
+        self.slot.wait(call)?;
+        self.source = source;
+        Ok(())
+    }
 }
 
 fn main() -> Result<(), Failure> {
     let mut arguments = std::env::args_os().skip(1);
     let usage = "app <plugin server> <plugin> <another plugin>";
-    let server = arguments.next().ok_or(usage)?;
-    let server = Server::spawn(server, Timeouts::new()).wait()?;
+    let server = PathBuf::from(arguments.next().ok_or(usage)?);
     let first = PluginSource::new(arguments.next().ok_or(usage)?);
     let second = PluginSource::new(arguments.next().ok_or(usage)?);
-    let host = Host::new("app", "1.0");
-    // The layout the app wants: here, what the first plugin offers.
-    let ports = server.load(first.clone(), &host).wait()?.0.ports().wait()?;
-    let block = MaxBlock::new(Samples::new(512)).ok_or("no frames in a block")?;
-    let setup = Setup::new(SampleRate::HZ_44100, block, Layout::default_for(&ports));
-    let mut slot = Slot::new(setup.clone());
+
+    let mut app = App::new(server, first)?;
     // An app with an audio thread sends it the processor, and `play` runs there.
-    run(&mut slot, &server, &host, setup, &first, &second, &mut drop)
+    let mut to_audio = drop::<Processor>;
+    to_audio(app.slot.processor());
+
+    // For the project file.
+    let call = app.slot.save()?;
+    let saved = app.slot.wait(call)?;
+
+    app.replace(second)?;
+    app.go_on(&mut to_audio)?;
+
+    // In another run of the app. What was saved is of `first`, and says so: a plugin that is
+    // not installed is still named by it, with its knobs.
+    let again = Slot::from_saved(saved, app.setup().clone());
+    println!("saved: {:?}", again.to_saved().plugin);
+    Ok(())
 }

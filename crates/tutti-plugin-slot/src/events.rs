@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker, ready};
 
 use tutti_buffers::Float;
-use tutti_plugin_types::{Error, ErrorKind};
+use tutti_plugin_types::{Error, ErrorKind, TryWaitError};
 use tutti_rt_notify::{Notifier, Notifiers};
 
 use crate::calls::{Call, SlotEvent};
@@ -39,6 +39,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 return Poll::Ready(event);
             }
             let Some(listener) = &mut self.listener else {
+                // Nothing tells the task when the block that is in the way is gone.
+                if self.is_blocked {
+                    cx.waker().wake_by_ref();
+                }
                 return Poll::Pending;
             };
             // Keeps the waker, then looks at the flag again: news from before is not missed.
@@ -53,35 +57,55 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.slot.notifier.get_or_init(|| notifier).clone()
     }
 
-    /// The answer of `call`, or the call back while it runs. It never waits.
+    /// The answer of `call`, if it has one. It never waits.
     ///
     /// # Errors
     ///
-    /// The call, while it is not answered. The answer itself is the call's own `Result`, which is
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a call of another slot.
-    pub fn try_wait<T>(&mut self, call: Call<T>) -> Result<Result<T, Error>, Call<T>> {
+    /// [`Pending`](TryWaitError::Pending) while the call runs: try again.
+    /// [`Failed`](TryWaitError::Failed) with the call's own error, and with
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a call of another slot and for one whose
+    /// answer was taken.
+    pub fn try_wait<T>(&mut self, call: &mut Call<T>) -> Result<T, TryWaitError<Error>> {
         self.go_on();
-        match self.take_answer(&call) {
-            Some(answer) => Ok(answer),
-            None => Err(call),
+        match self.take_answer(call) {
+            Some(answer) => answer.map_err(TryWaitError::Failed),
+            None => Err(TryWaitError::Pending),
         }
     }
 
     /// Takes the plugin forward until `call` is answered. Other events wait to be taken.
     ///
+    /// A move that ends needs the plugin back from the audio thread, so it waits for the block
+    /// that runs, if one does.
+    ///
     /// # Errors
     ///
-    /// The call's own, and [`InvalidInput`](ErrorKind::InvalidInput) for a call of another slot.
-    pub fn wait<T>(&mut self, call: Call<T>) -> Result<T, Error> {
-        self.wait_until(|slot| slot.take_answer(&call))
+    /// The call's own. [`InvalidInput`](ErrorKind::InvalidInput) for a call of another slot, for
+    /// one whose answer was taken, and on a thread that has a [`SlotBlock`](crate::SlotBlock) of
+    /// this slot, which would wait for itself: the call goes on, and its answer is lost.
+    pub fn wait<T>(&mut self, mut call: Call<T>) -> Result<T, Error> {
+        if let Some(answer) = self.take_answer(&mut call) {
+            return answer;
+        }
+        if self.slot.flags.has_block_here() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "wait: this thread has a block of the slot",
+            ));
+        }
+        self.wait_until(|slot| slot.take_answer(&mut call))
     }
 
-    fn take_answer<T>(&mut self, call: &Call<T>) -> Option<Result<T, Error>> {
-        if call.slot != self.number {
-            return Some(Err(Error::new(
-                ErrorKind::InvalidInput,
-                "wait: a call of another slot",
-            )));
+    fn take_answer<T>(&mut self, call: &mut Call<T>) -> Option<Result<T, Error>> {
+        let refusal = if call.slot != self.number {
+            Some("wait: a call of another slot")
+        } else if call.is_answered {
+            Some("wait: the answer of this call was taken")
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            return Some(Err(Error::new(ErrorKind::InvalidInput, refusal)));
         }
         let answer = call.answer()?;
         self.events
@@ -91,17 +115,31 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
 
     /// Takes the plugin forward until the slot [`is_ready`](Self::is_ready): before a save at
     /// quit. How the move ended is among the events.
-    pub fn wait_until_ready(&mut self) {
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorKind::InvalidInput) while a move runs, on a thread that has a
+    /// [`SlotBlock`](crate::SlotBlock) of this slot.
+    pub fn wait_until_ready(&mut self) -> Result<(), Error> {
+        if !self.is_ready() && self.slot.flags.has_block_here() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "wait_until_ready: this thread has a block of the slot",
+            ));
+        }
         self.wait_until(|slot| slot.is_ready().then_some(()));
+        Ok(())
     }
 
     fn wait_until<T>(&mut self, mut found: impl FnMut(&mut Self) -> Option<T>) -> T {
         let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+        self.may_wait = true;
         loop {
             self.advance(&mut Context::from_waker(&waker));
             if let Some(found) = found(self) {
                 // Whoever polled before left its waker with what was just polled with this one.
                 self.waker.wake_by_ref();
+                self.may_wait = false;
                 return found;
             }
             std::thread::park();

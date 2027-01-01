@@ -26,6 +26,10 @@ impl SlotParams {
     }
 
     /// Whether a knob was turned and its value not yet given to the plugin.
+    ///
+    /// A value leaves its cell once, by one of two ways: a block takes it and sends it with the
+    /// block, or the control side sets it while no block has one on its way. The plugin's own
+    /// turns then say which is newer.
     pub(crate) fn has_writes(&self) -> bool {
         self.bank.has_writes()
     }
@@ -44,6 +48,8 @@ pub(crate) struct Knobs {
     edits: u64,
     /// The app pushes this one's value in every block: its cell stays what the app set.
     driven: Box<[bool]>,
+    /// A block has taken this one's value, and may not have sent it to the plugin.
+    on_way: Box<[bool]>,
 }
 
 /// A point between the writes and edits of the knobs.
@@ -66,6 +72,7 @@ impl Knobs {
             edited_at: vec![0; values.len()].into(),
             edits: 0,
             driven: vec![false; values.len()].into(),
+            on_way: vec![false; values.len()].into(),
         };
         (knobs, SlotParams { ids, bank })
     }
@@ -78,10 +85,12 @@ impl Knobs {
         self.ids.iter().copied()
     }
 
-    pub(crate) fn now(&self) -> Moment {
+    /// This point in time. With `is_value_on_way`, what the block that runs has taken counts
+    /// as given after it: the plugin may not have it yet.
+    pub(crate) fn now(&self, is_value_on_way: bool) -> Moment {
         Moment {
             stamp: self.writes.stamp(),
-            takes: self.takes,
+            takes: self.takes.saturating_sub(u64::from(is_value_on_way)),
             edits: self.edits,
         }
     }
@@ -98,29 +107,111 @@ impl Knobs {
         self.value_at(self.at(id)?)
     }
 
-    /// Gives `accept` each value written since it was last taken. What it says no to stays
-    /// written. Nothing here allocates, frees, locks or waits, so a block may call it.
-    pub(crate) fn take(&mut self, mut accept: impl FnMut(ParamId, Normalized) -> bool) {
-        self.takes += 1;
+    /// Gives the control side each value written since it was last taken. With
+    /// `is_value_on_way`, those of the parameters a block has on its way stay written, and are
+    /// taken once it has sent them.
+    pub(crate) fn take_for_control(
+        &mut self,
+        is_value_on_way: bool,
+        mut accept: impl FnMut(ParamId, Normalized),
+    ) {
+        // A take beside a block's is counted as the block's, so `now` still has both as newer.
+        if !is_value_on_way {
+            self.takes += 1;
+        }
         let Knobs {
             ids,
             writes,
             takes,
             taken_at,
+            on_way,
+            ..
+        } = self;
+        writes.drain(|at, value| {
+            if is_value_on_way && on_way[at] {
+                return false;
+            }
+            if let Some(value) = Normalized::new(value) {
+                accept(ids[at], value);
+            }
+            taken_at[at] = *takes;
+            true
+        });
+    }
+
+    /// [`take_for_control`](Self::take_for_control) for a block, whose values are on their way until
+    /// [`values_sent`](Self::values_sent). What an earlier block took and did not send is turned
+    /// again first. Returns whether anything is on its way. Nothing here allocates, frees, locks
+    /// or waits.
+    pub(crate) fn take_for_block(
+        &mut self,
+        mut accept: impl FnMut(ParamId, Normalized) -> bool,
+    ) -> bool {
+        self.turn_unsent_again();
+        self.takes += 1;
+        let mut is_on_way = false;
+        let Knobs {
+            ids,
+            writes,
+            takes,
+            taken_at,
+            on_way,
             ..
         } = self;
         writes.drain(|at, value| {
             let is_taken = Normalized::new(value).is_none_or(|value| accept(ids[at], value));
             if is_taken {
                 taken_at[at] = *takes;
+                on_way[at] = true;
+                is_on_way = true;
             }
             is_taken
         });
+        is_on_way
+    }
+
+    /// The block has sent what it took.
+    pub(crate) fn values_sent(&mut self) {
+        self.on_way.fill(false);
+    }
+
+    /// Marks what a block took and did not send as turned again.
+    pub(crate) fn turn_unsent_again(&mut self) {
+        for (at, &is_on_way) in self.on_way.iter().enumerate() {
+            if is_on_way {
+                self.writes.resend(at);
+            }
+        }
+    }
+
+    /// Marks the knobs of `ids` as turned again.
+    pub(crate) fn turn_again_all(&mut self, ids: &[(ParamId, Normalized)]) {
+        for &(id, _) in ids {
+            if let Some(at) = self.at(id) {
+                self.writes.resend(at);
+            }
+        }
+    }
+
+    /// Marks what was given a value after `moment` as turned again, for an instance that may not
+    /// have it.
+    pub(crate) fn turn_again(&mut self, moment: Moment) {
+        let is_newer = self.newer_than(moment);
+        for (at, is_newer) in is_newer.into_iter().enumerate() {
+            if is_newer {
+                self.writes.resend(at);
+            }
+        }
+    }
+
+    /// Whether a knob was turned and its value not yet taken.
+    pub(crate) fn has_writes(&self) -> bool {
+        self.writes.bank().has_writes()
     }
 
     /// Drops what was written: the cells keep it, and nothing is given.
     pub(crate) fn discard_writes(&mut self) {
-        self.take(|_, _| true);
+        self.take_for_control(false, |_, _| {});
     }
 
     /// Whether each cell was written, or edited in the window, after `moment`.
@@ -152,12 +243,26 @@ impl Knobs {
 
     /// Sets the cell to a value the plugin had when it was asked at `asked`, unless the app has
     /// set it since.
-    pub(crate) fn follow(&mut self, id: ParamId, value: Normalized, asked: Moment) {
-        if let Some(at) = self.at(id)
-            && !self.driven[at]
-        {
-            self.writes.follow(at, value.get(), asked.stamp);
+    ///
+    /// Returns whether the plugin has to be asked again: a value of the app's was taken for it
+    /// since, or is on its way, so this answer does not say which of the two it has now.
+    pub(crate) fn follow(
+        &mut self,
+        id: ParamId,
+        value: Normalized,
+        asked: Moment,
+        is_value_on_way: bool,
+    ) -> bool {
+        let Some(at) = self.at(id) else {
+            return false;
+        };
+        if self.driven[at] {
+            return false;
         }
+        if is_value_on_way && self.on_way[at] {
+            return true;
+        }
+        !self.writes.follow(at, value.get(), asked.stamp) && !self.writes.is_written(at)
     }
 
     /// Sets the cell to a value that was saved, unless the app has set it since `since`.
@@ -188,7 +293,7 @@ impl Knobs {
         if self.driven[at] {
             return false;
         }
-        let is_unsure = self.newer_than(read)[at];
+        let is_unsure = self.newer_than(read)[at] || self.on_way[at];
         let now = self.writes.stamp();
         self.writes.follow(at, value.get(), now);
         self.edits += 1;

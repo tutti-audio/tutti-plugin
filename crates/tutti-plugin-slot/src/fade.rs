@@ -81,11 +81,23 @@ impl<F: Float> Joint<F> {
                 }
             })
             .collect();
+        // Nothing has been heard of it, so the first it plays is faded in.
         Joint {
             outputs,
-            is_away: false,
+            is_away: true,
             waits: None,
         }
+    }
+
+    /// Another instance is behind this processor than at its last block: what was heard last
+    /// fades into what it plays.
+    pub(crate) fn change_instance(&mut self) {
+        self.is_away = true;
+    }
+
+    /// Whether the last block had a plugin that was heard, so a block without one would fade.
+    pub(crate) fn is_sounding(&self) -> bool {
+        !self.is_away && self.outputs.iter().any(OutputFade::is_heard)
     }
 
     pub(crate) fn is_fading(&self) -> bool {

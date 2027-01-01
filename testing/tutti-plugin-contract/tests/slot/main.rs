@@ -22,7 +22,7 @@ use tutti_plugin_slot::{
 };
 use tutti_plugin_types::{
     Capacity, EditKind, ErrorKind, Host, Layout, Notice, Output, ParamChange, ParamId,
-    PluginSource, Process, Setup, State,
+    PluginSource, Process, Setup, State, TryWaitError,
 };
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_rt_notify::Notifiers;
@@ -37,6 +37,9 @@ use tutti_units::{Normalized, SampleRate, Samples};
 )]
 #[path = "../../../../crates/tutti-plugin-slot/examples/app.rs"]
 mod app;
+
+/// What a block does to the slot, and the slot does between blocks.
+mod turns;
 
 /// Only a hang runs this out.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -60,16 +63,18 @@ fn source(files: &PluginFiles, format: Format) -> PluginSource {
     PluginSource::new(files.file(format)).with_id(id)
 }
 
-fn server() -> Server {
+fn server_path() -> PathBuf {
     let name = format!("contract-server{}", std::env::consts::EXE_SUFFIX);
     let exe = std::env::current_exe().expect("the running executable's path");
-    let path: PathBuf = exe
-        .ancestors()
+    exe.ancestors()
         .skip(1)
         .map(|dir| dir.join("examples").join(&name))
         .find(|path| path.is_file())
-        .expect("`cargo build -p tutti-plugin-contract --examples` first");
-    Server::spawn(path, Timeouts::new().with_spawn(LIMIT))
+        .expect("`cargo build -p tutti-plugin-contract --examples` first")
+}
+
+fn server() -> Server {
+    Server::spawn(server_path(), Timeouts::new().with_spawn(LIMIT))
         .wait()
         .expect("the server starts")
 }
@@ -537,9 +542,13 @@ fn the_first_block_has_the_knobs() {
         knob(&slot, spec::id::GAIN, 0.25);
         install(&mut slot, in_server(&server, &files, Format::Vst3));
         let mut processor = slot.processor();
+        // What a processor plays first is faded in, from nothing to the knob's -9 dB.
+        let faded_in: Vec<_> = (0..FRAMES)
+            .map(|frame| -9.0 * frame as f32 / FRAMES as f32)
+            .collect();
         assert_eq!(
             heard(&mut processor, &setup.layout),
-            vec![-9.0; FRAMES],
+            faded_in,
             "round {round}"
         );
     }
@@ -560,14 +569,12 @@ fn a_slot_does_not_take_the_answer_of_another_slots_call() {
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     // The event says which call; its answer is still to be had, once.
     let mut call = of_b;
-    let saved = loop {
-        match b.try_wait(call) {
-            Ok(answer) => break answer,
-            Err(again) => call = again,
-        }
+    let start = Instant::now();
+    while let Err(error) = b.try_wait(&mut call) {
+        assert!(matches!(error, TryWaitError::Pending), "{error}");
+        assert!(start.elapsed() < LIMIT, "never answered");
         std::thread::sleep(Duration::from_millis(1));
-    };
-    assert!(saved.is_ok());
+    }
     assert!(
         std::iter::from_fn(|| b.try_next_event())
             .all(|event| !matches!(event, SlotEvent::Answered { .. })),
@@ -599,7 +606,7 @@ fn install_takes_the_same_plugin_only() {
     let mut processor = slot.processor();
     let call = slot
         .replace(other, setup.clone())
-        .unwrap_or_else(|failed| panic!("refused: {}", failed.into_parts().1));
+        .expect("asked");
     slot.wait(call).expect("replaced");
     assert_eq!(block(&mut processor, &setup.layout), Err(Away::Stale));
     let second = slot.to_saved();
@@ -634,7 +641,7 @@ fn a_replacement_that_fails_keeps_the_old_one() {
     let wrong = Setup::new(SampleRate::HZ_44100, setup.max_block, none);
     let call = slot
         .replace(other, wrong)
-        .unwrap_or_else(|failed| panic!("refused: {}", failed.into_parts().1));
+        .expect("asked");
     assert!(
         slot.wait(call).is_err(),
         "a layout the plugin does not take"
@@ -691,26 +698,6 @@ fn a_state_is_given_under_the_knobs() {
     assert_eq!(saved_value(&mut copy, spec::id::GAIN), 0.25);
     let error = copy.restore_under_knobs(&saved).expect_err("loaded");
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-}
-
-fn the_crate_example_keeps_playing() {
-    let files = PluginFiles::new();
-    let setup = setup(&files, Format::Clap);
-    let server = server();
-    let mut slot = app::Slot::new(setup.clone());
-    let mut newest = None;
-    app::run(
-        &mut slot,
-        &server,
-        &test_host(),
-        setup.clone(),
-        &source(&files, Format::Clap),
-        &source(&files, Format::Vst3),
-        &mut |processor| newest = Some(processor),
-    )
-    .expect("the example runs");
-    let mut processor = newest.expect("a processor");
-    assert_eq!(block(&mut processor, &setup.layout), Ok(()));
 }
 
 fn main() {
@@ -787,9 +774,59 @@ fn main() {
         Box::new(install_takes_the_same_plugin_only),
     );
 
+    // Over each hosting: in this process and in a server, CLAP and VST 3.
+    macro_rules! over_hostings {
+        ($test:ident) => {
+            for format in [Format::Clap, Format::Vst3] {
+                trial(
+                    &format!("{format}::{}", stringify!($test)),
+                    Box::new(move || {
+                        let files = PluginFiles::new();
+                        let setup = setup(&files, format);
+                        let (notifiers, tick) = Notifiers::new();
+                        std::thread::spawn(move || tick.expect("a tick").run());
+                        let slot =
+                            PluginSlot::in_process(setup.clone(), &notifiers, test_host()).0;
+                        let load = || in_process(&files, format, &test_host());
+                        turns::$test(slot, load, &setup);
+                    }),
+                );
+                trial(
+                    &format!("{format}::server::{}", stringify!($test)),
+                    Box::new(move || {
+                        let files = PluginFiles::new();
+                        let setup = setup(&files, format);
+                        let server = server();
+                        let slot = PluginSlot::<Served>::new(setup.clone());
+                        let load = || in_server(&server, &files, format);
+                        turns::$test(slot, load, &setup);
+                    }),
+                );
+            }
+        };
+    }
+    over_hostings!(a_knob_turned_while_a_block_runs_wins);
+    over_hostings!(a_later_turn_wins_over_a_set_not_yet_answered);
+    over_hostings!(an_app_that_turns_a_knob_without_pause_reaches_the_plugin);
+    over_hostings!(the_knob_and_the_plugin_agree_after_both_move);
+    over_hostings!(a_block_does_not_stop_the_control_side);
+    over_hostings!(the_old_plugin_plays_until_the_new_one_is_ready);
     trial(
-        "server::the_crate_example_keeps_playing",
-        Box::new(the_crate_example_keeps_playing),
+        "vst3::server::a_block_that_is_dropped_loses_no_value",
+        Box::new(turns::a_block_that_is_dropped_loses_no_value),
+    );
+    trial(
+        "clap::server::the_thread_with_the_block_is_told",
+        Box::new(turns::the_thread_with_the_block_is_told),
+    );
+    trial(
+        "clap::server::a_plugin_comes_and_goes_with_a_fade",
+        Box::new(turns::a_plugin_comes_and_goes_with_a_fade),
+    );
+
+    trial(
+        "server::the_crate_example_survives_a_crash",
+        Box::new(turns::the_crate_example_survives_a_crash),
     );
 
     trial(

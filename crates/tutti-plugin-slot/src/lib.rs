@@ -18,11 +18,11 @@
 mod calls;
 mod events;
 mod fade;
+mod handover;
 mod hosting;
 mod knobs;
 mod processor;
 mod saved;
-mod shared;
 mod slot;
 
 pub use calls::{Call, CallId, InstallError, Setting, SlotEvent};

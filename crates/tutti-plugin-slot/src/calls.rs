@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{Error, ErrorKind, Notice, ParamId};
+use tutti_units::Latency;
 
 use crate::SavedSlot;
 
@@ -31,6 +32,8 @@ pub struct Call<T> {
     pub(crate) slot: u64,
     pub(crate) place: Place,
     pub(crate) take: fn(Answer) -> Option<T>,
+    /// Its answer was taken.
+    pub(crate) is_answered: bool,
 }
 
 impl<T> Call<T> {
@@ -41,12 +44,13 @@ impl<T> Call<T> {
     }
 
     /// The answer, if the slot has left it.
-    pub(crate) fn answer(&self) -> Option<Result<T, Error>> {
+    pub(crate) fn answer(&mut self) -> Option<Result<T, Error>> {
         let answer = self
             .place
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()?;
+        self.is_answered = true;
         Some(
             answer.map(|answer| {
                 (self.take)(answer).expect("a call is answered with what it asked for")
@@ -75,23 +79,30 @@ pub enum SlotEvent {
     Notice(Notice),
     /// The knobs have the values the plugin has now.
     ValuesRead,
-    /// An instance plays: the first, another, or the same one activated again.
-    Restarted,
-    /// The ports, the layout or the parameters are others. Take a new
-    /// [`processor`](crate::PluginSlot::processor) for the audio thread and new
-    /// [`params`](crate::PluginSlot::params): the old ones do nothing any more.
+    /// An instance has begun to play: the first, another, or the same one activated again.
+    Started {
+        /// The latency, if it is another than the last instance's.
+        latency: Option<Latency>,
+    },
+    /// The ports or the layout are others. Take a new
+    /// [`processor`](crate::PluginSlot::processor) for the audio thread: the old ones do
+    /// nothing any more.
     NeedsNewProcessor,
+    /// The knobs are others. Take new [`params`](crate::PluginSlot::params): the old ones do
+    /// nothing any more.
+    ParamsReplaced,
     /// The plugin does not take what you set.
     Refused(Setting, Error),
     /// A restart the plugin asked for failed, and it plays on as it was.
     Failed(Error),
     /// An instance is gone though you did not replace it: its server ended, or a restart lost
-    /// it. Every instance that the slot gives up this way is told here.
+    /// it. Every instance that the slot gives up this way is told here. A server that ended is
+    /// gone with its plugin: load the next one in a new server.
     ///
     /// The slot keeps what it knows of it, which the next
     /// [`install`](crate::PluginSlot::install) gives the new one. Install one if the slot has
-    /// none coming: [`is_ready`](crate::PluginSlot::is_ready) and no
-    /// [`instance_mut`](crate::PluginSlot::instance_mut). Otherwise one is on its way.
+    /// none coming: [`is_empty`](crate::PluginSlot::is_empty). Otherwise one plays or is on its
+    /// way.
     Ended(Error),
 }
 
@@ -125,7 +136,8 @@ impl Answer {
     }
 }
 
-/// Why [`PluginSlot::install`](crate::PluginSlot::install) did not take a plugin. It has it.
+/// Why [`PluginSlot::install`](crate::PluginSlot::install) or
+/// [`PluginSlot::replace`](crate::PluginSlot::replace) did not take a plugin. It has it.
 pub enum InstallError<P> {
     /// Another move runs.
     Busy(P),
@@ -172,7 +184,7 @@ impl<P> fmt::Debug for InstallError<P> {
 impl<P> fmt::Display for InstallError<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            InstallError::Busy(_) => f.write_str("install: the plugin is being replaced"),
+            InstallError::Busy(_) => f.write_str("install: another move runs"),
             InstallError::OtherPlugin { expected, .. } => {
                 write!(f, "install: the slot is for the plugin {expected}")
             }
