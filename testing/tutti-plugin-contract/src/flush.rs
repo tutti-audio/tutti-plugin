@@ -579,7 +579,10 @@ fn answered_by_a_block(context: &CaseContext<'_>) {
     let mut outputs = [Audio::unwritten(2, FRAMES)];
     block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect("a block");
     let mut plugin = deactivate(controller, processor);
-    assert_eq!(flushes(&transcripts(&mut plugin).swap_remove(0).records), before);
+    assert_eq!(
+        flushes(&transcripts(&mut plugin).swap_remove(0).records),
+        before
+    );
     close(plugin);
 }
 

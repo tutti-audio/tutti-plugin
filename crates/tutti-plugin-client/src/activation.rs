@@ -1282,7 +1282,10 @@ impl Controller {
             // pending, which it is not where the plugin's flush at the deactivation replaced it.
             let mine = values.lock_table().pending_with_turns();
             let mine = mine.into_iter().filter(|value| !sent.contains(value));
-            merge_values(&mut theirs, mine.map(|(id, value, _)| (id, value)).collect());
+            merge_values(
+                &mut theirs,
+                mine.map(|(id, value, _)| (id, value)).collect(),
+            );
             let mut deactivated = Deactivated::new(Plugin::new(connection, id, identity, editor));
             deactivated.stop_error = stop_error;
             deactivated.pending = theirs;
