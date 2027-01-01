@@ -820,6 +820,11 @@ fn main() {
     );
 
     trial(
+        "clap::server::a_restore_goes_over_a_driven_knob_turned_before_it",
+        Box::new(turns::a_restore_goes_over_a_driven_knob_turned_before_it),
+    );
+
+    trial(
         "server::the_crate_example_survives_a_crash",
         Box::new(turns::the_crate_example_survives_a_crash),
     );

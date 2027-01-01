@@ -514,6 +514,25 @@ pub(crate) fn a_plugin_comes_and_goes_with_a_fade() {
     assert_eq!(sound(&mut newer, layout).1[FRAMES - 1], 0.0);
 }
 
+/// A knob the app drives follows no reading, and a value turned just before a restore is not to
+/// outlast it.
+pub(crate) fn a_restore_goes_over_a_driven_knob_turned_before_it() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup);
+    install(&mut slot, in_server(&server, &files, Format::Clap));
+    slot.set_driven(&[id(spec::id::GAIN)]);
+    knob(&slot, spec::id::GAIN, 0.25);
+    let call = slot.save().expect("asked");
+    let saved = slot.wait(call).expect("saved");
+    // Nothing takes this one before the restore does.
+    knob(&slot, spec::id::GAIN, 0.75);
+    let call = slot.restore(&saved).expect("asked");
+    slot.wait(call).expect("restored");
+    assert_eq!(knob_value(&slot, spec::id::GAIN), 0.25);
+}
+
 pub(crate) fn the_crate_example_survives_a_crash() {
     let files = PluginFiles::new();
     let mut app = app::App::new(server_path(), source(&files, Format::Clap)).expect("starts");

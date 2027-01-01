@@ -508,16 +508,17 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         let now = self.moment(&lock(&self.knobs));
         let last = Last::new(saved.state.clone(), &saved.params, now);
         if let Some(mut state) = last.state {
-            // No reading brings a driven knob what was saved.
-            let mut knobs = lock(&self.knobs);
-            for param in &saved.params {
-                if self.driven.contains(&param.id) {
-                    knobs.load(param.id, param.value, now);
-                }
-            }
-            drop(knobs);
             state.pending = last.over;
-            self.ask(call.id, |control, _knobs| {
+            let driven = self.driven.clone();
+            self.ask(call.id, |control, mut knobs| {
+                // No reading brings a driven knob what was saved. After what was turned has been
+                // given, which the state replaces.
+                let now = knobs.now(false);
+                for param in &saved.params {
+                    if driven.contains(&param.id) {
+                        knobs.load(param.id, param.value, now);
+                    }
+                }
                 OpenReply::Restore(P::restore(control, &state), state)
             })?;
         } else {
