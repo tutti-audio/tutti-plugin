@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A values change a CLAP plugin reports during a flush the layer runs for it, at a take, a read or a
+  deactivation, is taken in with that flush. Before, the first read still answered the value left
+  pending, and after a restore the next one dropped the restored pending value.
 - A closed or dropped VST 3 plugin no longer keeps the memory of its blocks of audio, values and
   events: about 5 MB a load with blocks of 64 frames and 13 MB with 4096, in your process and in a
   server. An object of the host's that the plugin still holds stays in memory.

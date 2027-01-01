@@ -148,7 +148,8 @@ unsafe extern "C" fn flush(
     out: *const clap_output_events,
 ) {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    let core = &unsafe { Instance::of(plugin) }.core;
+    let instance = unsafe { Instance::of(plugin) };
+    let core = &instance.core;
     // SAFETY: the input list is null or the host's, valid for this call.
     let events = unsafe { input.as_ref() }
         .and_then(|list| {
@@ -173,6 +174,12 @@ unsafe extern "C" fn flush(
             trigger::EDIT_LONE
         })
     });
+    // Only an inactive plugin is flushed with this asked for, and its flush is on the main thread.
+    if events == 0 && trigger == trigger::VALUES_AT_FLUSH {
+        core.set_normalized(spec::GAIN, 0.25);
+        // SAFETY: the host passed at creation is live, and this is its main thread.
+        unsafe { super::notices::tell(instance.host, trigger::VALUES) };
+    }
     if let Some(told) = core.arrived().or(asked) {
         // SAFETY: the output list is the host's, valid for this call.
         unsafe { emit_edits(out, told) };

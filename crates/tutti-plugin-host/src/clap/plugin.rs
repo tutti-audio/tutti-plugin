@@ -13,7 +13,7 @@ use tutti_plugin_types::{
 use tutti_units::Normalized;
 
 use crate::activate::Activated;
-use crate::clap::notices::take_raised;
+use crate::clap::notices::{take_param_rescan, take_raised};
 use crate::clap::param_io;
 use crate::clap::param_io::flushed_edits;
 use crate::clap::{
@@ -84,7 +84,8 @@ impl FormatPlugin for Binding<Inactive> {
 
     /// A `request_callback` is answered here, and so is a `request_flush`: `clap.params` puts an
     /// inactive plugin's flush on the main thread, and its output is where CLAP's edits are. What
-    /// the plugin raises during that flush, another request for one among it, is left for the next
+    /// the plugin says of its parameters during that flush is part of it, and is taken here; the
+    /// rest of what it raises then, another request for a flush among it, is left for the next
     /// take.
     fn finish_take(&mut self, raised: &mut PendingNotices) -> Edits {
         if raised.callback {
@@ -94,6 +95,7 @@ impl FormatPlugin for Binding<Inactive> {
         let mut edits = Edits::default();
         if std::mem::take(&mut raised.flush) {
             edits.notices = flushed_edits(self);
+            raised.merge(take_param_rescan(self));
         }
         edits
     }

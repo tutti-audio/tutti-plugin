@@ -84,6 +84,22 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             ),
         ]);
     }
+    if format == Format::Clap {
+        list.extend([
+            (
+                "a_values_change_in_a_flush_is_read_at_once",
+                flushed_values_change as Case,
+            ),
+            (
+                "a_values_change_in_a_deactivations_flush_is_read_at_once",
+                values_change_at_a_deactivation,
+            ),
+            (
+                "a_values_change_in_a_restores_flush_does_not_replace_its_pending_value",
+                flushed_values_change_in_a_restore,
+            ),
+        ]);
+    }
     if format == Format::Vst3 {
         list.push((
             "a_kept_value_the_plugin_refuses_at_the_activation_is_reported",
@@ -1299,6 +1315,46 @@ fn inactive_values_change(context: &CaseContext<'_>) {
     let _ = plugin.take_notices();
     assert_eq!(read(&mut plugin, id::GAIN), 0.25);
     plays(context, plugin, 0.25);
+}
+
+/// As [`inactive_values_change`], but the plugin says so from the flush it asked for.
+fn flushed_values_change(context: &CaseContext<'_>) {
+    let mut plugin = left_by_a_script(context, trigger::VALUES_AT_FLUSH);
+    plugin
+        .set_track(&Default::default())
+        .expect("set the track");
+    assert_eq!(read(&mut plugin, id::GAIN), 0.25);
+    assert_eq!(saved_pending(&mut plugin), []);
+    plays(context, plugin, 0.25);
+}
+
+/// The plugin asks for the flush while active, and the deactivation runs it, with 0.75 left pending.
+fn values_change_at_a_deactivation(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
+    plugin
+        .restore(
+            &triggered(context.format, trigger::VALUES_AT_FLUSH),
+            StatePurpose::Project,
+        )
+        .expect("restore");
+    let (mut controller, mut processor) = activate(context, plugin);
+    run(&mut processor);
+    let _ = controller.take_notices();
+    set(&mut controller, id::GAIN, 0.75);
+    controller
+        .set_track(&Default::default())
+        .expect("set the track");
+    let mut plugin = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"))
+        .plugin;
+    assert_eq!(read(&mut plugin, id::GAIN), 0.25);
+    assert_eq!(saved_pending(&mut plugin), []);
+    plays(context, plugin, 0.25);
+}
+
+fn flushed_values_change_in_a_restore(context: &CaseContext<'_>) {
+    restore_over_the_loads_edit(context, trigger::VALUES_AT_FLUSH);
 }
 
 /// A restored state with `Gain` pending at 0.875, whose load makes the plugin edit `Gain`: the
