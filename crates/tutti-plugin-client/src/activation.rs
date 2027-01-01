@@ -1261,6 +1261,7 @@ impl Controller {
             Format::Clap => self.values.lock_table().pending_with_turns(),
             _ => self.values.lock_table().pushed_with_turns(),
         };
+        let sent = pending.clone();
         let ask = Ask::Deactivate { pending };
         connection.ask_with_handles(id, ask, Vec::new(), move |answer| {
             let Answer::Deactivated {
@@ -1277,7 +1278,11 @@ impl Controller {
                 ))
             })?;
             // Read here, after the answers to the restores asked for before.
-            merge_values(&mut theirs, values.lock_table().pending());
+            // But for the values the ask carried: the server has said of each whether it is still
+            // pending, which it is not where the plugin's flush at the deactivation replaced it.
+            let mine = values.lock_table().pending_with_turns();
+            let mine = mine.into_iter().filter(|value| !sent.contains(value));
+            merge_values(&mut theirs, mine.map(|(id, value, _)| (id, value)).collect());
             let mut deactivated = Deactivated::new(Plugin::new(connection, id, identity, editor));
             deactivated.stop_error = stop_error;
             deactivated.pending = theirs;

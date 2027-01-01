@@ -5,7 +5,8 @@
 - A deactivation runs a flush a CLAP plugin asked for and has had no block or flush for, in this
   process and in a server, whether or not a take has told the app of the request. Before, the edits
   of it were not reported once a take had: in a server, where every request is taken as it is made,
-  that was always.
+  that was always. A value that the flush replaced is no longer in `Deactivated::pending`, in either
+  hosting.
 - A failed activation keeps the notices the plugin had raised, for the next take. A value the
   activation cannot give the plugin is reported after the edits made before it.
 - A values change a CLAP plugin reports during a flush the layer runs for it, at a take, a read or a

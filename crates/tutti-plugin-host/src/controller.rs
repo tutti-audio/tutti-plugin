@@ -603,6 +603,10 @@ impl Controller {
                     }
                     deactivated.plugin.carried.raised.merge(raised);
                     deactivated.plugin.carried.drop_edited(&edits);
+                    // The app's list too: setting these again is to do no harm.
+                    deactivated
+                        .pending
+                        .clone_from(&deactivated.plugin.carried.pending);
                     let flushed = edits.notices.into_iter().map(Report::Notice);
                     deactivated.plugin.carried.queued.extend(flushed);
                 }
