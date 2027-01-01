@@ -583,6 +583,11 @@ impl Controller {
                     let edits = each_format!(&mut deactivated.plugin.loaded, Loaded(plugin) => {
                         FormatPlugin::finish_take(plugin, &mut raised)
                     });
+                    // As a take of the inactive plugin: a values change replaces what is pending.
+                    if raised.values {
+                        deactivated.plugin.carried.pending.clear();
+                    }
+                    deactivated.plugin.carried.raised.merge(raised);
                     deactivated.plugin.carried.drop_edited(&edits);
                     let flushed = edits.notices.into_iter().map(Report::Notice);
                     deactivated.plugin.carried.queued.extend(flushed);

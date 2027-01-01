@@ -165,6 +165,7 @@
 //! | [`EDIT_AT_TRACK`] | when told the track, CLAP asks for a flush, which gives [`EDIT_LONE`]; VST 3 after 20 ms: as [`EDIT_LONE`] |
 //! | [`EDIT_AT_FLUSH`] | CLAP asks for a flush, and each flush of no events gives [`EDIT_GESTURE`]; VST 3 as [`EDIT_GESTURE`] |
 //! | [`EDIT_THEN_VALUES`] | as [`EDIT_LONE`] (CLAP: from a flush it asks for); when told the track, as [`VALUES_AT_TRACK`] |
+//! | [`VALUES_AT_FLUSH`] | CLAP asks for a flush, also when told the track, and in each flush of no events `Gain` becomes 0.25, then as [`VALUES`]; VST 3 nothing |
 //! | [`EDIT_AT_SET`] | nothing at a restore; then, each time the host sets `Mode` (VST 3's `setParamNormalized`, the Audio Unit's parameter): as [`EDIT_LONE`] |
 
 use super::spec::{GAIN, HIDDEN, METER, TONE};
@@ -385,6 +386,7 @@ pub(crate) const EDIT_AT_TRACK: u8 = 102;
 pub(crate) const EDIT_THEN_VALUES: u8 = 115;
 pub(crate) const REFUSE_GAIN_SET: u8 = 116;
 pub(crate) const EDIT_AT_SET: u8 = 122;
+pub(crate) const VALUES_AT_FLUSH: u8 = 123;
 
 /// More commands than either binding's queue holds.
 pub(crate) const FLOOD_COMMANDS: u32 = 300;
