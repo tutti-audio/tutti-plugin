@@ -807,8 +807,8 @@ fn the_editor(context: &CaseContext<'_>) {
 }
 
 /// A CLAP plugin that is not active asks for a flush to hand over its user's edit: the take runs it, or the
-/// deactivation when the request was not answered before, and no flush is left for the app. VST 3 performs the edit at
-/// once.
+/// deactivation, whether or not a take has told the app, and no flush
+/// is left for the app. VST 3 performs the edit at once.
 fn flushed(context: &CaseContext<'_>) {
     let gain = id::GAIN;
     let edit = [begin(gain), value(gain, 0.5), done(gain)];
@@ -818,16 +818,18 @@ fn flushed(context: &CaseContext<'_>) {
     assert_eq!(plugin.take_notices(), []);
     plugin.close().expect("a close");
 
-    // A server takes what an active plugin asks as it asks it, so its request was the app's while it was active.
-    if matches!(context.hosting, Hosting::Server(_)) {
-        return;
-    }
     let (mut controller, processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_AT_FLUSH, None);
     let deactivated = controller
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
-    assert_eq!(deactivated.notices, edit);
+    // A server has told the app of CLAP's request already, as it does of everything as the plugin raises it.
+    let mut told = deactivated.notices;
+    if clap(context.format) && matches!(context.hosting, Hosting::Server(_)) {
+        assert_eq!(told.first(), Some(&Notice::FlushRequested), "{told:?}");
+        told.remove(0);
+    }
+    assert_eq!(told, edit);
     deactivated.plugin.close().expect("a close");
 }
 

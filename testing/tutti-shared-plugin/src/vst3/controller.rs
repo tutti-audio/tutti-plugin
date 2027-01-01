@@ -202,6 +202,7 @@ impl IEditControllerTrait for Controller {
             self.core.loaded(unsafe { purpose(state) });
             self.restored();
         }
+        gate::at("load");
         tresult_of(restored)
     }
 

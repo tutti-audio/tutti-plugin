@@ -17,6 +17,7 @@
 //! - `block`: at the start of each block or flush, before the plugin reads anything of it.
 //! - `set`: in VST 3's `setParamNormalized` of `Tone`, before the value is taken.
 //! - `track`: at the end of VST 3's change of the track, on the main thread.
+//! - `load`: at the end of VST 3's `setComponentState`, on the main thread.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
