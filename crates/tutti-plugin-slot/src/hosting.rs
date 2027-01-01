@@ -50,7 +50,7 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
     #[doc(hidden)]
     fn plugin_id(&self) -> PluginId;
     #[doc(hidden)]
-    fn restore_inactive(&mut self, state: &State) -> Reply<()>;
+    fn restore_inactive(&mut self, state: &State) -> Reply<Vec<(ParamId, Error)>>;
     /// What the deactivation left to read, where it stays with the plugin.
     #[doc(hidden)]
     fn left_over(&mut self) -> Option<Report>;

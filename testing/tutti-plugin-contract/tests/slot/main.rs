@@ -804,6 +804,7 @@ fn main() {
     over_hostings!(a_later_turn_wins_over_a_set_not_yet_answered);
     over_hostings!(an_app_that_turns_a_knob_without_pause_reaches_the_plugin);
     over_hostings!(the_knob_and_the_plugin_agree_after_both_move);
+    over_hostings!(a_knob_outlasts_the_plugin_being_activated_again);
     over_hostings!(a_block_does_not_stop_the_control_side);
     over_hostings!(the_old_plugin_plays_until_the_new_one_is_ready);
     trial(

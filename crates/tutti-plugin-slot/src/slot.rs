@@ -148,7 +148,7 @@ enum Step<P: Instance, F: Float> {
         new: New<P>,
     },
     Restoring {
-        reply: Reply<()>,
+        reply: Reply<Vec<(ParamId, Error)>>,
         old: Option<Live<P>>,
         new: New<P>,
     },
@@ -196,10 +196,9 @@ enum From<P: Instance> {
         id: PluginId,
         replacement: Option<Setup>,
     },
-    /// The same one again, with what it had not taken. A new setup that it refuses is dropped, and
-    /// it is tried with the old one.
+    /// The same one again, which has what it was not given before. A new setup that it refuses is
+    /// dropped, and it is tried with the old one.
     Same {
-        pending: Vec<(ParamId, Normalized)>,
         setup: Option<Setup>,
         refused: Option<Error>,
     },
@@ -1172,7 +1171,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 self.look_at_old(&mut old, cx);
                 match Pin::new(&mut reply).poll_in(cx) {
                     Poll::Pending => stay(Step::Restoring { reply, old, new }),
-                    Poll::Ready(Ok(())) => go(self.activate_new(old, new)),
+                    // None is refused: `Last` took the state's pending values, which `confirm` sets.
+                    Poll::Ready(Ok(_)) => go(self.activate_new(old, new)),
                     Poll::Ready(Err(error)) => (self.failed(old, call, error), true),
                 }
             }
@@ -1314,11 +1314,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         call: Option<CallId>,
     ) -> (Life<P, F>, bool) {
         match answer {
-            Ok(Deactivated {
-                mut plugin,
-                pending,
-                ..
-            }) => {
+            // The plugin keeps what is pending, and gives it to itself at its next activation.
+            Ok(Deactivated { mut plugin, .. }) => {
                 // What a plugin in this process had still to say. The next activation reads the
                 // values, so an edit among them needs no reading of its own.
                 let read = lock(&self.knobs).now(false);
@@ -1329,7 +1326,6 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                     }
                 }
                 let from = From::Same {
-                    pending,
                     setup,
                     refused: None,
                 };
@@ -1364,16 +1360,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         };
         let (plugin, error) = failed.into_parts();
         match (from, plugin) {
-            (
-                From::Same {
-                    pending,
-                    setup: Some(_),
-                    ..
-                },
-                Some(plugin),
-            ) => {
+            (From::Same { setup: Some(_), .. }, Some(plugin)) => {
                 let from = From::Same {
-                    pending,
                     setup: None,
                     refused: Some(error),
                 };
@@ -1448,11 +1436,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         &mut self,
         mut control: P::Control,
         processor: P::Processor<F>,
-        mut from: From<P>,
+        from: From<P>,
         call: Option<CallId>,
     ) -> Life<P, F> {
         let mut knobs = lock(&self.knobs);
-        let mut over = match &mut from {
+        let mut over = match &from {
             From::New {
                 replacement: None, ..
             } => {
@@ -1461,8 +1449,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 over
             }
             // The knobs of another plugin's are not this one's.
-            From::New { .. } => Vec::new(),
-            From::Same { pending, .. } => std::mem::take(pending),
+            From::New { .. } | From::Same { .. } => Vec::new(),
         };
         let now = self.moment(&knobs);
         drop(knobs);

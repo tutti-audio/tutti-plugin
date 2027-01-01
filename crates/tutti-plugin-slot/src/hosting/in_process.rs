@@ -34,7 +34,7 @@ impl Instance for Plugin {
         self.try_next_report()
     }
 
-    fn restore_inactive(&mut self, state: &State) -> Reply<()> {
+    fn restore_inactive(&mut self, state: &State) -> Reply<Vec<(ParamId, Error)>> {
         Reply::ready(Plugin::restore(self, state, StatePurpose::Project))
     }
 

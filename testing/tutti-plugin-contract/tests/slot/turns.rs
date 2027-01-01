@@ -319,6 +319,37 @@ pub(crate) fn the_knob_and_the_plugin_agree_after_both_move<P: Instance>(
     agree(&mut slot, &mut processor);
 }
 
+/// The plugin itself keeps what it was set and had not taken when it is deactivated. A knob
+/// turned while it is activated again stays turned, and goes over that.
+pub(crate) fn a_knob_outlasts_the_plugin_being_activated_again<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let mut processor = levelled(&mut slot, &mut load);
+    plays_at(&mut processor, layout);
+    // Given by the control side, and no block to take it before the deactivation.
+    knob(&slot, spec::id::GAIN, 0.25);
+    go_on(&mut slot);
+    let call = slot.configure(setup.clone()).expect("asked");
+    slot.wait(call).expect("configured");
+    let heard = plays_at(&mut processor, layout);
+    assert!(is_level(heard, 0.25), "the plugin plays {heard} dB");
+
+    knob(&slot, spec::id::GAIN, 0.5);
+    go_on(&mut slot);
+    let call = slot.configure(setup.clone()).expect("asked");
+    // Far enough for a plugin in a server to be between its two activations.
+    let _ = slot.try_next_event();
+    knob(&slot, spec::id::GAIN, 0.75);
+    slot.wait(call).expect("configured");
+    go_on(&mut slot);
+    let heard = plays_at(&mut processor, layout);
+    assert!(is_level(heard, 0.75), "the plugin plays {heard} dB");
+    assert_eq!(knob_value(&slot, spec::id::GAIN), 0.75);
+}
+
 pub(crate) fn a_block_does_not_stop_the_control_side<P: Instance>(
     mut slot: PluginSlot<P>,
     mut load: impl FnMut() -> P,

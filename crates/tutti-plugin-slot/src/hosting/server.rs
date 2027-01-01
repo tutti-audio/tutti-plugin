@@ -94,7 +94,7 @@ impl Instance for (Plugin, Reports) {
         None
     }
 
-    fn restore_inactive(&mut self, state: &State) -> Reply<()> {
+    fn restore_inactive(&mut self, state: &State) -> Reply<Vec<(ParamId, Error)>> {
         self.0.restore(state, StatePurpose::Project)
     }
 
