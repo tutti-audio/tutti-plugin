@@ -596,8 +596,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         };
         let knobs = Arc::clone(&self.knobs);
         let mut knobs = lock(&knobs);
+        // Looked at once, before the knobs are given: a block can go meanwhile, and what it
+        // drops is then neither given here nor to be turned again after the request.
+        let is_value_on_way = self.slot.flags.is_value_on_way();
         Self::give_knobs(&mut knobs, &mut live.control, &mut self.events, &self.slot);
-        if self.slot.flags.is_value_on_way() {
+        if is_value_on_way {
             knobs.give_up_turns();
             let since = knobs.now(false);
             let then = Then::Send {

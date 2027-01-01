@@ -149,14 +149,20 @@ impl Knobs {
     }
 
     /// [`take_for_control`](Self::take_for_control) for a block, whose values are on their way
-    /// until [`values_sent`](Self::values_sent). What an earlier block took and did not send is
-    /// turned again first. Returns whether anything is on its way. Nothing here allocates, frees,
+    /// until [`values_sent`](Self::values_sent). With `is_value_dropped`, what an earlier block
+    /// took and did not send is turned again first. Without it, what an earlier block took was
+    /// sent, whether or not that block could say so here. Returns whether anything is on its way. Nothing here allocates, frees,
     /// locks or waits.
     pub(crate) fn take_for_block(
         &mut self,
+        is_value_dropped: bool,
         mut accept: impl FnMut(ParamId, Normalized) -> bool,
     ) -> bool {
-        self.turn_unsent_again();
+        if is_value_dropped {
+            self.turn_unsent_again();
+        } else {
+            self.values_sent();
+        }
         self.takes += 1;
         let mut is_on_way = false;
         let Knobs {
@@ -350,5 +356,31 @@ impl Knobs {
         self.edits += 1;
         self.edited_at[at] = self.edits;
         is_unsure
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block that sent its values and found the knobs locked as it went has not said so. A
+    /// later drop does not turn them again with its own: a state or a preset loaded since would
+    /// lose to them.
+    #[test]
+    fn what_a_block_sent_is_not_turned_again() {
+        let ids = [ParamId::new(1), ParamId::new(2)];
+        let (mut knobs, params) = Knobs::new(&ids.map(|id| (id, Normalized::MIN)));
+        let turn = |id| params.param(id).expect("a knob").store(Normalized::MAX);
+        turn(ids[0]);
+        assert!(knobs.take_for_block(false, |_, _| true));
+        turn(ids[1]);
+        assert!(knobs.take_for_block(false, |_, _| true));
+        // The second block was dropped.
+        let mut taken = Vec::new();
+        knobs.take_for_block(true, |id, _| {
+            taken.push(id);
+            true
+        });
+        assert_eq!(taken, [ids[1]]);
     }
 }

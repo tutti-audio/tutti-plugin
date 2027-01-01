@@ -193,8 +193,9 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         if let Ok(mut knobs) = knobs.try_lock() {
             // What an earlier block dropped is turned again by this take: the control side is not
             // to do that to what this one has.
-            slot.flags.take_value_dropped();
-            has_values_on_way = push_knobs::<P, F>(&mut knobs, &mut now.processor);
+            let is_value_dropped = slot.flags.take_value_dropped();
+            has_values_on_way =
+                push_knobs::<P, F>(&mut knobs, is_value_dropped, &mut now.processor);
             if has_values_on_way {
                 slot.flags.set_value_on_way();
             }
@@ -244,8 +245,12 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
 /// Pushes every knob turned to `processor`, which its next block plays; what it refuses stays
 /// turned. Returns whether anything is on its way. Nothing here allocates, frees, locks or
 /// waits.
-fn push_knobs<P: Instance, F: Float>(knobs: &mut Knobs, processor: &mut P::Processor<F>) -> bool {
-    knobs.take_for_block(|id, value| {
+fn push_knobs<P: Instance, F: Float>(
+    knobs: &mut Knobs,
+    is_value_dropped: bool,
+    processor: &mut P::Processor<F>,
+) -> bool {
+    knobs.take_for_block(is_value_dropped, |id, value| {
         let change = Timed::new(Samples::ZERO, ParamChange { id, value });
         P::push_param::<F>(processor, change).is_ok()
     })
