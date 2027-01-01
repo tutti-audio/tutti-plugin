@@ -121,12 +121,6 @@ pub fn server_skips(format: Format) -> Vec<(&'static str, &'static str)> {
             ),
         ]);
     }
-    if format == Format::Clap {
-        skips.push((
-            "a_values_change_in_a_deactivations_flush_is_read_at_once",
-            "a server's takes have told the app of the request, so its deactivation runs no flush",
-        ));
-    }
     match format {
         Format::Au => skips.extend([
             (

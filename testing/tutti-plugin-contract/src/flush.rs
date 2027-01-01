@@ -13,7 +13,10 @@ use tutti_shared_plugin::transcript::{Kind, Record};
 use tutti_units::Losses;
 
 use crate::Format;
-use crate::cases::{Case, CaseContext, chain, controller_transcripts, load, trigger_controller};
+use crate::cases::{
+    Case, CaseContext, chain, close, controller_transcripts, deactivate, load, transcripts,
+    trigger_controller,
+};
 use crate::events::{
     change, count, n, notes, on, param_changes, push, push_value, reset, start, start_with,
 };
@@ -73,6 +76,14 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
             ("a_gesture_spans_two_flushes", a_gesture),
             ("a_request_for_a_flush_is_told_once", requested),
             ("a_flush_without_parameters_calls_nothing", no_parameters),
+            (
+                "a_request_told_and_not_answered_is_flushed_at_the_deactivation",
+                told_and_not_answered,
+            ),
+            (
+                "a_request_a_block_answered_is_not_flushed_at_the_deactivation",
+                answered_by_a_block,
+            ),
         ],
         Format::Au => vec![],
         Format::Vst3 => vec![
@@ -536,6 +547,40 @@ fn requested(context: &CaseContext<'_>) {
     assert_eq!(calls(&mut controller, before), [Kind::Flush]);
     assert_eq!(controller.take_notices(), []);
     end(controller, processor);
+}
+
+fn told_and_not_answered(context: &CaseContext<'_>) {
+    use tutti_plugin_types::Notice;
+
+    let (mut controller, processor) = start(context, 0);
+    trigger_controller(&mut controller, 0, trigger::EDIT_AT_FLUSH, None);
+    assert_eq!(controller.take_notices(), [Notice::FlushRequested]);
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let edits = deactivated
+        .notices
+        .iter()
+        .filter(|notice| matches!(notice, Notice::Edit { .. }))
+        .count();
+    assert_eq!(edits, 3, "{:?}", deactivated.notices);
+    deactivated.plugin.close().expect("a close");
+}
+
+fn answered_by_a_block(context: &CaseContext<'_>) {
+    use tutti_plugin_types::Notice;
+
+    let (mut controller, mut processor) = start(context, 0);
+    trigger_controller(&mut controller, 0, trigger::FLUSH, None);
+    assert_eq!(controller.take_notices(), [Notice::FlushRequested]);
+    let flushes = |records: &[Record]| of(records, Kind::Flush).len();
+    let before = flushes(&records(&mut controller));
+    let inputs = [main_signal(2, FRAMES)];
+    let mut outputs = [Audio::unwritten(2, FRAMES)];
+    block(&mut processor, FRAMES, None, &inputs, &mut outputs).expect("a block");
+    let mut plugin = deactivate(controller, processor);
+    assert_eq!(flushes(&transcripts(&mut plugin).swap_remove(0).records), before);
+    close(plugin);
 }
 
 fn no_parameters(context: &CaseContext<'_>) {

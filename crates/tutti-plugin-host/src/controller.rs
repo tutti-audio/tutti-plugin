@@ -272,6 +272,10 @@ pub(crate) struct Inner {
     pub(crate) notices_lost: Losses,
     /// The flags taken and not yet returned.
     pub(crate) notices: PendingNotices,
+    /// Where the processor's blocks were when the plugin's last request for a flush was read, until
+    /// the deactivation looks whether one has run since. A take tells the app of the request and
+    /// does not answer it.
+    pub(crate) flush_asked_at: Option<u64>,
     /// The edit notices read and not yet returned.
     pub(crate) edits: Vec<Notice>,
     /// Whether a values change was raised that the controller's values have not been followed for.
@@ -314,6 +318,7 @@ impl Controller {
                 is_loading: false,
                 values_clamped: 0,
                 notices_lost,
+                flush_asked_at: notices.flush.then_some(0),
                 notices,
                 edits: Vec::new(),
             }),
@@ -458,6 +463,10 @@ impl Controller {
     /// What the plugin told your app and you had not read stays with the plugin, see
     /// [`Plugin::try_next_report`](crate::Plugin::try_next_report).
     ///
+    /// A CLAP plugin that asked for a flush and has had no block or flush since is flushed here,
+    /// whether or not a take has told you [`Notice::FlushRequested`](crate::Notice::FlushRequested):
+    /// what your user changed in its window is among what it told.
+    ///
     /// # Errors
     ///
     /// The error holds the controller and the processor, unchanged.
@@ -554,7 +563,12 @@ impl Controller {
                 // The next activation reads the tail.
                 let notices_lost = inner.notices_lost + inner.notices.param_clears.losses();
                 // An inactive plugin's flush is the layer's to run, not the app's to answer.
-                let flush = std::mem::take(&mut inner.notices.flush);
+                // One it asked for and has had no block or flush since, whether or not a take has
+                // told the app.
+                let flush = inner
+                    .flush_asked_at
+                    .is_some_and(|at| !inner.sender.blocks().has_run_since(at));
+                inner.notices.flush = false;
                 let mut notices = inner.notices.notices(None);
                 notices.extend(inner.edits);
                 let queued = inner.reporting.into_due(notices, reading);

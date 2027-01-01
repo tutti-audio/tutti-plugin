@@ -1220,6 +1220,9 @@ impl Controller {
     /// is still using it. The reply holds the inactive plugin, and any parameter values and notices
     /// that were still waiting.
     ///
+    /// A CLAP plugin that asked for a flush and has had no block or flush since is flushed first,
+    /// whether or not you were told [`Notice::FlushRequested`](crate::Notice::FlushRequested).
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidInput`]: the processor belongs to another plugin. The error holds both
