@@ -64,7 +64,8 @@ impl Host {
     ///
     /// For a plugin in your own process, it runs once until you take the notices, however many
     /// there are. It also runs when the plugin has what a `set_all` gave it, from the block or
-    /// flush that took the last of it, and after a `read_values`. For a plugin in a server, it can run more often, and also when a reply arrives.
+    /// flush that took the last of it, and after a `read_values`. For a plugin in a server, it can
+    /// run more often, and also when a reply arrives.
     ///
     /// # When it does not run
     ///
