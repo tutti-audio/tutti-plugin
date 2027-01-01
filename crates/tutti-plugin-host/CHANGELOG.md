@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `Processor::clear_input` forgets what was pushed for a block that does not run. The processor of
+  `tutti-plugin-client` has it too, for a block that is not sent.
+- `Processor::clear_input` forgets what was pushed for a block that does not run.
 - **Breaking:** a plugin keeps the values its deactivation left pending. Its next activation gives
   them to it; until then `Plugin::value` answers them and `Plugin::save` has them in
   `State::pending`. `Plugin::restore` keeps the values of `State::pending` in their place, and a

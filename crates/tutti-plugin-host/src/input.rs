@@ -601,6 +601,11 @@ impl BlockInput {
             self.counts.params_lost +=
                 lost(self.params.changes.len() - controllers + self.params.modulations.len());
         }
+        self.clear();
+    }
+
+    /// Forgets what was pushed for the next block. The notes that sound stay as they are.
+    pub(crate) fn clear(&mut self) {
         self.params.clear();
         self.last_event = None;
         self.pushed.clear();

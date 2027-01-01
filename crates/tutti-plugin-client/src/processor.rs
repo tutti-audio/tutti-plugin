@@ -360,6 +360,28 @@ impl<F: Float> Processor<F> {
             })
     }
 
+    /// Forgets everything [pushed](Self::push_param) and not yet sent: events, parameter changes
+    /// and modulations.
+    ///
+    /// Use it when you have pushed for a block that you will not [send](Self::send). What you
+    /// pushed would otherwise go with the next one, and then count as newer than what you have
+    /// done since. A note-off forgotten here leaves its note sounding. Nothing is counted as lost.
+    ///
+    /// Like [`send`](Self::send) it never allocates, frees, locks or waits.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_client::Processor;
+    ///
+    /// fn skip_block(processor: &mut Processor<f32>) {
+    ///     processor.clear_input();
+    /// }
+    /// ```
+    pub fn clear_input(&mut self) {
+        self.input.clear();
+    }
+
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays, before its
     /// next block. All notes get a note-off.
     ///
