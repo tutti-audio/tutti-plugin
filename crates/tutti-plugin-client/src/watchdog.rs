@@ -232,7 +232,7 @@ impl From<&Ask<'_>> for CallKind {
     fn from(ask: &Ask<'_>) -> CallKind {
         match ask {
             Ask::RunMenuItem(_) => CallKind::Menu,
-            Ask::Deactivate => CallKind::Deactivate,
+            Ask::Deactivate { .. } => CallKind::Deactivate,
             Ask::Load { .. }
             | Ask::Activate { .. }
             | Ask::Abandon

@@ -143,10 +143,21 @@ impl Plugins {
         };
         let answer = match ask {
             // Answered once the audio thread has stopped.
-            Ask::Deactivate => match self.request_end(plugin, call, ActivationEnd::Deactivate) {
-                Ok(()) => return true,
-                Err(error) => Err(error),
-            },
+            Ask::Deactivate { pending } => {
+                if let Some(turn) = pending.iter().map(|&(.., turn)| turn).max() {
+                    self.heard(plugin, turn);
+                }
+                let requested = self
+                    .request_end(plugin, call, ActivationEnd::Deactivate)
+                    .and_then(|()| self.active("deactivate", plugin));
+                match requested {
+                    Ok(active) => {
+                        active.client_pending = pending;
+                        return true;
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             Ask::Close if self.is_active(plugin) => {
                 match self.request_end(plugin, call, ActivationEnd::Close) {
                     Ok(()) => return true,
@@ -438,6 +449,17 @@ impl Plugins {
         // ended the activation on, goes ahead of the answer to the end: the mark, and what that
         // block left for the controller. The thread is joined, so all of it is here.
         self.send_notices(id);
+        // What the client set that may have reached no block, so that the plugin keeps it.
+        if let Some(State::Active(active)) = self.plugins.get_mut(&id).map(|i| &mut i.state) {
+            let pending = std::mem::take(&mut active.client_pending);
+            if let Ok(controller) = active.controller() {
+                for (param, value, turn) in pending {
+                    // It was set before: one the plugin takes no longer is lost with it. One that
+                    // something newer has replaced is not set.
+                    let _ = controller.set_at(param, value, turn);
+                }
+            }
+        }
         let Some(Instance {
             signal,
             state: State::Active(active),

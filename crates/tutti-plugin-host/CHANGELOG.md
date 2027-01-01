@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Breaking:** a plugin keeps the values its deactivation left pending. Its next activation gives
+  them to it; until then `Plugin::value` answers them and `Plugin::save` has them in
+  `State::pending`. `Plugin::restore` keeps the values of `State::pending` in their place, and a
+  preset or a change in the plugin's window replaces them. Before, an app had to set them again
+  after the activation, and a save of the inactive plugin lost them: a VST 3 state then had the
+  value in its controller's part and not in its component's. Setting them again does no harm.
 - An Audio Unit's edit that only repeats the value last set, outside a gesture, is not reported.
 - A VST 3 value that the controller refuses is not given to the plugin, in this process and in a
   server.

@@ -30,7 +30,10 @@ pub struct Deactivated<P> {
     pub stop_error: Option<Error>,
     /// Parameter values that were set but may not have reached the plugin, sorted by id.
     ///
-    /// To keep them, set them again after the next activation.
+    /// The plugin keeps them: its next activation gives them to it, and what it saves until then
+    /// has them in [`State::pending`](crate::State::pending). A restore, a preset or a change in
+    /// the plugin's window replaces them. This list is for you to read; setting them again does no
+    /// harm.
     pub pending: Vec<(ParamId, Normalized)>,
 }
 

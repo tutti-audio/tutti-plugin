@@ -559,8 +559,8 @@ impl Plugin {
     ///
     /// Use it only with a state of the same plugin.
     ///
-    /// An inactive plugin cannot take the values in [`State::pending`]:
-    /// [set](crate::Controller::set) those after you activate it.
+    /// The plugin keeps the values of [`State::pending`], and its next activation gives them to
+    /// it, as in your own process.
     ///
     /// Fails with [`ErrorKind::InvalidInput`](tutti_plugin_types::ErrorKind::InvalidInput) if the
     /// state is too large to send between the processes. Nothing is restored then.

@@ -74,9 +74,11 @@ fn must_wait_for_pass(event: &Event) -> bool {
         // editor. None of that is to start under the plugin's frames, so it waits for the pass.
         Ask::RunMenuItem(_) => true,
         // An activation that fails may lose its plugin.
-        Ask::Activate { .. } | Ask::Deactivate | Ask::Abandon | Ask::CloseEditor | Ask::Close => {
-            true
-        }
+        Ask::Activate { .. }
+        | Ask::Deactivate { .. }
+        | Ask::Abandon
+        | Ask::CloseEditor
+        | Ask::Close => true,
         Ask::Load { .. }
         | Ask::SetWorkgroup(_)
         | Ask::Ports
