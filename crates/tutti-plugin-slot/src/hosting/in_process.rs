@@ -122,6 +122,10 @@ impl Instance for Plugin {
         processor.push_modulation(modulation)
     }
 
+    fn clear_input<F: Float>(processor: &mut Processor<F>) {
+        processor.clear_input();
+    }
+
     fn has_pending_values<F: Float>(processor: &mut Processor<F>) -> bool {
         processor.has_pending_values()
     }
@@ -168,8 +172,8 @@ impl<F: Float> PluginSlot<Plugin, F> {
         notifiers: &Notifiers,
         host: Host,
     ) -> (Self, Host) {
-        let mut slot = Self::with_saved(saved, setup);
-        let notifier = slot.listen(notifiers);
+        let slot = Self::with_saved(saved, setup, notifiers);
+        let notifier = slot.slot.notifier.clone();
         let earlier = host.notify();
         let host = host.with_notify(move || {
             notifier.notify();

@@ -197,10 +197,8 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             }
             has_knobs = true;
             // What no block can give, the slot's next look at the plugin does.
-            if knobs.has_writes()
-                && let Some(notifier) = slot.notifier.get()
-            {
-                notifier.notify();
+            if knobs.has_writes() {
+                slot.notifier.notify();
             }
         }
         let epochs = (
@@ -214,6 +212,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             epochs,
             raised: has_knobs.then_some(raised),
             has_values_on_way,
+            has_input: has_values_on_way,
             is_sent: false,
             seen,
             joint,
@@ -301,6 +300,8 @@ pub struct SlotBlock<'a, P: Instance, F: Float = f32> {
     raised: Option<u64>,
     /// It took knob values for the plugin.
     has_values_on_way: bool,
+    /// Something was pushed and the processor has not processed it.
+    has_input: bool,
     /// The plugin has what was pushed.
     is_sent: bool,
     seen: &'a mut Option<u64>,
@@ -314,8 +315,14 @@ impl<P: Instance, F: Float> fmt::Debug for SlotBlock<'_, P, F> {
 }
 
 impl<P: Instance, F: Float> Drop for SlotBlock<'_, P, F> {
-    /// Values it took and did not send are turned again, whatever becomes of the processor.
+    /// What was pushed belongs to this block: unplayed, it is forgotten. The knob values it took
+    /// are then turned again, whatever becomes of the processor.
     fn drop(&mut self) {
+        if self.has_input
+            && let Some(now) = self.place.as_mut().and_then(|place| place.playing.as_mut())
+        {
+            P::clear_input::<F>(&mut now.processor);
+        }
         let mut has_news = false;
         if self.has_values_on_way {
             has_news = !self.is_sent;
@@ -330,10 +337,8 @@ impl<P: Instance, F: Float> Drop for SlotBlock<'_, P, F> {
         }
         self.slot.flags.leave_block();
         self.place = None;
-        if (self.slot.flags.end_block() || has_news)
-            && let Some(notifier) = self.slot.notifier.get()
-        {
-            notifier.notify();
+        if self.slot.flags.end_block() || has_news {
+            self.slot.notifier.notify();
         }
     }
 }
@@ -384,6 +389,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         &mut self,
         event: Timed<Event<'e>>,
     ) -> Result<(), PushError<Timed<Event<'e>>>> {
+        self.has_input = true;
         P::push_event::<F>(&mut self.playing().processor, event)
     }
 
@@ -400,6 +406,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         &mut self,
         change: Timed<ParamChange>,
     ) -> Result<(), PushError<Timed<ParamChange>>> {
+        self.has_input = true;
         P::push_param::<F>(&mut self.playing().processor, change)
     }
 
@@ -412,6 +419,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         &mut self,
         modulation: Timed<ParamModulation>,
     ) -> Result<(), PushError<Timed<ParamModulation>>> {
+        self.has_input = true;
         P::push_modulation::<F>(&mut self.playing().processor, modulation)
     }
 
@@ -458,6 +466,8 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
             }
             self.joint.leave(block.audio_out);
         }
+        // The processor keeps nothing of a block it has run or refused.
+        self.has_input = false;
         // A late one has what was pushed too.
         self.is_sent |= match &played {
             Ok(_) => true,
@@ -475,10 +485,8 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
                 self.slot.begin_epochs();
             }
         }
-        if P::has_news::<F>(processor)
-            && let Some(notifier) = self.slot.notifier.get()
-        {
-            notifier.notify();
+        if P::has_news::<F>(processor) {
+            self.slot.notifier.notify();
         }
         played
     }

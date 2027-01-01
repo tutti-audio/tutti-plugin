@@ -107,6 +107,8 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
         modulation: Timed<ParamModulation>,
     ) -> Result<(), PushError<Timed<ParamModulation>>>;
     #[doc(hidden)]
+    fn clear_input<F: Float>(processor: &mut Self::Processor<F>);
+    #[doc(hidden)]
     fn has_pending_values<F: Float>(processor: &mut Self::Processor<F>) -> bool;
     #[doc(hidden)]
     fn reset<F: Float>(processor: &mut Self::Processor<F>);

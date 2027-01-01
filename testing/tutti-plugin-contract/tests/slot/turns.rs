@@ -217,7 +217,7 @@ pub(crate) fn a_block_that_is_dropped_loses_no_value() {
     let setup = setup(&files, Format::Vst3);
     let layout = &setup.layout;
     let server = server();
-    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
     let mut load = || in_server(&server, &files, Format::Vst3);
     let mut processor = levelled(&mut slot, &mut load);
     plays_at(&mut processor, layout);
@@ -350,6 +350,143 @@ pub(crate) fn a_knob_outlasts_the_plugin_being_activated_again<P: Instance>(
     assert_eq!(knob_value(&slot, spec::id::GAIN), 0.75);
 }
 
+/// Saves the slot with its knob at `value`.
+fn saved_at<P: Instance>(
+    slot: &mut PluginSlot<P>,
+    processor: &mut SlotProcessor<P, f32>,
+    layout: &Layout,
+    value: f64,
+) -> SavedSlot {
+    knob(slot, spec::id::GAIN, value);
+    plays_at(processor, layout);
+    go_on(slot);
+    let call = slot.save().expect("asked");
+    slot.wait(call).expect("saved")
+}
+
+/// The slot's knob, its plugin's sound and its plugin's saved state all say `value`.
+fn is_at<P: Instance>(
+    slot: &mut PluginSlot<P>,
+    processor: &mut SlotProcessor<P, f32>,
+    layout: &Layout,
+    value: f64,
+) {
+    go_on(slot);
+    let heard = plays_at(processor, layout);
+    assert!(is_level(heard, value), "the plugin plays {heard} dB");
+    go_on(slot);
+    assert_eq!(knob_value(slot, spec::id::GAIN), value);
+    assert_eq!(saved_value(slot, spec::id::GAIN), value);
+}
+
+/// What a block was given and did not play, a knob and a pushed change, is not in the next one:
+/// what was turned after is newer.
+pub(crate) fn a_dropped_block_leaves_nothing_for_the_next<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let mut processor = levelled(&mut slot, &mut load);
+    knob(&slot, spec::id::GAIN, 0.25);
+    drop(processor.try_begin().expect("a plugin"));
+    knob(&slot, spec::id::GAIN, 0.75);
+    is_at(&mut slot, &mut processor, layout, 0.75);
+
+    let mut playing = processor.try_begin().expect("a plugin");
+    let change = ParamChange {
+        id: id(spec::id::GAIN),
+        value: n(0.25),
+    };
+    playing
+        .push_param(Timed::new(Samples::ZERO, change))
+        .expect("room");
+    drop(playing);
+    let heard = plays_at(&mut processor, layout);
+    assert!(is_level(heard, 0.75), "the plugin plays {heard} dB");
+}
+
+/// A restore goes over a knob turned before it, also one that a block took and dropped, or has
+/// still: the restore then waits for that block. A knob turned after it goes over it.
+pub(crate) fn a_restore_goes_over_what_a_block_has<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let mut processor = levelled(&mut slot, &mut load);
+    let saved = saved_at(&mut slot, &mut processor, layout, 0.75);
+
+    knob(&slot, spec::id::GAIN, 0.25);
+    drop(processor.try_begin().expect("a plugin"));
+    let call = slot.restore(&saved).expect("asked");
+    slot.wait(call).expect("restored");
+    is_at(&mut slot, &mut processor, layout, 0.75);
+
+    for then in [Then::Play, Then::Drop] {
+        for is_turned_after in [false, true] {
+            knob(&slot, spec::id::GAIN, 0.25);
+            let mut call = during_a_block(&mut processor, layout, then, || {
+                // Turned again after the block took it, and still before the restore.
+                knob(&slot, spec::id::GAIN, 0.5);
+                let mut call = slot.restore(&saved).expect("asked");
+                go_on(&mut slot);
+                assert!(slot.is_moving(), "it did not wait for the block");
+                assert!(matches!(
+                    slot.try_wait(&mut call),
+                    Err(TryWaitError::Pending)
+                ));
+                if is_turned_after {
+                    knob(&slot, spec::id::GAIN, 1.0);
+                }
+                call
+            });
+            slot.wait_while_moving().expect("no block now");
+            go_on(&mut slot);
+            slot.try_wait(&mut call).expect("restored");
+            let value = if is_turned_after { 1.0 } else { 0.75 };
+            is_at(&mut slot, &mut processor, layout, value);
+        }
+    }
+}
+
+/// A plugin that is removed leaves its knobs, and the next instance goes on from them. It waits
+/// for a block that has the plugin.
+pub(crate) fn a_removed_plugin_leaves_its_knobs<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let mut processor = levelled(&mut slot, &mut load);
+    saved_at(&mut slot, &mut processor, layout, 0.75);
+    knob(&slot, spec::id::GAIN, 0.25);
+
+    let mut call = during_a_block(&mut processor, layout, Then::Play, || {
+        let mut call = slot.remove().expect("asked");
+        go_on(&mut slot);
+        assert!(slot.is_moving(), "it did not wait for the block");
+        assert!(matches!(
+            slot.try_wait(&mut call),
+            Err(TryWaitError::Pending)
+        ));
+        call
+    });
+    slot.wait_while_moving().expect("no block now");
+    slot.try_wait(&mut call).expect("removed");
+    assert!(slot.is_empty());
+    let (away, _) = sound(&mut processor, layout);
+    assert_eq!(away, Some(Away::Empty));
+    assert_eq!(knob_value(&slot, spec::id::GAIN), 0.25);
+
+    install(&mut slot, load());
+    is_at(&mut slot, &mut processor, layout, 0.25);
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+    let call = slot.remove().expect("with no plugin");
+    slot.wait(call).expect("nothing to do");
+}
+
 pub(crate) fn a_block_does_not_stop_the_control_side<P: Instance>(
     mut slot: PluginSlot<P>,
     mut load: impl FnMut() -> P,
@@ -397,7 +534,7 @@ pub(crate) fn the_thread_with_the_block_is_told() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let server = server();
-    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut slot, in_server(&server, &files, Format::Clap));
     assert!(!slot.is_empty());
     let mut processor = slot.processor();
@@ -407,12 +544,12 @@ pub(crate) fn the_thread_with_the_block_is_told() {
         .expect("asked");
     let error = slot.wait(call).expect_err("it would never end");
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    let error = slot.wait_until_ready().expect_err("it would never end");
+    let error = slot.wait_while_moving().expect_err("it would never end");
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     go_on(&mut slot);
-    assert!(!slot.is_ready(), "it took over during a block");
+    assert!(slot.is_moving(), "it took over during a block");
     drop(playing);
-    slot.wait_until_ready().expect("no block now");
+    slot.wait_while_moving().expect("no block now");
 
     // The end of a plugin is said, and the slot dropped, during a block.
     let playing = processor.try_begin().expect("a plugin");
@@ -497,7 +634,7 @@ pub(crate) fn a_plugin_comes_and_goes_with_a_fade() {
     let setup = setup(&files, Format::Clap);
     let layout = &setup.layout;
     let server = server();
-    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
     let mut load = || in_server(&server, &files, Format::Clap);
     let mut processor = levelled(&mut slot, &mut load);
     let full = plays_at(&mut processor, layout);
@@ -551,7 +688,7 @@ pub(crate) fn a_restore_goes_over_a_driven_knob_turned_before_it() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let server = server();
-    let mut slot = PluginSlot::<Served>::new(setup);
+    let mut slot = PluginSlot::<Served>::new(setup, notifiers());
     install(&mut slot, in_server(&server, &files, Format::Clap));
     slot.set_driven(&[id(spec::id::GAIN)]);
     knob(&slot, spec::id::GAIN, 0.25);
@@ -570,10 +707,10 @@ pub(crate) fn a_knob_turned_before_an_install_outlasts_the_next_one() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let first = server();
-    let mut original = PluginSlot::<Served>::new(setup.clone());
+    let mut original = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut original, in_server(&first, &files, Format::Clap));
     knob(&original, spec::id::GAIN, 0.25);
-    let mut slot = PluginSlot::<Served>::from_saved(original.to_saved(), setup);
+    let mut slot = PluginSlot::<Served>::from_saved(original.to_saved(), setup, notifiers());
     knob(&slot, spec::id::GAIN, 0.75);
     install(&mut slot, in_server(&first, &files, Format::Clap));
     first.kill();
@@ -593,12 +730,13 @@ pub(crate) fn a_knob_turned_before_an_install_outlasts_the_next_one() {
 pub(crate) fn the_crate_example_survives_a_crash() {
     let files = PluginFiles::new();
     let mut app = app::App::new(server_path(), source(&files, Format::Clap)).expect("starts");
-    let layout = app.setup().layout.clone();
     let mut newest = None;
     let mut to_audio = |processor| newest = Some(processor);
     to_audio(app.slot.processor());
     app.replace(source(&files, Format::Vst3)).expect("replaced");
     app.go_on(&mut to_audio).expect("goes on");
+    // The new plugin's own ports.
+    let layout = app.setup().layout.clone();
     let call = app
         .slot
         .restore(&SavedSlot {

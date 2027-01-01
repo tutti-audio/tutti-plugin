@@ -1,6 +1,6 @@
 //! What a slot and its processors hand each other, and who has it at the moment.
 
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 #[cfg(loom)]
 use loom::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
@@ -139,12 +139,12 @@ pub(crate) struct Handover<B> {
     pub(crate) is_there: AtomicBool,
     /// How often the control side had something for a block.
     pub(crate) raised: AtomicU64,
-    /// The app's wake, once it asked for one.
-    pub(crate) notifier: OnceLock<Notifier>,
+    /// Wakes whoever polls the slot.
+    pub(crate) notifier: Notifier,
 }
 
 impl<B> Handover<B> {
-    pub(crate) fn new() -> Handover<B> {
+    pub(crate) fn new(notifier: Notifier) -> Handover<B> {
         Handover {
             place: Mutex::new(ProcessorPlace {
                 playing: None,
@@ -157,7 +157,7 @@ impl<B> Handover<B> {
             values_epoch: AtomicU64::new(0),
             is_there: AtomicBool::new(false),
             raised: AtomicU64::new(1),
-            notifier: OnceLock::new(),
+            notifier,
         }
     }
 

@@ -13,7 +13,7 @@ use tutti_plugin_types::{
     ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
     Report, Setup, State, StatePurpose, TrackInfo, ValueMark,
 };
-use tutti_rt_notify::{Notifier, Notifiers};
+use tutti_rt_notify::Notifiers;
 use tutti_units::Normalized;
 
 use super::{Activated, Deactivation, Instance, sealed};
@@ -193,6 +193,10 @@ impl Instance for (Plugin, Reports) {
         processor.push_modulation(modulation)
     }
 
+    fn clear_input<F: Float>(processor: &mut Processor<F>) {
+        processor.clear_input();
+    }
+
     fn has_pending_values<F: Float>(processor: &mut Processor<F>) -> bool {
         processor.has_pending_values()
     }
@@ -233,26 +237,18 @@ impl Instance for (Plugin, Reports) {
 
 impl<F: Float> PluginSlot<(Plugin, Reports), F> {
     /// An empty slot for a plugin in a server, with no parameters and no ports until the first
-    /// [`install`](Self::install).
+    /// [`install`](Self::install). A notifier of `notifiers` wakes
+    /// [`poll_next_event`](Self::poll_next_event) for what no report of the server's tells, such
+    /// as a block that was in the way.
     #[must_use]
-    pub fn new(setup: Setup) -> Self {
-        Self::with_saved(SavedSlot::default(), setup)
+    pub fn new(setup: Setup, notifiers: &Notifiers) -> Self {
+        Self::from_saved(SavedSlot::default(), setup, notifiers)
     }
 
     /// An empty slot with the ports and knobs it was saved with. They can be used before a plugin
     /// is there, and without one.
     #[must_use]
-    pub fn from_saved(saved: SavedSlot, setup: Setup) -> Self {
-        Self::with_saved(saved, setup)
-    }
-
-    /// The notifier that the slot's blocks wake
-    /// [`poll_next_event`](Self::poll_next_event) by, for what no report of the server's tells:
-    /// a knob that a block could not give. Every call returns the one of the first.
-    pub fn notifier(&mut self, notifiers: &Notifiers) -> Notifier {
-        match self.slot.notifier.get() {
-            Some(notifier) => notifier.clone(),
-            None => self.listen(notifiers),
-        }
+    pub fn from_saved(saved: SavedSlot, setup: Setup, notifiers: &Notifiers) -> Self {
+        Self::with_saved(saved, setup, notifiers)
     }
 }

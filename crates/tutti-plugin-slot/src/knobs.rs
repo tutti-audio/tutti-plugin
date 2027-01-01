@@ -1,5 +1,6 @@
 //! The knobs: one cell for each parameter, set on any thread.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tutti_param::{Param, ParamBank, ParamWrites, Stamp};
@@ -14,7 +15,8 @@ use tutti_units::Normalized;
 /// changes by itself.
 #[derive(Debug, Clone)]
 pub struct SlotParams {
-    ids: Arc<[ParamId]>,
+    /// Where each parameter's cell is.
+    index: Arc<HashMap<ParamId, usize>>,
     bank: ParamBank,
 }
 
@@ -22,7 +24,7 @@ impl SlotParams {
     /// The knob of the parameter `id`, or `None` if the slot knows of none.
     #[must_use]
     pub fn param(&self, id: ParamId) -> Option<Param<Normalized>> {
-        self.bank.param(self.ids.iter().position(|&i| i == id)?)
+        self.bank.param(*self.index.get(&id)?)
     }
 
     /// Whether a knob was turned and its value not yet given to the plugin.
@@ -38,6 +40,7 @@ impl SlotParams {
 /// The reading end of the knobs, under the slot's lock.
 pub(crate) struct Knobs {
     ids: Arc<[ParamId]>,
+    index: Arc<HashMap<ParamId, usize>>,
     writes: ParamWrites,
     /// How often the writes have been taken.
     takes: u64,
@@ -63,9 +66,15 @@ pub(crate) struct Moment {
 impl Knobs {
     pub(crate) fn new(values: &[(ParamId, Normalized)]) -> (Knobs, SlotParams) {
         let ids: Arc<[ParamId]> = values.iter().map(|&(id, _)| id).collect();
+        let mut index = HashMap::with_capacity(ids.len());
+        for (at, &id) in ids.iter().enumerate() {
+            index.entry(id).or_insert(at);
+        }
+        let index = Arc::new(index);
         let (bank, writes) = tutti_param::bank(values.iter().map(|&(_, value)| value.get()));
         let knobs = Knobs {
-            ids: Arc::clone(&ids),
+            ids,
+            index: Arc::clone(&index),
             writes,
             takes: 0,
             taken_at: vec![0; values.len()].into(),
@@ -74,11 +83,11 @@ impl Knobs {
             driven: vec![false; values.len()].into(),
             on_way: vec![false; values.len()].into(),
         };
-        (knobs, SlotParams { ids, bank })
+        (knobs, SlotParams { index, bank })
     }
 
     pub(crate) fn has_all(&self, ids: &[ParamId]) -> bool {
-        ids.iter().all(|id| self.ids.contains(id))
+        ids.iter().all(|id| self.index.contains_key(id))
     }
 
     pub(crate) fn ids(&self) -> impl Iterator<Item = ParamId> + '_ {
@@ -96,7 +105,7 @@ impl Knobs {
     }
 
     fn at(&self, id: ParamId) -> Option<usize> {
-        self.ids.iter().position(|&i| i == id)
+        self.index.get(&id).copied()
     }
 
     fn value_at(&self, at: usize) -> Option<Normalized> {
@@ -175,6 +184,13 @@ impl Knobs {
         self.on_way.fill(false);
     }
 
+    /// Gives up every turn so far, and what a block has on its way: a state or a preset is to
+    /// replace them. The block that has them turns nothing again when it goes.
+    pub(crate) fn give_up_turns(&mut self) {
+        self.discard_writes();
+        self.on_way.fill(false);
+    }
+
     /// Marks what a block took and did not send as turned again.
     pub(crate) fn turn_unsent_again(&mut self) {
         for (at, &is_on_way) in self.on_way.iter().enumerate() {
@@ -204,21 +220,34 @@ impl Knobs {
         }
     }
 
+    /// Marks what a block has taken since `moment` as turned again: what is loaded now would
+    /// otherwise go over it.
+    pub(crate) fn turn_taken_again(&mut self, moment: Moment) {
+        for (at, &taken_at) in self.taken_at.iter().enumerate() {
+            if taken_at > moment.takes {
+                self.writes.resend(at);
+            }
+        }
+    }
+
     /// Forgets that a knob was turned where the instance has its value already, as `had` says.
     pub(crate) fn forget_writes_of(&mut self, had: &[(ParamId, Normalized)]) {
         // A take like any other: what was set since the last state stays newer than it.
         self.takes += 1;
+        let mut has = vec![None; self.ids.len()];
+        for &(id, value) in had {
+            if let Some(at) = self.at(id) {
+                has[at] = Some(value.get());
+            }
+        }
         let Knobs {
-            ids,
             writes,
             takes,
             taken_at,
             ..
         } = self;
         writes.drain(|at, value| {
-            let is_had = had
-                .iter()
-                .any(|&(id, has)| id == ids[at] && has.get() == value);
+            let is_had = has[at] == Some(value);
             if is_had {
                 taken_at[at] = *takes;
             }

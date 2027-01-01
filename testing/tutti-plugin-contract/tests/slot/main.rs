@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 use std::time::{Duration, Instant};
 
@@ -184,6 +184,16 @@ fn saved_value<P: Instance>(slot: &mut PluginSlot<P>, param: u32) -> f64 {
     found.expect("a knob").value.get()
 }
 
+/// One set for all the slots of servers, with its thread.
+fn notifiers() -> &'static Notifiers {
+    static NOTIFIERS: LazyLock<Notifiers> = LazyLock::new(|| {
+        let (notifiers, tick) = Notifiers::new();
+        std::thread::spawn(move || tick.expect("a tick").run());
+        notifiers
+    });
+    &NOTIFIERS
+}
+
 fn knob<P: Instance>(slot: &PluginSlot<P>, param: u32, value: f64) {
     slot.params()
         .param(id(param))
@@ -249,7 +259,8 @@ fn a_slot_outlives_its_server() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let first = server();
-    let mut slot = PluginSlot::<(tutti_plugin_client::Plugin, Reports)>::new(setup.clone());
+    let mut slot =
+        PluginSlot::<(tutti_plugin_client::Plugin, Reports)>::new(setup.clone(), notifiers());
     install(&mut slot, in_server(&first, &files, Format::Clap));
     let mut processor = slot.processor();
     knob(&slot, spec::id::GAIN, 0.25);
@@ -479,7 +490,7 @@ fn a_server_that_ends_during_an_install_is_said() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let server = server();
-    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut slot, in_server(&server, &files, Format::Clap));
     while slot.try_next_event().is_some() {}
     let next = in_server(&server, &files, Format::Clap);
@@ -505,7 +516,7 @@ fn a_restore_with_no_plugin_keeps_the_knobs() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let server = server();
-    let mut first = PluginSlot::<Served>::new(setup.clone());
+    let mut first = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut first, in_server(&server, &files, Format::Clap));
     let call = first.save().expect("asked");
     first.wait(call).expect("saved");
@@ -513,7 +524,7 @@ fn a_restore_with_no_plugin_keeps_the_knobs() {
     knob(&first, spec::id::GAIN, 0.75);
     let saved = first.to_saved();
 
-    let mut slot = PluginSlot::<Served>::new(setup);
+    let mut slot = PluginSlot::<Served>::new(setup, notifiers());
     let call = slot.restore(&saved).expect("asked");
     slot.wait(call).expect("restored");
     let again = slot.to_saved();
@@ -538,7 +549,7 @@ fn the_first_block_has_the_knobs() {
             }],
             ..SavedSlot::default()
         };
-        let mut slot = PluginSlot::<Served>::from_saved(saved, setup.clone());
+        let mut slot = PluginSlot::<Served>::from_saved(saved, setup.clone(), notifiers());
         knob(&slot, spec::id::GAIN, 0.25);
         install(&mut slot, in_server(&server, &files, Format::Vst3));
         let mut processor = slot.processor();
@@ -558,8 +569,8 @@ fn a_slot_does_not_take_the_answer_of_another_slots_call() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let server = server();
-    let mut a = PluginSlot::<Served>::new(setup.clone());
-    let mut b = PluginSlot::<Served>::new(setup);
+    let mut a = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    let mut b = PluginSlot::<Served>::new(setup, notifiers());
     install(&mut a, in_server(&server, &files, Format::Clap));
     install(&mut b, in_server(&server, &files, Format::Clap));
     let of_a = a.save().expect("asked");
@@ -586,7 +597,7 @@ fn install_takes_the_same_plugin_only() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let server = server();
-    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut slot, in_server(&server, &files, Format::Clap));
     knob(&slot, spec::id::GAIN, 0.25);
     let other = in_server(&server, &files, Format::Vst3);
@@ -617,7 +628,7 @@ fn install_takes_the_same_plugin_only() {
     );
     let error = slot.restore(&first).expect_err("saved of another plugin");
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    let mut named = PluginSlot::<Served>::from_saved(first, setup);
+    let mut named = PluginSlot::<Served>::from_saved(first, setup, notifiers());
     let clap = in_server(&server, &files, Format::Vst3);
     assert!(
         named.install(clap).is_err(),
@@ -630,7 +641,7 @@ fn a_replacement_that_fails_keeps_the_old_one() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let server = server();
-    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut slot, in_server(&server, &files, Format::Clap));
     knob(&slot, spec::id::GAIN, 0.25);
     let mut processor = slot.processor();
@@ -650,7 +661,7 @@ fn a_driven_knob_stays_as_the_app_set_it() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let server = server();
-    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut slot, in_server(&server, &files, Format::Clap));
     let mut processor = slot.processor();
     slot.set_driven(&[id(spec::id::GAIN)]);
@@ -681,13 +692,13 @@ fn a_state_is_given_under_the_knobs() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
     let server = server();
-    let mut original = PluginSlot::<Served>::new(setup.clone());
+    let mut original = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut original, in_server(&server, &files, Format::Clap));
     knob(&original, spec::id::GAIN, 0.75);
     let call = original.save().expect("asked");
     let saved = original.wait(call).expect("saved");
 
-    let mut copy = PluginSlot::<Served>::from_saved(original.to_saved(), setup);
+    let mut copy = PluginSlot::<Served>::from_saved(original.to_saved(), setup, notifiers());
     knob(&copy, spec::id::GAIN, 0.25);
     copy.restore_under_knobs(&saved).expect("no plugin yet");
     install(&mut copy, in_server(&server, &files, Format::Clap));
@@ -726,7 +737,8 @@ fn main() {
                 let files = PluginFiles::new();
                 let setup = setup(&files, format);
                 let server = server();
-                let make = |saved| PluginSlot::<Served>::from_saved(saved, setup.clone());
+                let make =
+                    |saved| PluginSlot::<Served>::from_saved(saved, setup.clone(), notifiers());
                 let load = || in_server(&server, &files, format);
                 a_slot_keeps_its_knobs(load, make, setup.clone());
             }),
@@ -792,7 +804,7 @@ fn main() {
                         let files = PluginFiles::new();
                         let setup = setup(&files, format);
                         let server = server();
-                        let slot = PluginSlot::<Served>::new(setup.clone());
+                        let slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
                         let load = || in_server(&server, &files, format);
                         turns::$test(slot, load, &setup);
                     }),
@@ -805,6 +817,9 @@ fn main() {
     over_hostings!(an_app_that_turns_a_knob_without_pause_reaches_the_plugin);
     over_hostings!(the_knob_and_the_plugin_agree_after_both_move);
     over_hostings!(a_knob_outlasts_the_plugin_being_activated_again);
+    over_hostings!(a_dropped_block_leaves_nothing_for_the_next);
+    over_hostings!(a_restore_goes_over_what_a_block_has);
+    over_hostings!(a_removed_plugin_leaves_its_knobs);
     over_hostings!(a_block_does_not_stop_the_control_side);
     over_hostings!(the_old_plugin_plays_until_the_new_one_is_ready);
     trial(

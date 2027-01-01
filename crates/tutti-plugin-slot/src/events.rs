@@ -7,7 +7,6 @@ use std::task::{Context, Poll, Wake, Waker, ready};
 
 use tutti_buffers::Float;
 use tutti_plugin_types::{Error, ErrorKind, TryWaitError};
-use tutti_rt_notify::{Notifier, Notifiers};
 
 use crate::calls::{Call, SlotEvent};
 use crate::{Instance, PluginSlot};
@@ -29,8 +28,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
 
     /// The next thing the slot says, waking `cx` when there is more to take.
     ///
-    /// A plugin in a server wakes it by itself, and one in this process through what
-    /// `in_process` set up.
+    /// It is woken by what a plugin in a server sends, by the slot's blocks, and by a plugin in
+    /// this process through the `Host` that `in_process` returns.
     pub fn poll_next_event(&mut self, cx: &mut Context<'_>) -> Poll<SlotEvent> {
         self.waker.clone_from(cx.waker());
         loop {
@@ -38,23 +37,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             if let Some(event) = self.events.pop_front() {
                 return Poll::Ready(event);
             }
-            let Some(listener) = &mut self.listener else {
-                // Nothing tells the task when the block that is in the way is gone.
-                if self.is_blocked {
-                    cx.waker().wake_by_ref();
-                }
-                return Poll::Pending;
-            };
             // Keeps the waker, then looks at the flag again: news from before is not missed.
-            ready!(pin!(listener.notified()).poll(cx));
+            ready!(pin!(self.listener.notified()).poll(cx));
         }
-    }
-
-    /// Makes the notifier that the slot's blocks, and a plugin in this process, wake a task by.
-    pub(crate) fn listen(&mut self, notifiers: &Notifiers) -> Notifier {
-        let (notifier, listener) = notifiers.notifier();
-        self.listener = Some(listener);
-        self.slot.notifier.get_or_init(|| notifier).clone()
     }
 
     /// The answer of `call`, if it has one. It never waits.
@@ -113,21 +98,22 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         Some(answer)
     }
 
-    /// Takes the plugin forward until the slot [`is_ready`](Self::is_ready): before a save at
-    /// quit. How the move ended is among the events.
+    /// Takes the plugin forward while a move runs, [`is_moving`](Self::is_moving): before a save
+    /// at quit. `Ok` says that the move is over, not that it worked: the call's answer, or a
+    /// [`SlotEvent`] among those still to be taken, says how it ended.
     ///
     /// # Errors
     ///
     /// [`InvalidInput`](ErrorKind::InvalidInput) while a move runs, on a thread that has a
     /// [`SlotBlock`](crate::SlotBlock) of this slot.
-    pub fn wait_until_ready(&mut self) -> Result<(), Error> {
-        if !self.is_ready() && self.slot.flags.has_block_here() {
+    pub fn wait_while_moving(&mut self) -> Result<(), Error> {
+        if self.is_moving() && self.slot.flags.has_block_here() {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
-                "wait_until_ready: this thread has a block of the slot",
+                "wait_while_moving: this thread has a block of the slot",
             ));
         }
-        self.wait_until(|slot| slot.is_ready().then_some(()));
+        self.wait_until(|slot| (!slot.is_moving()).then_some(()));
         Ok(())
     }
 
