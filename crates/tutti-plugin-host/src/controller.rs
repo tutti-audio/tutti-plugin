@@ -272,6 +272,9 @@ pub(crate) struct Inner {
     pub(crate) notices_lost: Losses,
     /// The flags taken and not yet returned.
     pub(crate) notices: PendingNotices,
+    /// The plugin has asked for a flush in this activation, which the deactivation then runs: a
+    /// flush too many does no harm, and no block is taken to have answered the request.
+    pub(crate) is_flush_asked: bool,
     /// The edit notices read and not yet returned.
     pub(crate) edits: Vec<Notice>,
     /// Whether a values change was raised that the controller's values have not been followed for.
@@ -314,6 +317,7 @@ impl Controller {
                 is_loading: false,
                 values_clamped: 0,
                 notices_lost,
+                is_flush_asked: notices.flush,
                 notices,
                 edits: Vec::new(),
             }),
@@ -458,6 +462,9 @@ impl Controller {
     /// What the plugin told your app and you had not read stays with the plugin, see
     /// [`Plugin::try_next_report`](crate::Plugin::try_next_report).
     ///
+    /// A CLAP plugin that asked for a flush while it was active is flushed here, also if you have
+    /// run a block or a flush since: what your user changed in its window is among what it told.
+    ///
     /// # Errors
     ///
     /// The error holds the controller and the processor, unchanged.
@@ -554,7 +561,10 @@ impl Controller {
                 // The next activation reads the tail.
                 let notices_lost = inner.notices_lost + inner.notices.param_clears.losses();
                 // An inactive plugin's flush is the layer's to run, not the app's to answer.
-                let flush = std::mem::take(&mut inner.notices.flush);
+                // One it asked for, whether or not a take has told the app and whatever has run
+                // since.
+                let flush = inner.is_flush_asked;
+                inner.notices.flush = false;
                 let mut notices = inner.notices.notices(None);
                 notices.extend(inner.edits);
                 let queued = inner.reporting.into_due(notices, reading);
@@ -589,6 +599,10 @@ impl Controller {
                     }
                     deactivated.plugin.carried.raised.merge(raised);
                     deactivated.plugin.carried.drop_edited(&edits);
+                    // The app's list too: setting these again is to do no harm.
+                    deactivated
+                        .pending
+                        .clone_from(&deactivated.plugin.carried.pending);
                     let flushed = edits.notices.into_iter().map(Report::Notice);
                     deactivated.plugin.carried.queued.extend(flushed);
                 }

@@ -413,6 +413,7 @@ impl Controller {
     /// Keeps `raised` for the take.
     fn keep(&mut self, raised: PendingNotices) {
         self.inner.is_value_sync_pending |= raised.values;
+        self.inner.is_flush_asked |= raised.flush;
         self.inner.notices.merge(raised);
     }
 

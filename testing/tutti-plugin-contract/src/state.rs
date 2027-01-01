@@ -95,6 +95,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
                 values_change_at_a_deactivation,
             ),
             (
+                "an_edit_in_a_deactivations_flush_replaces_what_was_left_pending",
+                edit_at_a_deactivation,
+            ),
+            (
                 "a_values_change_in_a_restores_flush_does_not_replace_its_pending_value",
                 flushed_values_change_in_a_restore,
             ),
@@ -1350,13 +1354,33 @@ fn values_change_at_a_deactivation(context: &CaseContext<'_>) {
     controller
         .set_track(&Default::default())
         .expect("set the track");
-    let mut plugin = controller
+    let deactivated = controller
         .deactivate(processor)
-        .unwrap_or_else(|e| panic!("deactivate: {e:?}"))
-        .plugin;
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    // Setting the pending values again is to do no harm.
+    assert_eq!(deactivated.pending, []);
+    let mut plugin = deactivated.plugin;
     assert_eq!(read(&mut plugin, id::GAIN), 0.25);
     assert_eq!(saved_pending(&mut plugin), []);
     plays(context, plugin, 0.25);
+}
+
+/// As [`values_change_at_a_deactivation`], with an edit of `Gain` in the flush, which replaces 0.75 alone.
+fn edit_at_a_deactivation(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = activate(context, load(context));
+    run(&mut processor);
+    let _ = controller.take_notices();
+    // Asks for a flush, and then the values the flush's edit comes after.
+    trigger_controller(&mut controller, 0, trigger::EDIT_AT_FLUSH, None);
+    set(&mut controller, id::GAIN, 0.75);
+    set(&mut controller, id::MODE, 0.5);
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_eq!(deactivated.pending, pairs(&[(id::MODE, 0.5)]));
+    let mut plugin = deactivated.plugin;
+    assert_eq!(saved_pending(&mut plugin), [(id::MODE, 0.5)]);
+    close(plugin);
 }
 
 fn flushed_values_change_in_a_restore(context: &CaseContext<'_>) {
