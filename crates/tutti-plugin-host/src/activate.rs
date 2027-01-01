@@ -96,13 +96,19 @@ impl Plugin {
         let notices_lost = plugin.carried.notices_lost;
         // Taken before anything is read, so what is raised from here on is not lost.
         plugin.take_in(false);
-        let mut notices = std::mem::take(&mut plugin.carried.raised).before_activation();
+        // Kept whole until the plugin is activated: a failed activation gives it back.
+        let mut raised = std::mem::take(&mut plugin.carried.raised);
+        let mut negotiated = PendingNotices::default();
         let ports = match plugin
             .fit(&setup)
-            .and_then(|ports| plugin.negotiate(ports, &setup, &mut notices))
+            .and_then(|ports| plugin.negotiate(ports, &setup, &mut negotiated))
         {
             Ok(ports) => ports,
-            Err(error) => return Err(Failed::new(plugin, error)),
+            Err(error) => {
+                raised.merge(negotiated);
+                plugin.carried.raised = raised;
+                return Err(Failed::new(plugin, error));
+            }
         };
         let edits = std::mem::take(&mut plugin.edits);
         let queued = std::mem::take(&mut plugin.carried.queued);
@@ -113,6 +119,7 @@ impl Plugin {
         ) {
             Ok(activated) => activated,
             Err(failed) => {
+                raised.merge(negotiated);
                 return Err(failed.map(|loaded| Plugin {
                     loaded,
                     instance,
@@ -121,7 +128,7 @@ impl Plugin {
                         notices_lost,
                         queued,
                         pending,
-                        raised: PendingNotices::default(),
+                        raised,
                     }),
                     resize,
                     menus,
@@ -129,6 +136,8 @@ impl Plugin {
                 }));
             }
         };
+        let mut notices = raised.before_activation();
+        notices.merge(negotiated);
         notices.merge(activated.raised);
         let mut controller = Controller::new(
             activated.controller,
@@ -142,6 +151,9 @@ impl Plugin {
             menus,
             queued,
         );
+        // What was read while the plugin was inactive is older than what it has raised since, and
+        // its notices come before those of the values given now.
+        controller.keep_edits(*edits);
         // What was left for the plugin, as if set now.
         for (id, value) in pending {
             // It was set before: one the plugin takes no longer is lost, and said so.
@@ -149,8 +161,6 @@ impl Plugin {
                 controller.refuse_kept(id);
             }
         }
-        // What was read while the plugin was inactive is older than what it has raised since.
-        controller.keep_edits(*edits);
         let (turn_table, blocks, progress) = controller.ordering();
         Ok((
             controller,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A failed activation keeps the notices the plugin had raised, for the next take. A value the
+  activation cannot give the plugin is reported after the edits made before it.
 - A values change a CLAP plugin reports during a flush the layer runs for it, at a take, a read or a
   deactivation, is taken in with that flush. Before, the first read still answered the value left
   pending, and after a restore the next one dropped the restored pending value.
