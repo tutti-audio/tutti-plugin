@@ -206,10 +206,23 @@ impl Knobs {
 
     /// Forgets that a knob was turned where the instance has its value already, as `had` says.
     pub(crate) fn forget_writes_of(&mut self, had: &[(ParamId, Normalized)]) {
-        let Knobs { ids, writes, .. } = self;
+        // A take like any other: what was set since the last state stays newer than it.
+        self.takes += 1;
+        let Knobs {
+            ids,
+            writes,
+            takes,
+            taken_at,
+            ..
+        } = self;
         writes.drain(|at, value| {
-            had.iter()
-                .any(|&(id, has)| id == ids[at] && has.get() == value)
+            let is_had = had
+                .iter()
+                .any(|&(id, has)| id == ids[at] && has.get() == value);
+            if is_had {
+                taken_at[at] = *takes;
+            }
+            is_had
         });
     }
 

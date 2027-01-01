@@ -533,6 +533,32 @@ pub(crate) fn a_restore_goes_over_a_driven_knob_turned_before_it() {
     assert_eq!(knob_value(&slot, spec::id::GAIN), 0.25);
 }
 
+/// A knob turned before an install is still newer than the state saved before it, for the next
+/// instance after that one.
+pub(crate) fn a_knob_turned_before_an_install_outlasts_the_next_one() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let first = server();
+    let mut original = PluginSlot::<Served>::new(setup.clone());
+    install(&mut original, in_server(&first, &files, Format::Clap));
+    knob(&original, spec::id::GAIN, 0.25);
+    let mut slot = PluginSlot::<Served>::from_saved(original.to_saved(), setup);
+    knob(&slot, spec::id::GAIN, 0.75);
+    install(&mut slot, in_server(&first, &files, Format::Clap));
+    first.kill();
+    let start = Instant::now();
+    while !go_on(&mut slot)
+        .iter()
+        .any(|event| matches!(event, SlotEvent::Ended(_)))
+    {
+        assert!(start.elapsed() < LIMIT, "the end was not said");
+    }
+    let second = server();
+    install(&mut slot, in_server(&second, &files, Format::Clap));
+    assert_eq!(knob_value(&slot, spec::id::GAIN), 0.75);
+    assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.75);
+}
+
 pub(crate) fn the_crate_example_survives_a_crash() {
     let files = PluginFiles::new();
     let mut app = app::App::new(server_path(), source(&files, Format::Clap)).expect("starts");

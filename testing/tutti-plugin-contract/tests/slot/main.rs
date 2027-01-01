@@ -825,6 +825,10 @@ fn main() {
     );
 
     trial(
+        "clap::server::a_knob_turned_before_an_install_outlasts_the_next_one",
+        Box::new(turns::a_knob_turned_before_an_install_outlasts_the_next_one),
+    );
+    trial(
         "server::the_crate_example_survives_a_crash",
         Box::new(turns::the_crate_example_survives_a_crash),
     );
