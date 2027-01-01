@@ -626,20 +626,27 @@ fn a_value_written_from_another_thread_during_a_restore_stays() {
 /// The app writes 0.875 while the plugin's user has turned the knob, which the server hears of
 /// after the app's write was made: before it has the value. The app is not told the older edit, and
 /// both sides end with the app's.
+///
+/// The server is held inside the call that makes the edit until the write is made. An edit it said
+/// sooner would be in the app's stream before the write, ahead of the write's mark.
 #[test]
 fn an_edit_that_crossed_a_value_is_not_told() {
     let plugin_files = PluginFiles::new();
+    let gate = Gate::install(Format::Vst3, &plugin_files, "load");
     let (_server, mut active) = active(Format::Vst3, &plugin_files);
     while active.reports.try_next().is_some() {}
 
     // The plugin's user turns the knob to 0.125 in a call the server is still making.
+    gate.shut();
     let turned = active
         .controller
         .restore(&telling(EDIT_LONE), StatePurpose::Project);
+    gate.wait_for_the_plugin();
     let given = active
         .controller
         .set_all(&[(GAIN, value(0.875))])
         .expect("set");
+    gate.open();
     get(turned);
     active.wait_for_the_controller();
     active.flush();
@@ -1124,7 +1131,7 @@ fn the_values_of_a_restored_state_wait_for_the_plugin() {
     }
 }
 
-/// The plugin kept inside its blocks while the gate file of the test plugin is there.
+/// The plugin kept inside one of its calls while the gate file of the test plugin is there.
 struct Gate(std::ffi::OsString, &'static str);
 
 impl Gate {
