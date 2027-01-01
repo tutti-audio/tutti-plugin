@@ -143,6 +143,7 @@ fn a_gesture_of_a_late_answer_is_known() {
         failure: None,
         status: None,
         settled: true,
+        mark: 0,
         counts: ProcessorCounts::default(),
         lost: Losses::ZERO,
     };
@@ -202,6 +203,7 @@ fn late_sysex_messages_come_with_the_next_block_or_are_counted() {
             failure: None,
             status: None,
             settled: true,
+            mark: 0,
             counts: ProcessorCounts::default(),
             lost: Losses::ZERO,
         }
@@ -305,6 +307,7 @@ fn a_spinning_wait_takes_an_answer_and_ends_at_its_deadline() {
             failure: None,
             status: None,
             settled: true,
+            mark: 0,
             counts: ProcessorCounts::default(),
             lost: Losses::ZERO,
         };
@@ -410,6 +413,7 @@ fn a_note_of_a_late_block_from_before_a_reset_does_not_come_after_it() {
             failure: None,
             status: None,
             settled: true,
+            mark: 0,
             counts: ProcessorCounts::default(),
             lost: Losses::ZERO,
         }

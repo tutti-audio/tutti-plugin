@@ -15,7 +15,8 @@ use tutti_plugin_client::tutti_plugin_types::{
 use tutti_plugin_client::tutti_plugin_types::{Layout, Setup};
 use tutti_plugin_client::tutti_units::{Losses, Normalized, SampleRate, Samples};
 use tutti_plugin_client::{
-    Controller, ErrorKind, Notice, Output, Processor, Report, Reports, StatePurpose, ValueMark,
+    Controller, ErrorKind, Notice, Output, Processor, Report, Reports, Server, StatePurpose,
+    Timeouts, ValueMark,
 };
 use tutti_plugin_db::Format;
 use tutti_shared_plugin::transcript;
@@ -60,7 +61,16 @@ fn activate_in_mode(
     capacity: Capacity,
     mode: ProcessMode,
 ) -> (tutti_plugin_client::Server, Active) {
-    let server = server();
+    activate_on(server(), format, plugin_files, capacity, mode)
+}
+
+fn activate_on(
+    server: tutti_plugin_client::Server,
+    format: Format,
+    plugin_files: &PluginFiles,
+    capacity: Capacity,
+    mode: ProcessMode,
+) -> (tutti_plugin_client::Server, Active) {
     let (mut plugin, reports) = reported(&server, &plugin_files.shared(format), &host());
     let ports = get(plugin.ports());
     let setup = Setup::new(
@@ -297,8 +307,13 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
         // A flush carries a mark as a block does.
         let given = active.controller.value_mark().expect("a mark");
         active.wait_for_the_controller();
+        while let Some(report) = active.reports.try_next() {
+            assert!(!is_reached(&report, given), "{format}: no flush since");
+        }
+        assert!(active.processor.value_mark() < Some(given), "{format}");
         active.flush();
         active.until_reached(given);
+        assert!(active.processor.value_mark() >= Some(given), "{format}");
     }
 }
 
@@ -409,9 +424,11 @@ fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
             while let Some(report) = active.reports.try_next() {
                 assert!(!is_reached(&report), "{format}: values still wait");
             }
+            assert!(active.processor.value_mark() < Some(given), "{format}");
         }
         active.flush();
         active.until_reached(given);
+        assert!(active.processor.value_mark() >= Some(given), "{format}");
     }
 }
 
@@ -1180,6 +1197,90 @@ fn an_offline_block_fails_while_the_controller_does_not_take_a_value() {
     assert!(active.runs(false), "once the controller has taken it");
     active.until_reached(given);
     assert_eq!(active.processors(TONE), 0.75);
+}
+
+/// What an offline block waits for the controller is not time the plugin takes: a server whose
+/// limit on a block is shorter than the wait is not ended.
+#[test]
+fn an_offline_blocks_wait_for_the_controller_is_not_timed_as_the_plugins() {
+    for is_flush in [false, true] {
+        let plugin_files = PluginFiles::new();
+        let gate = Gate::install(Format::Vst3, &plugin_files, "set");
+        let timeouts = Timeouts::new()
+            .with_spawn(LIMIT)
+            .with_block(Duration::from_secs(1));
+        let server = Server::spawn(SERVER, timeouts)
+            .wait()
+            .expect("the server starts");
+        let (_server, mut active) = activate_on(
+            server,
+            Format::Vst3,
+            &plugin_files,
+            Capacity::default(),
+            ProcessMode::Offline,
+        );
+        assert!(active.runs(is_flush), "a block with nothing set");
+        gate.shut();
+        let _ = active.controller.set(TONE, value(0.75)).expect("set");
+        gate.wait_for_the_plugin();
+        // Longer than the limit on a block, shorter than a block waits for a value.
+        let opens = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(2500));
+            gate.open();
+        });
+        active.run(is_flush).expect("the value came in time");
+        opens.join().expect("opened");
+        assert_eq!(active.processors(TONE), 0.75, "the server is there");
+    }
+}
+
+/// A block or flush that the plugin ran without a value does not say that it carried it: one that
+/// did not wait, and an offline one that gave up.
+#[test]
+fn a_block_does_not_carry_the_mark_of_a_value_the_controller_has_not_taken() {
+    for mode in [ProcessMode::Realtime, ProcessMode::Offline] {
+        let plugin_files = PluginFiles::new();
+        let gate = Gate::install(Format::Vst3, &plugin_files, "set");
+        let (_server, mut active) =
+            activate_in_mode(Format::Vst3, &plugin_files, Capacity::default(), mode);
+        assert!(active.runs(false), "a block with nothing set");
+        gate.shut();
+        let given = active.controller.set(TONE, value(0.75)).expect("set");
+        gate.wait_for_the_plugin();
+        for is_flush in [true, false] {
+            assert_eq!(active.runs(is_flush), mode == ProcessMode::Realtime);
+            let carried = active.processor.value_mark();
+            assert!(carried < Some(given), "{mode:?}: {carried:?}, {given:?}");
+        }
+        gate.open();
+        active.wait_for_the_controller();
+        assert!(active.runs(true), "once the controller has taken it");
+        assert!(active.processor.value_mark() >= Some(given), "{mode:?}");
+        active.until_reached(given);
+    }
+}
+
+/// A change pushed to a block after a value was set, and before the controller took that one, is
+/// the newer: the value does not replace it when it arrives.
+#[test]
+fn a_push_made_before_the_controller_took_a_value_stands_over_it() {
+    let plugin_files = PluginFiles::new();
+    let gate = Gate::install(Format::Vst3, &plugin_files, "set");
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    active.push_and_run(None);
+    gate.shut();
+    // The controller is busy with this one, so the next waits behind it.
+    let _ = active.controller.set(TONE, value(0.75)).expect("set");
+    gate.wait_for_the_plugin();
+    let given = active.controller.set(GAIN, value(0.25)).expect("set");
+    active.push_and_run(Some((GAIN, value(0.75))));
+    gate.open();
+    active.wait_for_the_controller();
+    active.flush();
+    active.until_reached(given);
+    assert_eq!(active.processors(GAIN), 0.75);
+    assert_eq!(get(active.controller.value(GAIN)), value(0.75));
+    assert_eq!(active.controller.pending(), []);
 }
 
 /// A pushed change is pending, and saved as such, from the send of its block until the plugin has

@@ -463,8 +463,15 @@ impl Controller {
     /// processing with the first block or flush you send after the controller has taken it. That
     /// takes a round trip to the server, so a block or flush sent right after this call does not
     /// have it, and it is longer while the plugin is busy on that thread, as when it opens its
-    /// window. When you are not processing, flush until
-    /// [`has_pending_values`](crate::Processor::has_pending_values) is `false`.
+    /// window. When you are not processing, [flush](crate::Processor::flush) and receive, and
+    /// flush again until [`Report::ValuesTaken`](crate::Report::ValuesTaken) has a mark at least as
+    /// great as this call's. Wait between flushes, for the reports' stream: an Audio Unit takes no
+    /// value from a flush, so for one no flush ends the wait.
+    ///
+    /// While the controller is busy, up to 1,024 values wait for it in order, and one it refuses
+    /// then leaves its parameter on the one given before it. Past that only the latest of each
+    /// parameter is kept, and if that one is refused the parameter keeps what the plugin had before
+    /// all of them.
     ///
     /// An [offline](crate::ProcessMode::Offline) block waits instead, so it has every value you set
     /// before it, or fails after 5 seconds: see

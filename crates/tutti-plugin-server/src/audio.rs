@@ -44,7 +44,8 @@ pub(crate) struct AudioSignals {
     is_stopped: AtomicBool,
     /// The mark of the last values that have arrived in a request.
     received_mark: AtomicU64,
-    /// The mark of the last values the processor has given the plugin, all that wait in it included.
+    /// The mark of the last values the processor has given the plugin, all that wait in it
+    /// included.
     reached_mark: AtomicU64,
     /// The mark of the last values the main thread has given the processor, for a VST 3 plugin,
     /// whose blocks bring none; `u64::MAX` for another.
@@ -115,6 +116,18 @@ impl AudioSignals {
 
     pub(crate) fn reached_mark(&self) -> u64 {
         self.reached_mark.load(Ordering::Acquire)
+    }
+
+    /// The plugin's time in a block counts from now.
+    pub(crate) fn start_block_time(&self) {
+        let began = u64::try_from(self.created_at.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.block_start_nanos
+            .store(began.max(1), Ordering::Release);
+    }
+
+    /// No time in a block counts.
+    pub(crate) fn stop_block_time(&self) {
+        self.block_start_nanos.store(0, Ordering::Release);
     }
 
     /// How long the audio thread has been in the block it is in, if it is in one.
@@ -241,7 +254,8 @@ struct BlockRunner<F: Float> {
 }
 
 /// How long an offline block waits for the main thread to have given what was set before it, before
-/// it fails: less than the client's limit on a block, more than a restore's wait for one.
+/// it fails: more than a restore's wait for one. It is not counted in the client's limit on a
+/// block.
 const GIVEN_VALUES_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl<F: Float> BlockRunner<F> {
@@ -308,10 +322,7 @@ fn run_audio_thread<F: SampleWidth>(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         signal.is_in_block.store(true, Ordering::SeqCst);
-        let began = u64::try_from(signal.created_at.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        signal
-            .block_start_nanos
-            .store(began.max(1), Ordering::Release);
+        signal.start_block_time();
         if let Some(membership) = &mut membership {
             membership.update();
         }
@@ -337,7 +348,7 @@ fn run_audio_thread<F: SampleWidth>(
                 < answer.reached;
             wake || has_arrived_further || has_reached_further
         });
-        signal.block_start_nanos.store(0, Ordering::Release);
+        signal.stop_block_time();
         signal.is_in_block.store(false, Ordering::SeqCst);
         // What a plugin raises itself runs its wake, in the block or later. A block with new values
         // wakes too, for their mark: an atomic alone while the main loop has a wake to take, else
@@ -426,10 +437,18 @@ impl<F: Float> BlockRunner<F> {
             Ok((frames, status)) => (frames, status, None),
             Err(failed) => (0, None, Some(failed)),
         };
+        // While a value waits for room, or a block failed with it, the plugin does not have all
+        // that the mark stands for. A later request carries a mark at least as great.
+        let reached = if self.processor.has_pending_values() {
+            0
+        } else {
+            mark
+        };
         let head = Head {
             failure: failed.as_ref().map(BlockFailure::reply),
             status,
             settled: !self.processor.has_pending_values(),
+            mark: reached,
             counts: self.processor.counts(),
             lost: self.out.losses(),
         };
@@ -452,13 +471,7 @@ impl<F: Float> BlockRunner<F> {
             frames,
             has_gesture,
             received: mark,
-            // While a value waits for room, or a block failed with it, the plugin does not have
-            // all that the mark stands for. A later request carries a mark at least as great.
-            reached: if self.processor.has_pending_values() {
-                0
-            } else {
-                mark
-            },
+            reached,
         }
     }
 
@@ -499,9 +512,18 @@ impl<F: Float> BlockRunner<F> {
             Some(signal) => signal.given_mark.load(Ordering::Acquire),
             None => u64::MAX,
         };
-        let start = Instant::now();
-        while *is_offline && given(signal) < header.mark && start.elapsed() < GIVEN_VALUES_TIMEOUT {
-            thread::sleep(Duration::from_micros(50));
+        if *is_offline && given(signal) < header.mark {
+            // The wait for the controller is not time the plugin takes, which the client limits.
+            if let Some(signal) = signal {
+                signal.stop_block_time();
+            }
+            let start = Instant::now();
+            while given(signal) < header.mark && start.elapsed() < GIVEN_VALUES_TIMEOUT {
+                thread::sleep(Duration::from_micros(50));
+            }
+            if let Some(signal) = signal {
+                signal.start_block_time();
+            }
         }
         let given_mark = given(signal);
         *mark = header.mark.min(given_mark);
