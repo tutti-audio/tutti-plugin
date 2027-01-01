@@ -191,10 +191,10 @@ impl Knobs {
         self.on_way.fill(false);
     }
 
-    /// Marks what a block took and did not send as turned again.
+    /// Marks what a block took and did not send as turned again. It is on its way no more.
     pub(crate) fn turn_unsent_again(&mut self) {
-        for (at, &is_on_way) in self.on_way.iter().enumerate() {
-            if is_on_way {
+        for (at, is_on_way) in self.on_way.iter_mut().enumerate() {
+            if std::mem::take(is_on_way) {
                 self.writes.resend(at);
             }
         }

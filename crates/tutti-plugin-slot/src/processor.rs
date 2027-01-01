@@ -191,6 +191,9 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         let mut has_knobs = false;
         let mut has_values_on_way = false;
         if let Ok(mut knobs) = knobs.try_lock() {
+            // What an earlier block dropped is turned again by this take: the control side is not
+            // to do that to what this one has.
+            slot.flags.take_value_dropped();
             has_values_on_way = push_knobs::<P, F>(&mut knobs, &mut now.processor);
             if has_values_on_way {
                 slot.flags.set_value_on_way();

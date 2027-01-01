@@ -417,11 +417,19 @@ pub(crate) fn a_restore_goes_over_what_a_block_has<P: Instance>(
     let mut processor = levelled(&mut slot, &mut load);
     let saved = saved_at(&mut slot, &mut processor, layout, 0.75);
 
-    knob(&slot, spec::id::GAIN, 0.25);
-    drop(processor.try_begin().expect("a plugin"));
-    let call = slot.restore(&saved).expect("asked");
-    slot.wait(call).expect("restored");
-    is_at(&mut slot, &mut processor, layout, 0.75);
+    // Whether or not the control side has given the dropped value since.
+    for is_given_since in [false, true] {
+        knob(&slot, spec::id::GAIN, 0.25);
+        drop(processor.try_begin().expect("a plugin"));
+        if is_given_since {
+            go_on(&mut slot);
+        }
+        let call = slot.restore(&saved).expect("asked");
+        // A block before the slot has read what the restore left.
+        sound(&mut processor, layout);
+        slot.wait(call).expect("restored");
+        is_at(&mut slot, &mut processor, layout, 0.75);
+    }
 
     for then in [Then::Play, Then::Drop] {
         for is_turned_after in [false, true] {
