@@ -276,3 +276,21 @@ fn a_pushed_value_is_pending_until_the_plugin_has_it() {
     waiting.take_back_pushed(failed);
     assert_eq!(values.lock_table().pending(), []);
 }
+
+/// Of the values a deactivation tells the server for a format whose `set` tells it, only those a
+/// block was sent with are listed: the server may not have run the block, and has the others.
+#[test]
+fn only_a_pushed_value_is_told_with_the_end_of_a_vst3_activation() {
+    let (set, pushed) = (ParamId::new(1), ParamId::new(2));
+    let (values, mut waiting, turn_table) = ends(vec![(set, None), (pushed, None)]);
+    values.store(set, value(0.25)).expect("a value");
+    let turn = values.draw();
+    waiting.mark_pushed(pushed, value(0.5), turn);
+    assert_eq!(
+        values.lock_table().pushed_with_turns(),
+        [(pushed, value(0.5), turn)]
+    );
+    // One the plugin has since is not told.
+    turn_table.advance(1, turn);
+    assert_eq!(values.lock_table().pushed_with_turns(), []);
+}

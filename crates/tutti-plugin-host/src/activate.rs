@@ -95,7 +95,8 @@ impl Plugin {
         let identity = Rc::clone(&plugin.identity);
         let notices_lost = plugin.carried.notices_lost;
         // Taken before anything is read, so what is raised from here on is not lost.
-        let mut notices = plugin.take_raised().before_activation();
+        plugin.take_in(false);
+        let mut notices = std::mem::take(&mut plugin.carried.raised).before_activation();
         let ports = match plugin
             .fit(&setup)
             .and_then(|ports| plugin.negotiate(ports, &setup, &mut notices))
@@ -105,6 +106,7 @@ impl Plugin {
         };
         let edits = std::mem::take(&mut plugin.edits);
         let queued = std::mem::take(&mut plugin.carried.queued);
+        let pending = std::mem::take(&mut plugin.carried.pending);
         let activated = match each_format!(
             plugin.loaded,
             Loaded(plugin) => FormatPlugin::activate::<F>(plugin, &ports, &setup)
@@ -118,6 +120,8 @@ impl Plugin {
                     carried: Box::new(Carried {
                         notices_lost,
                         queued,
+                        pending,
+                        raised: PendingNotices::default(),
                     }),
                     resize,
                     menus,
@@ -138,6 +142,13 @@ impl Plugin {
             menus,
             queued,
         );
+        // What was left for the plugin, as if set now.
+        for (id, value) in pending {
+            // It was set before: one the plugin takes no longer is lost, and said so.
+            if controller.set(id, value).is_err() {
+                controller.refuse_kept(id);
+            }
+        }
         // What was read while the plugin was inactive is older than what it has raised since.
         controller.keep_edits(*edits);
         let (turn_table, blocks, progress) = controller.ordering();

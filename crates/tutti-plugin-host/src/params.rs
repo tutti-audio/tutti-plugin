@@ -453,10 +453,15 @@ impl Controller {
 /// Refuses a value for a read-only parameter.
 fn read_only(call: &str, param: &Param) -> Result<(), Error> {
     if param.flags.contains(ParamFlags::READ_ONLY) {
-        return Err(Error::new(
-            ErrorKind::Refused,
-            format!("{call}: parameter {} is read-only", param.id.get()),
-        ));
+        return Err(read_only_error(call, param.id));
     }
     Ok(())
+}
+
+/// The error of `call` on a parameter that only reads.
+pub(crate) fn read_only_error(call: &str, id: ParamId) -> Error {
+    Error::new(
+        ErrorKind::Refused,
+        format!("{call}: parameter {} is read-only", id.get()),
+    )
 }

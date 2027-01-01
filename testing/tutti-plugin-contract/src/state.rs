@@ -52,6 +52,44 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("a_deactivation_returns_the_pending_values", deactivated),
         ("the_plugin_is_told_what_a_state_is_for", told_the_purpose),
     ];
+    if format != Format::Au {
+        list.extend([
+            (
+                "a_values_change_of_an_inactive_plugin_is_read_at_once",
+                inactive_values_change as Case,
+            ),
+            (
+                "an_edit_a_restore_brings_does_not_replace_its_pending_value",
+                edit_in_a_restore,
+            ),
+            (
+                "a_flushed_edit_a_restore_brings_does_not_replace_its_pending_value",
+                flushed_edit_in_a_restore,
+            ),
+            (
+                "an_edit_of_an_inactive_plugin_replaces_what_was_left_pending",
+                inactive_edit,
+            ),
+            (
+                "a_refused_activation_keeps_the_pending_values",
+                pending_over_a_refused_activation,
+            ),
+            (
+                "a_restore_replaces_the_pending_values_of_an_inactive_plugin",
+                pending_replaced_by_a_restore,
+            ),
+            (
+                "an_inactive_restore_returns_the_pending_values_it_does_not_keep",
+                pending_not_kept,
+            ),
+        ]);
+    }
+    if format == Format::Vst3 {
+        list.push((
+            "a_kept_value_the_plugin_refuses_at_the_activation_is_reported",
+            kept_value_refused,
+        ));
+    }
     if format == Format::Au {
         // Apple's interface has no dirty state and no refusal of a load, and in process no value of the controller's
         // waits for a block: a server adds those cases.
@@ -1203,5 +1241,171 @@ fn change_not_told_over(context: &CaseContext<'_>) {
         }]
     );
     assert_value(&mut controller, id::GAIN, 0.25);
+    end(controller, processor);
+}
+
+fn read(plugin: &mut Plugin, param: u32) -> f64 {
+    plugin
+        .value(ParamId::new(param))
+        .unwrap_or_else(|e| panic!("value {param}: {e}"))
+        .get()
+}
+
+fn saved_pending(plugin: &mut Plugin) -> Vec<(u32, f64)> {
+    let state = plugin.save(StatePurpose::Project).expect("save");
+    state
+        .pending
+        .iter()
+        .map(|(id, value)| (id.get(), value.get()))
+        .collect()
+}
+
+/// `Gain` set to 0.75 and left pending, in a plugin that has taken `script`.
+fn left_by_a_script(context: &CaseContext<'_>, script: u8) -> Plugin {
+    let mut plugin = load(context);
+    plugin
+        .restore(&triggered(context.format, script), StatePurpose::Project)
+        .expect("restore");
+    let (mut controller, mut processor) = activate(context, plugin);
+    run(&mut processor);
+    let _ = controller.take_notices();
+    set(&mut controller, id::GAIN, 0.75);
+    controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"))
+        .plugin
+}
+
+/// Activates `plugin`, runs a block, and asserts that `Gain` is `expected` with nothing pending.
+fn plays(context: &CaseContext<'_>, plugin: Plugin, expected: f64) {
+    let (mut controller, mut processor) = activate(context, plugin);
+    controller.wait_for_the_controller();
+    run(&mut processor);
+    assert_value(&mut controller, id::GAIN, expected);
+    let state = controller.save(StatePurpose::Project).expect("save");
+    assert_eq!(state.pending, []);
+    end(controller, processor);
+}
+
+/// The plugin sets `Gain` to 0.25 itself and says its values changed, after 0.75 was left pending:
+/// every read has 0.25 from then on, with no take before it.
+fn inactive_values_change(context: &CaseContext<'_>) {
+    let mut plugin = left_by_a_script(context, trigger::VALUES_AT_TRACK);
+    plugin
+        .set_track(&Default::default())
+        .expect("set the track");
+    assert_eq!(read(&mut plugin, id::GAIN), 0.25);
+    assert_eq!(saved_pending(&mut plugin), []);
+    let _ = plugin.take_notices();
+    assert_eq!(read(&mut plugin, id::GAIN), 0.25);
+    plays(context, plugin, 0.25);
+}
+
+/// A restored state with `Gain` pending at 0.875, whose load makes the plugin edit `Gain`: the
+/// pending value is the newer, in an active plugin and in an inactive one.
+fn restore_over_the_loads_edit(context: &CaseContext<'_>, script: u8) {
+    let mut state = triggered(context.format, script);
+    state.pending = pairs(&[(id::GAIN, 0.875)]);
+    let mut plugin = load(context);
+    let refused = plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("restore");
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(read(&mut plugin, id::GAIN), 0.875);
+    assert_eq!(saved_pending(&mut plugin), [(id::GAIN, 0.875)]);
+    let _ = plugin.take_notices();
+    assert_eq!(read(&mut plugin, id::GAIN), 0.875);
+    plays(context, plugin, 0.875);
+}
+
+fn edit_in_a_restore(context: &CaseContext<'_>) {
+    restore_over_the_loads_edit(context, trigger::EDIT_LONE);
+}
+
+fn flushed_edit_in_a_restore(context: &CaseContext<'_>) {
+    restore_over_the_loads_edit(context, trigger::EDIT_AT_FLUSH);
+}
+
+/// The plugin's user turns `Gain` to 0.125 after 0.75 was left pending.
+fn inactive_edit(context: &CaseContext<'_>) {
+    let mut plugin = left_by_a_script(context, trigger::EDIT_AT_TRACK);
+    plugin
+        .set_track(&Default::default())
+        .expect("set the track");
+    // VST 3: the test plugin edits from a thread of its own, 20 ms after.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(read(&mut plugin, id::GAIN), 0.125);
+    assert_eq!(saved_pending(&mut plugin), []);
+    plays(context, plugin, 0.125);
+}
+
+fn pending_over_a_refused_activation(context: &CaseContext<'_>) {
+    let mut state = State::new(bytes(
+        context.format,
+        blob(script::REFUSE_ACTIVATE, STATE_VALUES),
+    ));
+    state.pending = pairs(&[(id::GAIN, 0.25)]);
+    let mut plugin = load(context);
+    plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("restore");
+    let failed = plugin
+        .activate::<f32>(setup(layout(context, false)))
+        .expect_err("the script refuses the activation");
+    let (mut plugin, _) = failed.into_parts();
+    assert_eq!(read(&mut plugin, id::GAIN), 0.25);
+    assert_eq!(saved_pending(&mut plugin), [(id::GAIN, 0.25)]);
+    close(plugin);
+}
+
+fn pending_replaced_by_a_restore(context: &CaseContext<'_>) {
+    let mut plugin = left_by_a_script(context, 0);
+    let mut state = triggered(context.format, 0);
+    state.pending = pairs(&[(id::MODE, 0.5)]);
+    plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("restore");
+    assert_eq!(saved_pending(&mut plugin), [(id::MODE, 0.5)]);
+    close(plugin);
+}
+
+fn pending_not_kept(context: &CaseContext<'_>) {
+    const ABSENT: u32 = 999;
+    let mut state = triggered(context.format, 0);
+    state.pending = pairs(&[(id::METER, 0.5), (ABSENT, 0.5), (id::GAIN, 0.25)]);
+    let mut plugin = load(context);
+    let refused: Vec<_> = plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("restore")
+        .iter()
+        .map(|(id, error)| (id.get(), error.kind()))
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            (id::METER, ErrorKind::Refused),
+            (ABSENT, ErrorKind::NotFound)
+        ]
+    );
+    assert_eq!(saved_pending(&mut plugin), [(id::GAIN, 0.25)]);
+    close(plugin);
+}
+
+/// The controller takes no `Gain` above 0.5, which it says when the activation gives it the value.
+fn kept_value_refused(context: &CaseContext<'_>) {
+    let mut state = triggered(context.format, trigger::REFUSE_GAIN_SET);
+    state.pending = pairs(&[(id::GAIN, 0.75)]);
+    let mut plugin = load(context);
+    plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("restore");
+    let (mut controller, mut processor) = activate(context, plugin);
+    controller.wait_for_the_controller();
+    run(&mut processor);
+    let refusal = Notice::SetRefused {
+        id: ParamId::new(id::GAIN),
+    };
+    let notices = controller.take_notices();
+    assert!(notices.contains(&refusal), "{notices:?}");
     end(controller, processor);
 }

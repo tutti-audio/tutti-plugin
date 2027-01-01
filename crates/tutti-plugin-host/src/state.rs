@@ -1,10 +1,14 @@
 //! Saving and restoring a plugin's state, inactive and active.
 
+use std::collections::BTreeMap;
 use tutti_plugin_types::turn_table;
 use tutti_plugin_types::{EditKind, Notice};
-use tutti_plugin_types::{Error, ParamId, State, StatePurpose};
+use tutti_plugin_types::{Error, ParamFlags, ParamId, State, StatePurpose};
+use tutti_units::Normalized;
 
 use crate::format::{FormatPlugin, Loaded, each_format};
+use crate::param_sender::not_found;
+use crate::params::read_only_error;
 use crate::{Controller, Plugin};
 
 impl Plugin {
@@ -51,7 +55,10 @@ impl Plugin {
     /// - Audio Units: `fullStateForDocument` for a project and `fullState` for a preset, each a
     ///   property list. That of a preset is what an `.aupreset` file holds.
     pub fn save(&mut self, purpose: StatePurpose) -> Result<State, Error> {
-        each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::save_state(plugin, purpose))
+        self.take_in(false);
+        let mut state = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::save_state(plugin, purpose))?;
+        state.pending.clone_from(&self.carried.pending);
+        Ok(state)
     }
 
     /// Restores a state that was saved earlier. Say what the state is for, as for
@@ -64,9 +71,16 @@ impl Plugin {
     /// edits are still returned by the next [`take_notices`](Self::take_notices), or by the
     /// controller's first one after an activation, but the plugin is not given their values.
     ///
-    /// An inactive plugin cannot take the values in [`State::pending`]. If there are any, set them
-    /// after you activate the plugin, as in the example. [`Controller::restore`] does this for you
-    /// on an active plugin.
+    /// It also replaces the values an inactive plugin had left to be given: those of
+    /// [`State::pending`] are kept in their place, and the next activation gives them to the
+    /// plugin. [`value`](Self::value) answers them meanwhile. An edit the plugin makes while it
+    /// loads the state is reported by the next take and replaced by the pending value of that
+    /// parameter, if there is one. If the plugin reports after the load that it changed its values,
+    /// its own are the newer, and the pending ones are dropped.
+    ///
+    /// The values of [`State::pending`] for a parameter the plugin does not have, or one that
+    /// only reads, are not kept: they are returned, each with the error
+    /// [`Controller::set`](crate::Controller::set) has for it.
     ///
     /// # Errors
     ///
@@ -91,20 +105,54 @@ impl Plugin {
     ///     setup: Setup,
     /// ) -> Result<(Controller, Processor<f32>), Box<dyn std::error::Error>> {
     ///     plugin.restore(state, StatePurpose::Project)?;
-    ///     let (mut controller, processor) = plugin.activate::<f32>(setup)?;
-    ///     for &(id, value) in &state.pending {
-    ///         controller.set(id, value)?;
-    ///     }
-    ///     Ok((controller, processor))
+    ///     Ok(plugin.activate::<f32>(setup)?)
     /// }
     /// # let _ = restore_and_activate;
     /// ```
-    pub fn restore(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
+    pub fn restore(
+        &mut self,
+        state: &State,
+        purpose: StatePurpose,
+    ) -> Result<Vec<(ParamId, Error)>, Error> {
         // Checked first: a state that is refused here changes nothing.
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::check_state(plugin, state))?;
         self.replace_values(|loaded| {
             each_format!(loaded, Loaded(plugin) => FormatPlugin::load_state(plugin, state, purpose))
-        })
+        })?;
+        Ok(self.keep_pending(&state.pending))
+    }
+
+    /// Keeps the values of `pending` that the plugin can be set to, for the next activation, and
+    /// returns the others, each with the error a set of it would have.
+    fn keep_pending(&mut self, pending: &[(ParamId, Normalized)]) -> Vec<(ParamId, Error)> {
+        if pending.is_empty() {
+            return Vec::new();
+        }
+        let params = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::params(plugin));
+        let flags: BTreeMap<ParamId, ParamFlags> = params
+            .into_iter()
+            .flatten()
+            .map(|param| (param.id(), param.flags()))
+            .collect();
+        let mut kept = BTreeMap::new();
+        let mut refused = Vec::new();
+        for &(id, value) in pending {
+            match flags.get(&id) {
+                None => refused.push((id, not_found("set", id))),
+                Some(flags) if flags.contains(ParamFlags::READ_ONLY) => {
+                    refused.push((id, read_only_error("set", id)));
+                }
+                Some(_) => {
+                    kept.insert(id, value);
+                }
+            }
+        }
+        // An edit the plugin made while it loaded is replaced by the value the state has
+        // pending: its notice is the app's to read, its value is not the plugin's to be given.
+        self.edits.values.retain(|(id, _)| !kept.contains_key(id));
+        self.edits.taken.retain(|(id, _)| !kept.contains_key(id));
+        self.carried.pending = kept.into_iter().collect();
+        refused
     }
 }
 
@@ -157,8 +205,8 @@ impl Controller {
     /// [`Processor::process`](crate::Processor::process) and [`flush`](crate::Processor::flush)
     /// for none from before this call until it has returned. The next block then has the state and
     /// its values, as many as [`Capacity::param_changes`](crate::Capacity::param_changes) has room
-    /// for. Or deactivate, restore the inactive plugin, activate it again and set the values before
-    /// the first block, as [`Plugin::restore`] shows.
+    /// for. Or deactivate, restore the inactive plugin and activate it again, as
+    /// [`Plugin::restore`] shows.
     ///
     /// # Details
     ///

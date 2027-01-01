@@ -1251,7 +1251,15 @@ impl Controller {
             (!matches!(notice, Notice::TailChanged(_))).then(|| notice.clone())
         });
         let weak_connection = Arc::downgrade(&connection);
-        connection.ask_with_handles(id, Ask::Deactivate, Vec::new(), move |answer| {
+        // The server may never have had a value that goes with a block alone: every CLAP value,
+        // and for another format one pushed into a block. Every other value it has been told, and
+        // it knows better what has replaced one.
+        let pending = match self.identity.plugin_id.format() {
+            Format::Clap => self.values.lock_table().pending_with_turns(),
+            _ => self.values.lock_table().pushed_with_turns(),
+        };
+        let ask = Ask::Deactivate { pending };
+        connection.ask_with_handles(id, ask, Vec::new(), move |answer| {
             let Answer::Deactivated {
                 stop_error,
                 pending: mut theirs,

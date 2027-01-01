@@ -31,6 +31,11 @@ unsafe extern "C" fn changed(plugin: *const clap_plugin) {
         // SAFETY: the host passed at creation is live, and this is its main thread.
         unsafe { notices::tell(instance.host, trigger::VALUES) };
     }
+    if instance.core.trigger() == trigger::EDIT_AT_TRACK {
+        instance.core.ask_edit();
+        // SAFETY: as above.
+        unsafe { notices::tell(instance.host, trigger::FLUSH) };
+    }
 }
 
 /// Asks the host for the track and records what it answers. With `every_answer`, that there is none is recorded too.

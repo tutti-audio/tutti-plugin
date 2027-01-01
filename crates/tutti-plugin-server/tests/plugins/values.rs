@@ -882,8 +882,14 @@ fn an_edit_from_before_a_restore_does_not_return_at_activation() {
         let in_save: Vec<f64> = saved.pending.iter().map(|p| p.1.get()).collect();
         active.flush();
         let plugin_has = active.processors(GAIN);
-        // An inactive plugin takes no pending value, so one leaves what the state has.
-        let expected = if case.contains("failed") { 0.125 } else { 0.25 };
+        // An inactive plugin keeps the pending values of a state it restores.
+        let expected = if case.contains("failed") {
+            0.125
+        } else if case.contains("restore with pending .875") {
+            0.875
+        } else {
+            0.25
+        };
         assert_eq!(
             (shown, plugin_has),
             (expected, expected),

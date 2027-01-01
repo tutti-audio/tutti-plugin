@@ -195,10 +195,10 @@ impl Plugin {
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         crate::reply::drop_abandoned_entries();
-        let mut raised = self.take_raised();
-        // Those read before a load come first. A take returns the values as notices alone.
-        let mut edits = std::mem::take(&mut *self.edits);
-        edits.append(each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised)));
+        self.take_in(true);
+        let mut raised = std::mem::take(&mut self.carried.raised);
+        // A take returns the values as notices alone.
+        let edits = std::mem::take(&mut *self.edits);
         raised.editor |= edits.editor;
         self.carried.notices_lost += raised.param_clears.losses();
         if raised.editor_closed {
@@ -213,10 +213,10 @@ impl Plugin {
 
     /// Returns the next thing the plugin says, or `None` if there is nothing now. It never waits.
     ///
-    /// The stream is the one of [`Controller::try_next_report`](crate::Controller::try_next_report):
-    /// what you had not read at a deactivation is here, in order, with a reading asked for and not
-    /// yet given answered with what the plugin had at the end. The next activation goes on with
-    /// what you leave.
+    /// The stream is the one of
+    /// [`Controller::try_next_report`](crate::Controller::try_next_report): what you had not read
+    /// at a deactivation is here, in order, with a reading asked for and not yet given answered
+    /// with what the plugin had at the end. The next activation goes on with what you leave.
     ///
     /// # Examples
     ///
@@ -340,9 +340,9 @@ impl Controller {
     ///   asks to hide its editor is refused, because the window is yours.
     /// - When the plugin reports that its values changed, for example after loading a preset, its
     ///   values take effect at once: values you set before, on either half, that it has not taken
-    ///   are dropped. One you [set](Self::set) after the change stays. The [`Processor`](crate::Processor) is not told
-    ///   when the change happened, so a value set there after it and before this call, or before
-    ///   the next `set`, is dropped too.
+    ///   are dropped. One you [set](Self::set) after the change stays. The
+    ///   [`Processor`](crate::Processor) is not told when the change happened, so a value set there
+    ///   after it and before this call, or before the next `set`, is dropped too.
     ///
     /// # VST 3
     ///

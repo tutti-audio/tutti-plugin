@@ -16,6 +16,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             ("a_preset_is_loaded_and_the_plugin_says_so", loaded),
             ("a_preset_replaces_a_waiting_value", replaces),
             (
+                "a_preset_of_an_inactive_plugin_drops_what_was_left_pending",
+                an_inactive_load_drops_what_was_left_pending,
+            ),
+            (
                 "a_failed_preset_says_why_and_keeps_the_waiting_values",
                 failed,
             ),
@@ -52,6 +56,21 @@ fn loaded_notice(location: PresetLocation, key: Option<&str>) -> Notice {
         location,
         key: key.map(String::from),
     }
+}
+
+fn an_inactive_load_drops_what_was_left_pending(context: &CaseContext<'_>) {
+    let gain = tutti_plugin_types::ParamId::new(id::GAIN);
+    let (mut controller, processor) = start(context, 0);
+    controller.set(gain, n(0.25)).expect("a value");
+    let mut plugin = deactivate(controller, processor);
+    plugin.load_preset(file(), None).expect("loaded");
+    assert_eq!(plugin.value(gain).expect("a value"), n(preset::GAIN));
+    let (mut controller, mut processor) = plugin
+        .activate::<f32>(setup(layout(context, false)))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
+    run(&mut processor);
+    assert_eq!(controller.value(gain).expect("a value"), n(preset::GAIN));
+    end(controller, processor);
 }
 
 /// The plugin echoes the location and the key it is given, so the notice shows what reached it.

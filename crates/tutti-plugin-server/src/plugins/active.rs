@@ -40,6 +40,8 @@ pub(super) struct Active {
     pub(super) processor: Option<AnyProcessor>,
     /// The call that waits for the activation to end.
     pub(super) requested_end: Option<(u64, ActivationEnd)>,
+    /// The values the client asked the deactivation to keep.
+    pub(super) client_pending: Vec<(ParamId, Normalized, u64)>,
     /// The app dropped the controller.
     pub(super) is_abandoned: bool,
     /// The counts the client was last told.
@@ -179,6 +181,7 @@ pub(super) fn activate<F: SampleWidth>(
         thread: Some(thread),
         processor: None,
         requested_end: None,
+        client_pending: Vec::new(),
         is_abandoned: false,
         sent_counts: ControllerCounts::default(),
         takes_values_at_once,

@@ -82,7 +82,8 @@ pub fn read(reader: impl Read, class: &ClassUid) -> Result<State, Error> {
 ///
 /// Save the state [for a preset](crate::StatePurpose::Preset). It must have no
 /// [pending](State::pending) values, since a file has no place for them: after you set values of an
-/// active plugin, run a block or [`flush`](crate::Processor::flush) before you save.
+/// active plugin, run a block or [`flush`](crate::Processor::flush) before you save or deactivate.
+/// An inactive plugin saves what its last deactivation left pending.
 ///
 /// # Errors
 ///
