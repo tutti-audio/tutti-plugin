@@ -179,8 +179,9 @@ pub enum Notice {
     EditGroupEnd,
     /// The VST 3 plugin rejected a value you set, after `Controller::set` had already returned.
     /// A plugin in a server reports this for any value. In your own process `set` fails instead,
-    /// and this is reported for a value of `set_all`. The plugin keeps the value it had,
-    /// and the refused one is never heard.
+    /// and this is reported for a value of `set_all`. It is also reported, for any format, for a
+    /// value kept while the plugin was inactive that the activation could not give it. The plugin
+    /// keeps the value it had, and the refused one is never heard.
     SetRefused {
         /// The parameter.
         id: ParamId,

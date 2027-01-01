@@ -616,6 +616,11 @@ impl Controller {
 
 impl Controller {
     /// The table and the block count the processor shares with this controller.
+    /// Says that a value kept for the plugin while it was inactive was refused.
+    pub(crate) fn refuse_kept(&mut self, id: ParamId) {
+        self.inner.edits.push(Notice::SetRefused { id });
+    }
+
     pub(crate) fn ordering(&self) -> (TurnTable, Arc<Blocks>, Arc<ValueProgress>) {
         (
             self.inner.sender.turn_table().clone(),

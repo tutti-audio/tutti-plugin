@@ -46,8 +46,7 @@ pub(crate) struct Carried {
     /// The values the plugin has not taken, which the next activation gives it: those the last
     /// deactivation left, or those of a state restored since. In id order, each id once.
     pub(crate) pending: Vec<(ParamId, Normalized)>,
-    /// What the plugin raised while it restored a state with values to keep, for the next take:
-    /// its report that its values changed is of the load, and drops none of them.
+    /// What was [taken in](Plugin::take_in) from the plugin and the next take is to give.
     pub(crate) raised: PendingNotices,
 }
 
@@ -198,30 +197,46 @@ impl Plugin {
         })
     }
 
-    /// Runs `load`, which replaces the plugin's values. The edits made before it are read first:
-    /// their notices are kept for the next take, and their values are dropped unless the load
-    /// fails. What the plugin edits during the load stays with the plugin, and is newer.
+    /// Runs `load`, which replaces the plugin's values: those set or edited before it are
+    /// dropped, unless it fails, and their notices are kept for the next take. What the plugin
+    /// edits or reports during the load is taken in as part of it, before this returns, so that
+    /// what is set after this is newer.
     pub(crate) fn replace_values(
         &mut self,
         load: impl FnOnce(&mut Loaded) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.read_edits();
+        self.take_in(false);
         load(&mut self.loaded)?;
         self.carried.pending.clear();
         self.edits.values.clear();
         self.edits.taken.clear();
+        self.take_in(false);
         Ok(())
     }
 
-    /// Reads the edits the plugin's user has made, and keeps them for the next take. Raised
-    /// flags stay as they are.
-    pub(crate) fn read_edits(&mut self) {
-        // A take with nothing raised makes no call into the plugin and reads its edits alone.
+    /// Takes in what the plugin has reported since the last time: its user's edits, and the
+    /// flags it raised, for the next take.
+    ///
+    /// Everything that reads or replaces the values of an inactive plugin does this first, so
+    /// that the values left pending and what the plugin reported are in the order they happened:
+    /// an edit, or a report that the values changed, replaces what was pending then. A flush the
+    /// plugin asked for runs here, as its user's edits may come by one. Other work it asked to
+    /// have run on the main thread runs only `with_its_work`, which a take of the app's does.
+    pub(crate) fn take_in(&mut self, with_its_work: bool) {
+        let mut raised = self.take_raised();
+        let is_work_asked = std::mem::take(&mut raised.callback)
+            | std::mem::take(&mut self.carried.raised.callback);
+        raised.callback = is_work_asked && with_its_work;
         let edits = each_format!(&mut self.loaded, Loaded(plugin) => {
-            FormatPlugin::finish_take(plugin, &mut PendingNotices::default())
+            FormatPlugin::finish_take(plugin, &mut raised)
         });
+        raised.callback |= is_work_asked && !with_its_work;
+        if raised.values {
+            self.carried.pending.clear();
+        }
         self.carried.drop_edited(&edits);
         self.edits.append(edits);
+        self.carried.raised.merge(raised);
     }
 
     /// Returns the id of this instance.
@@ -231,18 +246,6 @@ impl Plugin {
     #[must_use]
     pub fn id(&self) -> InstanceId {
         self.instance
-    }
-
-    /// What the plugin has raised since the last take, with what was kept of a load. A report
-    /// that the plugin changed its values itself, since then, drops those left pending.
-    pub(crate) fn take_raised_since_load(&mut self) -> PendingNotices {
-        let new = self.take_raised();
-        if new.values {
-            self.carried.pending.clear();
-        }
-        let mut raised = std::mem::take(&mut self.carried.raised);
-        raised.merge(new);
-        raised
     }
 
     /// Closes the plugin and frees its resources.
@@ -285,7 +288,9 @@ impl Plugin {
 
     /// Returns the underlying CLAP plugin, or `None` if this is not a CLAP plugin.
     ///
-    /// Use it for features that only CLAP has.
+    /// Use it for features that only CLAP has. A value you set through it is replaced at the next
+    /// activation by a value kept for that parameter, if there is one: what the last deactivation
+    /// left, or [`State::pending`](crate::State::pending) of a state restored since.
     #[cfg(feature = "clap")]
     pub fn as_clap_mut(&mut self) -> Option<&mut tutti_clap::Plugin<tutti_clap::Inactive>> {
         each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut())
@@ -293,7 +298,9 @@ impl Plugin {
 
     /// Returns the underlying VST 3 plugin, or `None` if this is not a VST 3 plugin.
     ///
-    /// Use it for features that only VST 3 has.
+    /// Use it for features that only VST 3 has. A value you set through it is replaced at the next
+    /// activation by a value kept for that parameter, if there is one: what the last deactivation
+    /// left, or [`State::pending`](crate::State::pending) of a state restored since.
     #[cfg(feature = "vst3")]
     pub fn as_vst3_mut(&mut self) -> Option<&mut tutti_vst3::Plugin<tutti_vst3::Inactive>> {
         each_format!(&mut self.loaded, Loaded(plugin) => (plugin as &mut dyn Any).downcast_mut())
@@ -409,7 +416,7 @@ impl Plugin {
     ///
     /// See [`Controller::value`](crate::Controller::value) for an example.
     pub fn value(&mut self, id: ParamId) -> Result<Normalized, Error> {
-        self.read_edits();
+        self.take_in(false);
         if let Ok(at) = self
             .carried
             .pending

@@ -195,12 +195,10 @@ impl Plugin {
     #[must_use = "a take consumes the plugin's edits and restart requests: dropping it loses them"]
     pub fn take_notices(&mut self) -> Vec<Notice> {
         crate::reply::drop_abandoned_entries();
-        let mut raised = self.take_raised_since_load();
-        // Those read before a load come first. A take returns the values as notices alone.
-        let mut edits = std::mem::take(&mut *self.edits);
-        let new = each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised));
-        self.carried.drop_edited(&new);
-        edits.append(new);
+        self.take_in(true);
+        let mut raised = std::mem::take(&mut self.carried.raised);
+        // A take returns the values as notices alone.
+        let edits = std::mem::take(&mut *self.edits);
         raised.editor |= edits.editor;
         self.carried.notices_lost += raised.param_clears.losses();
         if raised.editor_closed {

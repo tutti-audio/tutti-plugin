@@ -8,6 +8,12 @@
   preset or a change in the plugin's window replaces them. Before, an app had to set them again
   after the activation, and a save of the inactive plugin lost them: a VST 3 state then had the
   value in its controller's part and not in its component's. Setting them again does no harm.
+- **Breaking:** `Plugin::restore` returns the values of `State::pending` it does not keep, for a
+  parameter the plugin does not have or one that only reads, each with why.
+- A kept value the activation cannot give the plugin is reported as `Notice::SetRefused`.
+- An edit the plugin makes while an inactive plugin loads a state no longer replaces that state's
+  pending value, and `value` and `save` of an inactive plugin have the values change the plugin
+  reported without a take before them.
 - An Audio Unit's edit that only repeats the value last set, outside a gesture, is not reported.
 - A VST 3 value that the controller refuses is not given to the plugin, in this process and in a
   server.

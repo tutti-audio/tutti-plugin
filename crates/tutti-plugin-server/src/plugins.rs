@@ -775,9 +775,9 @@ impl Plugins {
                     turns: Vec::new(),
                 })
             }
-            (State::Inactive(plugin), Ask::Restore(state, purpose, _)) => {
-                plugin.restore(&state, purpose).map(|()| Answer::Done)
-            }
+            (State::Inactive(plugin), Ask::Restore(state, purpose, _)) => plugin
+                .restore(&state, purpose)
+                .map(|refused| Answer::Replaced { refused }),
             (State::Inactive(plugin), Ask::SetTrack(track)) => {
                 plugin.set_track(&track).map(|()| Answer::Done)
             }

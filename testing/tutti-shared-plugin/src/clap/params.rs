@@ -165,6 +165,14 @@ unsafe extern "C" fn flush(
     let trigger = core.trigger();
     let is_asked = matches!(trigger, trigger::EDIT_AT_FLUSH | trigger::EDIT_THEN_VALUES);
     let asked = (events == 0 && is_asked).then_some(trigger);
+    // The edit asked for at the track is one value with no gesture, which the plugin has from
+    // here as its user's.
+    let asked = asked.or_else(|| {
+        (events == 0 && core.take_asked_edit()).then(|| {
+            core.set_normalized(spec::GAIN, 0.125);
+            trigger::EDIT_LONE
+        })
+    });
     if let Some(told) = core.arrived().or(asked) {
         // SAFETY: the output list is the host's, valid for this call.
         unsafe { emit_edits(out, told) };

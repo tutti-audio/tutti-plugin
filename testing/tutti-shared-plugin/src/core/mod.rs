@@ -99,6 +99,8 @@ struct Inner {
     keys: Keys,
     /// Whether the processor was given the `Script` parameter since the shell last asked.
     triggered: bool,
+    /// An edit waits for the flush the plugin asked for.
+    edit_asked: bool,
     /// The size of the object's fake editor.
     editor: (u32, u32),
     /// The handle of the window the editor holds.
@@ -189,6 +191,7 @@ impl Core {
                 },
                 keys: Keys::default(),
                 triggered: false,
+                edit_asked: false,
                 editor: editor::SIZE,
                 window: None,
                 timers: [None; 2],
@@ -278,6 +281,17 @@ impl Core {
     pub(crate) fn arrived(&self) -> Option<u8> {
         let triggered = std::mem::take(&mut self.lock().triggered);
         triggered.then(|| self.trigger())
+    }
+
+    /// Has the next flush of no events hand over an edit, as [`take_asked_edit`](Self::take_asked_edit)
+    /// says.
+    pub(crate) fn ask_edit(&self) {
+        self.lock().edit_asked = true;
+    }
+
+    /// Whether an edit waits for a flush, which is then this one.
+    pub(crate) fn take_asked_edit(&self) -> bool {
+        std::mem::take(&mut self.lock().edit_asked)
     }
 
     /// The plain value of a parameter, or `None` for an id the plugin does not declare.

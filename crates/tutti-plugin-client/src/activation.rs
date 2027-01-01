@@ -1251,11 +1251,12 @@ impl Controller {
             (!matches!(notice, Notice::TailChanged(_))).then(|| notice.clone())
         });
         let weak_connection = Arc::downgrade(&connection);
-        // A CLAP value goes to the server with a block alone, so the server may never have had
-        // it. Every other value it has been told, and it knows better what has replaced one.
+        // The server may never have had a value that goes with a block alone: every CLAP value,
+        // and for another format one pushed into a block. Every other value it has been told, and
+        // it knows better what has replaced one.
         let pending = match self.identity.plugin_id.format() {
             Format::Clap => self.values.lock_table().pending_with_turns(),
-            _ => Vec::new(),
+            _ => self.values.lock_table().pushed_with_turns(),
         };
         let ask = Ask::Deactivate { pending };
         connection.ask_with_handles(id, ask, Vec::new(), move |answer| {

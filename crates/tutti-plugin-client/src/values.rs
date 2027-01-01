@@ -505,6 +505,18 @@ impl ValueTable {
             .collect()
     }
 
+    /// Of [`pending_with_turns`](Self::pending_with_turns), those a block was sent with, which the
+    /// server may never have run.
+    pub(crate) fn pushed_with_turns(&self) -> Vec<(ParamId, Normalized, u64)> {
+        (0..self.params.len())
+            .filter_map(|slot| {
+                let (value, turn) = self.pending_and_turn(slot)?;
+                let (_, pushed) = self.pushed_in_slot(slot)?;
+                (pushed == turn).then_some((self.params[slot].0, value, turn))
+            })
+            .collect()
+    }
+
     /// Every value the plugin is not known to have taken, in id order.
     pub(crate) fn pending(&self) -> Vec<(ParamId, Normalized)> {
         (0..self.params.len())

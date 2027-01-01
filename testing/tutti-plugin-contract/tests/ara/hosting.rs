@@ -189,10 +189,11 @@ impl Plugin {
     }
 
     pub(crate) fn restore(&mut self, state: &State, purpose: StatePurpose) {
-        match self {
+        let refused = match self {
             Plugin::Local(plugin) => plugin.restore(state, purpose).expect("restore"),
             Plugin::Remote(plugin) => answered(&mut plugin.restore(state, purpose)),
-        }
+        };
+        assert!(refused.is_empty(), "{refused:?}");
     }
 
     /// Asks for the editor of a plugin that makes none, which passes its bind point all the same.

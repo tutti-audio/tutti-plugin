@@ -31,9 +31,11 @@ pub struct Deactivated<P> {
     /// Parameter values that were set but may not have reached the plugin, sorted by id.
     ///
     /// The plugin keeps them: its next activation gives them to it, and what it saves until then
-    /// has them in [`State::pending`](crate::State::pending). A restore, a preset or a change in
-    /// the plugin's window replaces them. This list is for you to read; setting them again does no
-    /// harm.
+    /// has them in [`State::pending`](crate::State::pending). A restore, a preset, or a change the
+    /// plugin or its user makes replaces them. You need not set them. Keep this list for a plugin
+    /// in a server: should the server end before the next activation, the values it kept end with
+    /// it, and these are yours to set on the plugin you load in its place. Setting them on this one
+    /// does no harm.
     pub pending: Vec<(ParamId, Normalized)>,
 }
 

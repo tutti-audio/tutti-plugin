@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The plugin keeps `Deactivated::pending`: the list is to be read, and no longer has to be set
-  again.
+  again. `Notice::SetRefused` also says that a kept value could not be given to the plugin.
 - **Breaking:** `Deactivated` has no `notices`: the host keeps them in its stream of reports.
 - `Report`, `ValueMark`, `Exit` and `ExitCause` are here now, for every host: what a plugin says,
   as one stream. They came from `tutti-plugin`, which still exports them.
