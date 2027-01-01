@@ -96,7 +96,7 @@ fn plays_at<P: Instance>(processor: &mut SlotProcessor<P, f32>, layout: &Layout)
     last
 }
 
-/// What the held block does when it is let go.
+/// What the block does when it is let go.
 #[derive(Clone, Copy, PartialEq)]
 enum Then {
     Play,
@@ -105,7 +105,7 @@ enum Then {
 
 /// Runs `meanwhile` while the audio thread has a block, which it then plays or drops. It lets go
 /// by itself after a while, so that a call that waits for it ends, late.
-fn held<P: Instance, R>(
+fn during_a_block<P: Instance, R>(
     processor: &mut SlotProcessor<P, f32>,
     layout: &Layout,
     then: Then,
@@ -178,7 +178,7 @@ pub(crate) fn a_knob_turned_while_a_block_runs_wins<P: Instance>(
     assert!(is_level(plays_at(&mut processor, layout), 0.25));
     knob(&slot, spec::id::GAIN, 0.5);
     // The block has 0.5 on its way. The control side looks, and is not to get ahead of it.
-    held(&mut processor, layout, Then::Play, || {
+    during_a_block(&mut processor, layout, Then::Play, || {
         knob(&slot, spec::id::GAIN, 0.75);
         go_on(&mut slot);
     });
@@ -222,7 +222,7 @@ pub(crate) fn a_block_that_is_dropped_loses_no_value() {
     let mut processor = levelled(&mut slot, &mut load);
     plays_at(&mut processor, layout);
     knob(&slot, spec::id::GAIN, 0.25);
-    held(&mut processor, layout, Then::Drop, || {});
+    during_a_block(&mut processor, layout, Then::Drop, || {});
     go_on(&mut slot);
     let value = slot
         .instance_mut()
@@ -234,7 +234,7 @@ pub(crate) fn a_block_that_is_dropped_loses_no_value() {
 
     // And the next block, where one follows.
     knob(&slot, spec::id::GAIN, 0.75);
-    held(&mut processor, layout, Then::Drop, || {});
+    during_a_block(&mut processor, layout, Then::Drop, || {});
     assert!(is_level(plays_at(&mut processor, layout), 0.75));
 }
 
@@ -308,7 +308,7 @@ pub(crate) fn the_knob_and_the_plugin_agree_after_both_move<P: Instance>(
     knob(&slot, spec::id::SCRIPT, 0.0);
     agree(&mut slot, &mut processor);
     knob(&slot, spec::id::SCRIPT, edit);
-    held(&mut processor, layout, Then::Play, || {
+    during_a_block(&mut processor, layout, Then::Play, || {
         knob(&slot, spec::id::GAIN, 0.875);
         go_on(&mut slot);
     });
@@ -323,7 +323,7 @@ pub(crate) fn a_block_does_not_stop_the_control_side<P: Instance>(
     let layout = &setup.layout;
     let mut processor = levelled(&mut slot, &mut load);
     plays_at(&mut processor, layout);
-    let (mut call, said) = held(&mut processor, layout, Then::Play, || {
+    let (mut call, said) = during_a_block(&mut processor, layout, Then::Play, || {
         let mut call = slot.install(load()).map_err(|_| ()).expect("asked");
         let mut said = Vec::new();
         let start = Instant::now();
@@ -379,7 +379,7 @@ pub(crate) fn the_thread_with_the_block_is_told() {
     drop(playing);
     slot.wait_until_ready().expect("no block now");
 
-    // The end of a plugin is said, and the slot dropped, with a block held.
+    // The end of a plugin is said, and the slot dropped, during a block.
     let playing = processor.try_begin().expect("a plugin");
     server.kill();
     let start = Instant::now();

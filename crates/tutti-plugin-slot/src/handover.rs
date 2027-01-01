@@ -26,7 +26,7 @@ fn thread_number() -> u64 {
 }
 
 /// What the two sides tell each other beside the lock of the processor.
-pub(crate) struct Flags {
+pub(crate) struct BlockFlags {
     /// The thread that has a block now, or 0.
     block_thread: AtomicU64,
     /// The control side found a block in its way, and is to be woken when it is gone.
@@ -37,9 +37,9 @@ pub(crate) struct Flags {
     is_value_dropped: AtomicBool,
 }
 
-impl Flags {
-    pub(crate) fn new() -> Flags {
-        Flags {
+impl BlockFlags {
+    pub(crate) fn new() -> BlockFlags {
+        BlockFlags {
             block_thread: AtomicU64::new(0),
             is_control_waiting: AtomicBool::new(false),
             is_value_on_way: AtomicBool::new(false),
@@ -124,11 +124,11 @@ pub(crate) struct ProcessorPlace<B> {
 
 pub(crate) struct Handover<B> {
     place: Mutex<ProcessorPlace<B>>,
-    pub(crate) flags: Flags,
+    pub(crate) flags: BlockFlags,
     /// The highest number of a processor that has begun a block, or 0. `Relaxed`: the lock orders
     /// what depends on it.
     pub(crate) newest: AtomicU64,
-    /// Differs once the ports or the layout are others. Raised while the lock is held.
+    /// Differs once the ports or the layout are others. Raised under the lock.
     pub(crate) shape: AtomicU64,
     pub(crate) notes_epoch: AtomicU64,
     /// Raised when a restore or a preset has *answered*, also with an error: until then it
@@ -150,7 +150,7 @@ impl<B> Handover<B> {
                 playing: None,
                 instance: 0,
             }),
-            flags: Flags::new(),
+            flags: BlockFlags::new(),
             newest: AtomicU64::new(0),
             shape: AtomicU64::new(0),
             notes_epoch: AtomicU64::new(0),
@@ -220,7 +220,7 @@ mod loom_tests {
     #[test]
     fn a_control_side_that_waits_for_a_block_is_not_forgotten() {
         loom::model(|| {
-            let flags = Arc::new(Flags::new());
+            let flags = Arc::new(BlockFlags::new());
             // 1 while the block has the lock.
             let lock = Arc::new(AtomicUsize::new(1));
             let block = {
@@ -241,7 +241,7 @@ mod loom_tests {
     #[test]
     fn a_value_that_is_not_on_its_way_was_sent() {
         loom::model(|| {
-            let flags = Arc::new(Flags::new());
+            let flags = Arc::new(BlockFlags::new());
             let sent = Arc::new(AtomicUsize::new(0));
             flags.set_value_on_way();
             let block = {

@@ -221,7 +221,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
     }
 
     /// Whether a block would do something with no input and no event: a new instance, a knob or a
-    /// value to give, a fade to run, also the one that a plugin that has just gone is owed. A
+    /// value to give, a fade to run, such as that of a plugin that has just gone. A
     /// host can rest a slot that answers `false`.
     #[must_use]
     pub fn has_work(&self) -> bool {

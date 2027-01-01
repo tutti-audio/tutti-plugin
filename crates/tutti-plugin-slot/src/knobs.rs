@@ -139,10 +139,10 @@ impl Knobs {
         });
     }
 
-    /// [`take_for_control`](Self::take_for_control) for a block, whose values are on their way until
-    /// [`values_sent`](Self::values_sent). What an earlier block took and did not send is turned
-    /// again first. Returns whether anything is on its way. Nothing here allocates, frees, locks
-    /// or waits.
+    /// [`take_for_control`](Self::take_for_control) for a block, whose values are on their way
+    /// until [`values_sent`](Self::values_sent). What an earlier block took and did not send is
+    /// turned again first. Returns whether anything is on its way. Nothing here allocates, frees,
+    /// locks or waits.
     pub(crate) fn take_for_block(
         &mut self,
         mut accept: impl FnMut(ParamId, Normalized) -> bool,

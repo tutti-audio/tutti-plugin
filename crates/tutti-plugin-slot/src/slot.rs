@@ -217,7 +217,13 @@ struct Found {
 ///
 /// It is used on the main thread, and gives the audio thread a [`SlotProcessor`]. A call returns
 /// at once: it is answered by [`wait`](Self::wait), or with a [`SlotEvent`]. The slot does its work
-/// inside the calls you make, so keep taking its events.
+/// inside the calls you make, so keep taking its events. No call waits for the audio thread: a
+/// move whose next step needs the plugin back from a block stays pending until a later call finds
+/// the block gone.
+///
+/// A knob you turn reaches the plugin with the next block, or, while none runs, through the slot's
+/// own calls. When you and the plugin, from its window for one, change a parameter at the same
+/// moment, the plugin decides which stands, and the knob then shows that one.
 ///
 /// See the [crate's example](crate).
 pub struct PluginSlot<P: Instance, F: Float = f32> {
@@ -393,6 +399,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
 
     /// Activates the plugin again with `setup`, which every later one also gets. A setup that it
     /// refuses is dropped, and it plays on with the old one.
+    ///
+    /// Unlike [`install`](Self::install) and [`replace`](Self::replace), it has a gap: one instance
+    /// cannot be activated twice, so the plugin is silent from when it is deactivated until it is
+    /// active again.
     ///
     /// # Errors
     ///
