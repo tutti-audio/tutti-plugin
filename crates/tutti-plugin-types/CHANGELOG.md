@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Breaking:** `Deactivated` has no `notices`: the host keeps them in its stream of reports.
+- `Report`, `ValueMark`, `Exit` and `ExitCause` are here now, for every host: what a plugin says,
+  as one stream. They came from `tutti-plugin`, which still exports them.
 - The module `turn_table`, hidden from the docs: how the plugin hosts order the values of the
   parameters. The crate depends on `tutti-rt-seqlock` for it.
 - With `serde`, the crate builds for systems other than unix and Windows, such as

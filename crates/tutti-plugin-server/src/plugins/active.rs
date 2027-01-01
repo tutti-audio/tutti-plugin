@@ -59,8 +59,8 @@ pub(super) struct FinishedActivation {
     pub(super) call: u64,
     pub(super) end_kind: ActivationEnd,
     pub(super) answer: Result<Answer, Error>,
-    /// The plugin, inactive again, with its last notices.
-    pub(super) plugin: Option<(Plugin, Vec<Notice>)>,
+    /// The plugin, inactive again, its last notices still to be taken.
+    pub(super) plugin: Option<Plugin>,
 }
 
 /// Activates `plugin` and starts its audio thread. Returns what the instance now is (nothing, for a
@@ -122,8 +122,11 @@ pub(super) fn activate<F: SampleWidth>(
     // processor has to give it, and newer than the edits above.
     let set_by = turn_table.draw();
     controller.end_call();
-    controller.heard(0);
-    signal.reset_for_activation();
+    // The client draws its next turn from the answer, after this one. What the plugin says
+    // during a call from now on is then newer than the values it was given above, though no
+    // block has taken them yet.
+    controller.heard(set_by);
+    signal.reset_for_activation(controller.plugin_id().format() == Format::Vst3);
     let accepts = Box::new(processor.accepts().clone());
     // The edits whose values the plugin was given, and those made as it was activated: the client
     // shows no other as pending.
@@ -187,6 +190,11 @@ pub(super) fn activate<F: SampleWidth>(
 }
 
 impl Active {
+    /// Whether the controller is asked before the processor gets a set value: VST 3.
+    pub(super) fn is_asked_first(&self) -> bool {
+        self.takes_values_at_once && !self.has_values_from_the_call
+    }
+
     pub(super) fn controller(&mut self) -> Result<&mut Controller, Error> {
         self.controller.as_mut().ok_or_else(|| closed("controller"))
     }
@@ -269,7 +277,7 @@ impl Active {
                             stop_error: deactivated.stop_error,
                             pending: deactivated.pending,
                         }),
-                        plugin: Some((deactivated.plugin, deactivated.notices)),
+                        plugin: Some(deactivated.plugin),
                     },
                     Err(()) => failed(refused("the plugin was not deactivated")),
                 }

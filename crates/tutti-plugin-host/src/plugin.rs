@@ -1,12 +1,14 @@
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_plugin_db::{Format, PluginId};
+use tutti_plugin_types::Report;
 use tutti_plugin_types::{
-    Closed, Error, Failed, Host, InstanceId, ParamId, ParamInfo, PluginSource, Ports,
+    Closed, Error, Failed, Host, InstanceId, Notify, ParamId, ParamInfo, PluginSource, Ports,
 };
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Losses;
@@ -28,6 +30,18 @@ pub(crate) struct Identity {
     /// What loads the plugin again: the app's path and the id.
     pub(crate) source: PluginSource,
     pub(crate) plugin_id: PluginId,
+    /// The app's function that wakes it.
+    pub(crate) notify: Option<Notify>,
+}
+
+/// What stays with the plugin from one activation to the next.
+#[derive(Default)]
+pub(crate) struct Carried {
+    /// The notices dropped for want of room since the plugin was loaded, which an activation's
+    /// counts go on from.
+    pub(crate) notices_lost: Losses,
+    /// What an activation gathered for the app and the app has not read.
+    pub(crate) queued: VecDeque<Report>,
 }
 
 /// A loaded plugin that is not playing yet.
@@ -58,9 +72,8 @@ pub struct Plugin {
     pub(crate) instance: InstanceId,
     /// Which plugin this is, shared with each handle the plugin moves into.
     pub(crate) identity: Rc<Identity>,
-    /// The notices dropped for want of room since the plugin was loaded, which an activation's
-    /// counts go on from. Boxed, as an error may carry the plugin.
-    pub(crate) notices_lost: Box<Losses>,
+    /// What the next activation goes on with. Boxed, as an error may carry the plugin.
+    pub(crate) carried: Box<Carried>,
     /// The app's answer to the resizes the plugin's editor asks for, which an
     /// [open](crate::Editor::open_in) sets.
     pub(crate) resize: ResizeAnswer,
@@ -133,6 +146,7 @@ impl Plugin {
         let resize: ResizeAnswer = Rc::new(RefCell::new(crate::editor::no_resize_answer()));
         let menus = Menus::default();
         let source = source.into();
+        let notify = host.notify();
         let loaded = Loaded::load(&source, host, Rc::clone(&resize), menus.clone(), main);
         crate::reply::then_on_this_thread(loaded, |loaded| {
             // Every failure of a load passes here, so here the plugin is named.
@@ -142,9 +156,10 @@ impl Plugin {
                 identity: Rc::new(Identity {
                     source: source.with_id(id.clone()),
                     plugin_id: id,
+                    notify,
                 }),
                 instance: InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)),
-                notices_lost: Box::new(Losses::ZERO),
+                carried: Box::default(),
                 resize,
                 menus,
                 edits: Box::default(),
@@ -181,6 +196,8 @@ impl Plugin {
 
     /// Closes the plugin and frees its resources.
     ///
+    /// The reports you have not read are lost.
+    ///
     /// This never waits. Dropping the plugin closes it too, but `close` also returns the last
     /// messages the plugin logged.
     ///
@@ -207,7 +224,7 @@ impl Plugin {
                 loaded,
                 instance: self.instance,
                 identity: self.identity,
-                notices_lost: self.notices_lost,
+                carried: self.carried,
                 resize: self.resize,
                 menus: self.menus,
                 edits: self.edits,

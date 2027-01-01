@@ -40,6 +40,10 @@ pub(crate) struct AuControllerBinding {
     /// Which parameters the user has in hand, by slot. The processor reads it.
     gestures: Arc<[AtomicBool]>,
     rate: SampleRate,
+    /// By slot, the value set on the unit's parameter and not replaced by an edit since, as an
+    /// edit would have it. The system can tell the unit's observers of a value the audio brought,
+    /// which is the app's own set and no edit.
+    given: Box<[Option<Normalized>]>,
 }
 
 /// What a block needs of one parameter.
@@ -85,11 +89,13 @@ pub(crate) fn split(
         params: params.collect(),
         gestures: Arc::clone(&gestures),
     };
+    let given = vec![None; table.0.len()].into();
     let main = AuControllerBinding {
         plugin,
         table,
         gestures,
         rate,
+        given,
     };
     (main, sender, audio)
 }
@@ -237,6 +243,7 @@ impl ControllerBinding for AuControllerBinding {
     }
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {
+        self.given.fill(None);
         presets::load(&mut self.plugin.unit, location, key)
     }
 
@@ -277,6 +284,7 @@ impl ControllerBinding for AuControllerBinding {
     }
 
     fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
+        self.given.fill(None);
         state::load(&mut self.plugin.unit, state, purpose)
     }
 
@@ -285,23 +293,38 @@ impl ControllerBinding for AuControllerBinding {
         if raised.info {
             // The unit made new objects for its parameters, and the ones here may be of no use any more.
             self.table.follow(&self.plugin.unit);
+            self.given.fill(None);
         }
         raised
     }
 
+    fn forget_sent_value(&mut self, slot: usize) {
+        self.given[slot] = None;
+    }
+
     fn take_edits(&mut self) -> Edits {
         let mut edits = notices::edits(self.plugin.unit.take_edits(), &self.table);
-        for notice in &edits.notices {
+        edits.notices.retain(|notice| {
             if let Notice::Edit { id, kind } = notice
                 && let Ok(slot) = self.table.0.binary_search_by_key(id, |p| p.id)
             {
                 match kind {
                     EditKind::Begin => self.gestures[slot].store(true, Ordering::Release),
                     EditKind::End => self.gestures[slot].store(false, Ordering::Release),
-                    EditKind::Value(value) => edits.taken.push((*id, *value)),
+                    EditKind::Value(value) => {
+                        // An echo: outside a gesture, and of what the parameter was last given.
+                        if !self.gestures[slot].load(Ordering::Acquire)
+                            && self.given[slot] == Some(*value)
+                        {
+                            return false;
+                        }
+                        self.given[slot] = None;
+                        edits.taken.push((*id, *value));
+                    }
                 }
             }
-        }
+            true
+        });
         edits
     }
 
@@ -324,9 +347,11 @@ impl ControllerBinding for AuControllerBinding {
     }
 
     fn send(&mut self, slot: usize, _: Param, value: Normalized) -> Result<ValueDelivery, Error> {
-        self.table.0[slot]
-            .set(value)
-            .map(|()| ValueDelivery::Applied)
+        let param = &self.table.0[slot];
+        param.set(value)?;
+        let plain = param.range("set")?.unnormalize(value) as f32;
+        self.given[slot] = param.clamped(plain).map(|echo| echo.value);
+        Ok(ValueDelivery::Applied)
     }
 
     fn reading(&mut self, slot: usize) -> Result<ValueReading, Error> {

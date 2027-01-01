@@ -44,7 +44,8 @@
 //! with [`Reports::try_next`], await it as a stream, or have it wake a
 //! [`Notifier`](tutti_rt_notify::Notifier).
 //!
-//! The values you give reach the plugin in the order you give them, with the next block or flush.
+//! The values you give reach the plugin in the order you give them, with the blocks and flushes you
+//! send, a VST 3 one once its controller took it: see [`Controller::set`].
 //! [`Controller::set_all`] and [`ValueSetter::set_all`] return a [`ValueMark`] for them, and
 //! [`Report::ValuesTaken`] follows once the plugin has them. So a change the plugin reports before
 //! that mark was made before it had your values: this is what `ParamWrites::stamp` of `tutti-param`
@@ -138,7 +139,7 @@ pub use connection::ServerKiller;
 pub use editor::Editor;
 pub use plugin::Plugin;
 pub use processor::Processor;
-pub use reports::{Exit, ExitCause, Report, Reports, ValueMark};
+pub use reports::Reports;
 pub use server::Server;
 pub use watchdog::Timeouts;
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
@@ -159,14 +160,15 @@ pub use tutti_plugin_types;
 pub use tutti_plugin_types::{
     Accepts, Activation, AudioPort, AutomationState, Capacity, Closed, ControlMapping, ControlPage,
     ControlPageId, ControllerCounts, Deactivated, Direction, EditKind, EditorSize, Error,
-    ErrorKind, Event, EventPort, Expression, Failed, Host, InstanceId, Layout, LayoutError,
-    LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition, MenuRequest, MidiAccepts,
-    NoteId, NoteName, Notice, Notify, OutEvent, OutEvents, OutNoteId, OutOfRange, Output,
-    ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError, ParamModulation,
-    ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId, PortRole, Ports,
-    PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus, ProcessorCounts, Program,
-    ProgramList, PushError, PushErrorKind, RangeError, Reply, RestartReasons, Setup, State,
-    StatePurpose, TrackInfo, Transport, TryFromOutEventError, TryWaitError, WaitTimeoutError,
+    ErrorKind, Event, EventPort, Exit, ExitCause, Expression, Failed, Host, InstanceId, Layout,
+    LayoutError, LogSeverity, MAX_SYSEX_BYTES, MenuAction, MenuItem, MenuPosition, MenuRequest,
+    MidiAccepts, NoteId, NoteName, Notice, Notify, OutEvent, OutEvents, OutNoteId, OutOfRange,
+    Output, ParamAccepts, ParamChange, ParamFlags, ParamId, ParamInfo, ParamInfoError,
+    ParamModulation, ParamRange, PluginLog, PluginSource, PortAccepts, PortConfig, PortConfigId,
+    PortRole, Ports, PresetLocation, Process, ProcessError, ProcessMode, ProcessStatus,
+    ProcessorCounts, Program, ProgramList, PushError, PushErrorKind, RangeError, Reply, Report,
+    RestartReasons, Setup, State, StatePurpose, TrackInfo, Transport, TryFromOutEventError,
+    TryWaitError, ValueMark, WaitTimeoutError,
 };
 pub use tutti_plugin_types::{bitflags, dpi, rgb};
 pub use tutti_rt_notify;

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- An Audio Unit's edit that only repeats the value last set, outside a gesture, is not reported.
+- A VST 3 value that the controller refuses is not given to the plugin, in this process and in a
+  server.
+- In a server, a VST 3 value you set reaches the processing only after the plugin's controller took
+  it on the server's main thread: with the first block or flush sent after that, so not with one sent
+  right after `set`. To deliver values while not processing, flush until `Report::ValuesTaken` says
+  the plugin has them; an Audio Unit takes no value from a flush, only from a block.
+  An offline block waits for it, and fails with `TimedOut` after 5 seconds without it.
+- **Breaking:** `Deactivated` has no `notices`. What you had not read stays in the stream,
+  which `Plugin::try_next_report` and `Plugin::take_notices` give, and the next activation's
+  `Controller` goes on with it. It is lost on `close`.
+- `Controller::set_all`, `Controller::read_values` and `Controller::try_next_report`: what a
+  plugin in a server has, for one in this process. `try_next_report` gives notices, the answers to
+  readings and `Report::ValuesTaken` as one stream, and `Host::with_notify`'s function also runs
+  when the plugin has what `set_all` gave it. `Report` and `ValueMark` are
+  `tutti_plugin_types`'.
 - A value is pending until the plugin has it, parameter by parameter: one that went with a block
   is no longer pending while others wait for room.
 - A pushed change outlasts an older value of its parameter that the block had no room for, or for
@@ -11,6 +27,8 @@
   parameter.
 - A restore and a preset wait for the block that runs, up to two seconds. If they go on without it
   and it ends later, `take_notices` says the values changed.
+- A VST 3 edit controller is told what such a late block gave once the block has ended. It could
+  miss it: `value` then answered the restored value while the plugin played the block's.
 - A pushed value is in `pending` and in a save from the push's block until the plugin has run it.
 - A change you make in a VST 3 plugin's window is ordered when it is read, at `take_notices` or a
   call, so it wins over a value pushed between the change and then.

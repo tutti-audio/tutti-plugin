@@ -539,6 +539,8 @@ pub(crate) mod menu {
 /// The values of the test plugin's `Script` parameter that make it tell its host something, as the test plugin
 /// documents them.
 pub mod trigger {
+    /// VST 3: the controller refuses a value of `Gain` above 0.5.
+    pub const REFUSE_GAIN_SET: u8 = 116;
     /// Audio Unit: each render answers that the unit is invalidated.
     pub const INVALIDATE: u8 = 106;
     /// Audio Unit: the unit cannot be bypassed.

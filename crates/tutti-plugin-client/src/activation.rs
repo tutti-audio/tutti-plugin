@@ -23,7 +23,9 @@ use crate::gestures::Gestures;
 use crate::notice_tracker::NoticeTracker;
 use crate::plugin::Identity;
 use crate::reply::{another, lost, ready};
-use crate::reports::{Report, ReportQueue, ValueMark, next_mark};
+use tutti_plugin_types::{Report, ValueMark};
+
+use crate::reports::{ReportQueue, next_mark};
 use crate::values::{self, SharedValues, merge_values};
 use crate::{Editor, Plugin, Processor, Reply};
 use tutti_plugin_types::hosting::{self, NoAnswer, ReplySender};
@@ -167,7 +169,11 @@ impl<F: Float> PendingActivation<F> {
                     // The activation read the ports, parameters, latency and tail again.
                     reports.rewrite_notices_until(report_position, Notice::before_activation);
                     reports.set_tail(activation.tail());
-                    let (values, waiting) = values::channel(params, turn_table);
+                    let (values, mut waiting) = values::channel(params, turn_table);
+                    if identity.plugin_id.format() == Format::Vst3 {
+                        waiting.ask_controller_first();
+                        connection.set_values_table(instance, Arc::clone(&values));
+                    }
                     let gestures = Arc::new(Gestures::new(waiting.ids()));
                     let tracker = NoticeTracker {
                         format: identity.plugin_id.format(),
@@ -285,7 +291,7 @@ fn edited_params(notices: &[(u64, Notice)]) -> Vec<ParamId> {
 ///     };
 ///     let middle = Normalized::new(0.5).ok_or("not between 0 and 1")?;
 ///
-///     // `set` does not wait. The plugin gets the value with the next block.
+///     // `set` does not wait. The plugin gets the value with a block you send.
 ///     controller.set(param.id(), middle)?;
 ///     let value = controller.value(param.id()).wait_timeout(timeout)?;
 ///     let text = controller.value_to_text(param.id(), value).wait_timeout(timeout)?;
@@ -446,12 +452,33 @@ impl Controller {
     ///
     /// The plugin gets the new value with the next block or
     /// [`Processor::flush`](crate::Processor::flush) you send, or a later one if more values wait
-    /// than one carries. Until then the value is [pending](Self::pending), and [`value`](Self::value) already returns it. If you also
-    /// [push](crate::Processor::push_param) a change of the same parameter for that block, the
-    /// pushed one wins.
+    /// than one carries. Until then the value is [pending](Self::pending), and
+    /// [`value`](Self::value) already returns it. If you also [push](crate::Processor::push_param)
+    /// a change of the same parameter for that block, the pushed one wins.
     ///
     /// The window of a VST 3 plugin or an Audio Unit shows the value at once, without a block. An
     /// Audio Unit takes no value from a flush: it stays pending until the next block.
+    ///
+    /// A VST 3 value goes to the plugin's controller first, on the server's main thread, and to the
+    /// processing with the first block or flush you send after the controller has taken it. That
+    /// takes a round trip to the server, so a block or flush sent right after this call does not
+    /// have it, and it is longer while the plugin is busy on that thread, as when it opens its
+    /// window. When you are not processing, [flush](crate::Processor::flush) and receive, and
+    /// flush again until [`Report::ValuesTaken`](crate::Report::ValuesTaken) has a mark at least as
+    /// great as this call's. Wait a little between flushes; an Audio Unit takes no value from a flush,
+    /// so for one no flush ends the wait.
+    ///
+    /// While the controller is busy, up to 1,024 values wait for it in order, and one it refuses
+    /// then leaves its parameter on the one given before it. Past that only the latest of each
+    /// parameter is kept, and if that one is refused the parameter keeps what the plugin had before
+    /// all of them.
+    ///
+    /// An [offline](crate::ProcessMode::Offline) block waits instead, so it has every value you set
+    /// before it, or fails after 5 seconds: see
+    /// [`recv_deadline`](crate::Processor::recv_deadline).
+    ///
+    /// So a set is heard once the plugin has taken it. What must be on time goes through the
+    /// processor, with [`push_param`](crate::Processor::push_param), which waits for nothing.
     ///
     /// Returns the [`ValueMark`] of the write, as [`set_all`](Self::set_all) does.
     ///
@@ -466,7 +493,8 @@ impl Controller {
     /// - [`ErrorKind::Malformed`]: the parameter has an invalid range.
     /// - [`ErrorKind::Gone`]: the server has ended.
     ///
-    /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`].
+    /// A VST 3 plugin can also reject the value later. You then get [`Notice::SetRefused`], and the
+    /// plugin keeps the value it had: the refused one is never heard.
     ///
     /// See [`Controller`]'s [examples](Controller#examples).
     pub fn set(&mut self, id: ParamId, value: Normalized) -> Result<ValueMark, Error> {
@@ -477,7 +505,7 @@ impl Controller {
                 let turn = self.values.store(id, value)?;
                 let mark = self.values.new_written_mark();
                 send_to_controller(mark, &[(id, value, turn)]);
-                Ok(ValueMark(mark))
+                Ok(ValueMark::new(mark))
             })
     }
 
@@ -574,9 +602,9 @@ impl Controller {
     ///
     /// For a VST 3 plugin this includes values your user changed in the plugin's window. The values
     /// of a state you have asked to [restore](Self::restore) are included from that call on, except
-    /// those the plugin takes no value for. If the restore fails they leave the list, and those from
-    /// before it are back. A value your user changes in the window while the plugin loads the state
-    /// is in the list once the restore is answered.
+    /// those the plugin takes no value for. If the restore fails they leave the list, and those
+    /// from before it are back. A value your user changes in the window while the plugin loads the
+    /// state is in the list once the restore is answered.
     #[must_use]
     pub fn pending(&self) -> Vec<(ParamId, Normalized)> {
         self.values.lock_table().pending()
@@ -638,14 +666,16 @@ impl Controller {
     /// Sets several values at once, in one message to the server: all of them, or none if one
     /// cannot be set.
     ///
-    /// The values reach the plugin in the order you give them, with the next block or flush: a
+    /// The values reach the plugin in the order you give them, with the next block or flush, VST 3
+    /// ones once its controller took them, as for [`set`](Self::set): a
     /// block or flush carries at most as many as the [`Capacity`](crate::Capacity) says, so more
     /// take several. A [`Report::ValuesTaken`](crate::Report::ValuesTaken) with a mark at least as
     /// great follows once the plugin has them all, as for [`value_mark`](Self::value_mark).
     ///
     /// # Errors
     ///
-    /// Those of [`set`](Self::set).
+    /// Those of [`set`](Self::set). A value that a VST 3 plugin rejects later is reported as for
+    /// `set`, and the others are set.
     ///
     /// # Examples
     ///
@@ -665,7 +695,7 @@ impl Controller {
             .record_values(self.id, takes_values_at_once, |send_to_controller| {
                 let (mark, written) = self.values.store_values(values)?;
                 send_to_controller(mark, &written);
-                Ok(ValueMark(mark))
+                Ok(ValueMark::new(mark))
             })
     }
 
@@ -682,13 +712,18 @@ impl Controller {
     /// [`param_changes`](crate::Capacity::param_changes) in every block gets no `ValuesTaken`
     /// while a value waits. So leave room, or send a flush.
     ///
+    /// For a VST 3 plugin, only a block or flush sent once the plugin's controller has taken what
+    /// was set counts, as for [`set`](Self::set): one sent right after this call does not. An
+    /// offline one waits for that.
+    ///
     /// An Audio Unit has a value when the server has set it, and hears it in the next block. Its
     /// `ValuesTaken` waits for no block to take the value, only for a block or flush to have
     /// arrived.
     ///
-    /// A [`restore`](Self::restore) is the exception. No `ValuesTaken` for a later mark comes until
-    /// its reply has arrived, however many blocks are sent, and it drops the values set before
-    /// it: the `ValuesTaken` then does not say that the plugin has those.
+    /// A [`restore`](Self::restore) and a [preset load](Self::load_preset) are the exception. No
+    /// `ValuesTaken` for a later mark comes until the reply has arrived, however many blocks are
+    /// sent, and they drop the values set before them: the `ValuesTaken` then does not say that
+    /// the plugin has those.
     ///
     /// Use it to learn when the plugin has caught up with values pushed with a block, with
     /// [`Processor::push_param`](crate::Processor::push_param), which have no mark of their own.
@@ -732,7 +767,7 @@ impl Controller {
                 if takes_values_at_once {
                     send_to_controller(mark, &[]);
                 }
-                Ok(ValueMark(mark))
+                Ok(ValueMark::new(mark))
             })
     }
 
@@ -807,7 +842,7 @@ impl Controller {
     /// ```
     pub fn read_values(&mut self) -> Result<ValueMark, Error> {
         self.check_server_running("read_values")?;
-        let mark = ValueMark(next_mark());
+        let mark = ValueMark::new(next_mark());
         let before = self.values.lock_table().snapshot();
         let values = Arc::clone(&self.values);
         let reports = Arc::clone(&self.reports);
@@ -1151,6 +1186,8 @@ impl Controller {
         let ask = ask(turn);
         let values = Arc::clone(&self.values);
         let name = ask.name();
+        let takes_values_at_once = takes_values_at_once(self.format());
+        let (id, connection) = (self.id, Arc::downgrade(&self.connection));
         self.connection.ask(self.id, ask, move |answer| {
             let replaced = match answer {
                 Ok(Answer::Replaced { refused }) => Ok(refused),
@@ -1162,7 +1199,14 @@ impl Controller {
             let refused = replaced.as_ref().ok().map(Vec::as_slice);
             let restore_result = values.lock_table().finish_restore(number, refused);
             if restore_result.has_written {
-                values.new_written_mark();
+                let mark = values.new_written_mark();
+                // The mark alone: a block that carries it says no more than the server was told,
+                // and an offline one waits for that.
+                if takes_values_at_once && let Some(connection) = connection.upgrade() {
+                    connection.record_values(id, true, |send_to_controller| {
+                        send_to_controller(mark, &[]);
+                    });
+                }
             }
             drop(restore_result.restore_guard);
             replaced.map(done)
@@ -1331,7 +1375,7 @@ impl ValueSetter {
         connection.record_values(self.id, self.takes_values_at_once, |send_to_controller| {
             let (mark, written) = self.values.store_values(values)?;
             send_to_controller(mark, &written);
-            Ok(ValueMark(mark))
+            Ok(ValueMark::new(mark))
         })
     }
 }

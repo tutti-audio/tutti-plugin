@@ -20,7 +20,7 @@ use tutti_plugin_host::{Controller, Plugin};
 use tutti_plugin_types::{EditKind, Error, ErrorKind, InstanceId, Notice, ParamId, Reply, Setup};
 use tutti_plugin_types::{Host, PluginSource, TryWaitError};
 use tutti_plugin_wire as wire;
-use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Request, VERSION};
+use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Refused, Request, VERSION};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Normalized;
 
@@ -434,6 +434,10 @@ impl Plugins {
         if active.requested_end.is_none() || active.processor.is_none() {
             return;
         }
+        // What the audio thread stored after its last answer, which the client may have read and
+        // ended the activation on, goes ahead of the answer to the end: the mark, and what that
+        // block left for the controller. The thread is joined, so all of it is here.
+        self.send_notices(id);
         let Some(Instance {
             signal,
             state: State::Active(active),
@@ -454,7 +458,8 @@ impl Plugins {
         let Some(ended) = active.finish() else {
             return;
         };
-        if let Some((plugin, notices)) = ended.plugin {
+        if let Some(mut plugin) = ended.plugin {
+            let notices = plugin.take_notices();
             let state = State::Inactive(plugin);
             let instance = Instance {
                 signal,
@@ -596,8 +601,9 @@ impl Plugins {
         Ok(Answer::Done)
     }
 
-    /// Gives the plugin's main side a value its processor gets with a block: a VST 3 edit
-    /// controller, or an Audio Unit, whose window is told of no value a block brings.
+    /// Gives a VST 3 edit controller, then through it the processor, the values the app set; an
+    /// Audio Unit the values its processor also gets with a block, since its window is told of no
+    /// value a block brings.
     fn set_values(
         &mut self,
         name: &str,
@@ -608,22 +614,35 @@ impl Plugins {
         if let Some(turn) = values.iter().map(|&(.., turn)| turn).max() {
             self.heard(id, turn);
         }
-        let active = self.active(name, id)?;
+        let Some(instance) = self.plugins.get_mut(&id) else {
+            return Err(closed(name));
+        };
+        let State::Active(active) = &mut instance.state else {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "set: the plugin is not active",
+            ));
+        };
         active.controller_mark = active.controller_mark.max(mark);
+        let is_asked_first = active.is_asked_first();
         let controller = active.controller()?;
-        let refused: Vec<Notice> = values
-            .iter()
-            .filter(|&&(param, value, turn)| {
-                controller
-                    .set_controller_value_at(param, value, turn)
-                    .is_err()
-            })
-            .map(|&(param, ..)| Notice::SetRefused { id: param })
-            .collect();
-        if !refused.is_empty() {
-            self.send_notice_list(id, refused);
+        let mut refused = Vec::new();
+        for &(param, value, turn) in values {
+            let set = match is_asked_first {
+                true => controller.set_at(param, value, turn),
+                false => controller.set_controller_value_at(param, value, turn),
+            };
+            if set.is_err() {
+                refused.push(Refused {
+                    id: param,
+                    turn,
+                    before: controller.waiting_value(param),
+                });
+            }
         }
-        Ok(Answer::Done)
+        // After the processor has them: a block that begins from here on says it has the mark.
+        instance.signal.record_given_mark(active.controller_mark);
+        Ok(Answer::ValuesSet { refused })
     }
 
     fn read_values(&mut self, name: &str, id: InstanceId) -> Result<Answer, Error> {
@@ -658,7 +677,7 @@ impl Plugins {
             signal,
             window,
             ara,
-            edits,
+            mut edits,
             ..
         } = instance;
         let given: Vec<_> = edited
@@ -686,6 +705,13 @@ impl Plugins {
                 self.workgroup,
             )
         };
+        // What an activation gave is from here on a value set like any other, which a later one
+        // replaces: it is no edit to give again. An edit made from here on is one.
+        if matches!(state, Some(State::Active(_))) {
+            for (id, _) in &given {
+                edits.remove(id);
+            }
+        }
         if let Some(state) = state {
             let instance = Instance {
                 signal,

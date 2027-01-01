@@ -29,6 +29,10 @@ impl Controller {
     /// audio, call [`Processor::flush`](crate::Processor::flush) to deliver it. Until then the
     /// value is [pending](Self::pending), and [`value`](Self::value) already returns it.
     ///
+    /// The plugin takes the value in this call, on the main thread. So you hear it later while its
+    /// window or another call keeps that thread busy. What must be on time goes through the
+    /// processor, with [`Processor::push_param`](crate::Processor::push_param).
+    ///
     /// If you set the same parameter several times before the next block, the plugin gets only the
     /// last value. To change a parameter at an exact point in the audio, use
     /// [`Processor::push_param`](crate::Processor::push_param).
@@ -42,7 +46,8 @@ impl Controller {
     /// - [`Refused`](crate::ErrorKind::Refused): the parameter is read-only.
     /// - [`Malformed`](crate::ErrorKind::Malformed): the parameter of a CLAP plugin or an Audio
     ///   Unit has an invalid range.
-    /// - For VST 3, any other error with which the plugin rejects the value.
+    /// - For VST 3, any other error with which the plugin rejects the value. A refused value is
+    ///   never heard.
     ///
     /// # Examples
     ///
@@ -198,14 +203,23 @@ impl Controller {
         if turn < self.inner.sender.turn_table().turn_of(slot) {
             return Ok(());
         }
-        self.inner.sender.controller_has(slot, turn);
         // With no block to bring it, this call is the value's one way to the plugin.
-        if self.send_to_controller(slot, param, value)? == ValueDelivery::Applied
+        if self.send_to_controller(slot, param, value, turn)? == ValueDelivery::Applied
             && !param.flags.contains(ParamFlags::AUTOMATABLE)
         {
             self.inner.sender.turn_table().advance(slot, turn);
         }
         Ok(())
+    }
+
+    /// The value set for the parameter `id` that the plugin has not yet taken, with its turn, for
+    /// a plugin server.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn waiting_value(&self, id: ParamId) -> Option<(Normalized, u64)> {
+        let sender = &self.inner.sender;
+        let slot = sender.slot(id)?;
+        Some((sender.pending_in(slot)?, sender.turn_set(slot)))
     }
 
     /// Whether the plugin has been given something newer than the last edit of the parameter `id`,
@@ -252,7 +266,8 @@ impl Controller {
         let (slot, param) = self.writable("set_controller_value", id)?;
         // What the edits and blocks so far brought is older than this value.
         self.sync_separate_controller();
-        self.send_to_controller(slot, param, value)
+        let turn = self.inner.sender.turn_table().draw();
+        self.send_to_controller(slot, param, value, turn)
     }
 
     fn sync_separate_controller(&mut self) {
@@ -267,8 +282,10 @@ impl Controller {
         slot: usize,
         param: Param,
         value: Normalized,
+        turn: u64,
     ) -> Result<ValueDelivery, Error> {
         let delivery = self.binding.send(slot, param, value)?;
+        self.inner.sender.record_sent_turn(slot, turn);
         // A controller may keep another value than the one told, a step for one. With no answer there is nothing to
         // recognize it by.
         if self.binding.separate_controller()
@@ -277,6 +294,12 @@ impl Controller {
             self.inner.sender.told(slot, reading.value);
         }
         Ok(delivery)
+    }
+
+    /// Fails as [`set`](Self::set) does for a parameter that takes no value.
+    pub(crate) fn check_settable(&mut self, call: &str, id: ParamId) -> Result<(), Error> {
+        let (slot, _) = self.writable(call, id)?;
+        self.binding.refusal(slot)
     }
 
     /// The slot of the parameter `id`, which takes a value.

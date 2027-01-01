@@ -11,6 +11,7 @@ use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::input::BlockInput;
 use crate::notices::PendingNotices;
 use crate::param_sender::ParamSender;
+use crate::plugin::Carried;
 use crate::processor::ProcessorBinding;
 use crate::{Controller, Plugin, Processor};
 
@@ -92,7 +93,7 @@ impl Plugin {
         let resize = Rc::clone(&plugin.resize);
         let menus = plugin.menus.clone();
         let identity = Rc::clone(&plugin.identity);
-        let notices_lost = *plugin.notices_lost;
+        let notices_lost = plugin.carried.notices_lost;
         // Taken before anything is read, so what is raised from here on is not lost.
         let mut notices = plugin.take_raised().before_activation();
         let ports = match plugin
@@ -103,6 +104,7 @@ impl Plugin {
             Err(error) => return Err(Failed::new(plugin, error)),
         };
         let edits = std::mem::take(&mut plugin.edits);
+        let queued = std::mem::take(&mut plugin.carried.queued);
         let activated = match each_format!(
             plugin.loaded,
             Loaded(plugin) => FormatPlugin::activate::<F>(plugin, &ports, &setup)
@@ -113,7 +115,10 @@ impl Plugin {
                     loaded,
                     instance,
                     identity,
-                    notices_lost: Box::new(notices_lost),
+                    carried: Box::new(Carried {
+                        notices_lost,
+                        queued,
+                    }),
                     resize,
                     menus,
                     edits,
@@ -131,10 +136,11 @@ impl Plugin {
             notices_lost,
             resize,
             menus,
+            queued,
         );
         // What was read while the plugin was inactive is older than what it has raised since.
         controller.keep_edits(*edits);
-        let (turn_table, blocks) = controller.ordering();
+        let (turn_table, blocks, progress) = controller.ordering();
         Ok((
             controller,
             Processor::new(
@@ -143,6 +149,7 @@ impl Plugin {
                 instance,
                 turn_table,
                 blocks,
+                progress,
             ),
         ))
     }

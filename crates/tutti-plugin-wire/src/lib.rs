@@ -80,7 +80,7 @@ pub mod block;
 pub mod table;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 22;
+pub const PROTOCOL: u32 = 23;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -383,8 +383,22 @@ pub enum Message {
     },
 }
 
+/// A value a VST 3 controller refused.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Refused {
+    pub id: ParamId,
+    /// The turn of the refused value.
+    pub turn: u64,
+    /// The value that still waits for the plugin, with its turn.
+    pub before: Option<(Normalized, u64)>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Answer {
+    /// What [`Ask::SetValues`] answers.
+    ValuesSet {
+        refused: Vec<Refused>,
+    },
     Loaded {
         /// Whether the plugin has an editor, as far as that is known without making one: true for
         /// VST 3.

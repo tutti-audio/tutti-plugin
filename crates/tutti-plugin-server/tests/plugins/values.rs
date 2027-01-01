@@ -10,12 +10,13 @@ use tutti_plugin_client::WaitTimeoutError;
 use tutti_plugin_client::tutti_buffers::{MaxBlock, Planes, PlanesMut};
 use tutti_plugin_client::tutti_param::ParamId;
 use tutti_plugin_client::tutti_plugin_types::{
-    Capacity, EditKind, ParamChange, PresetLocation, Process, TrackInfo,
+    Capacity, EditKind, ParamChange, PresetLocation, Process, ProcessError, ProcessMode, TrackInfo,
 };
 use tutti_plugin_client::tutti_plugin_types::{Layout, Setup};
-use tutti_plugin_client::tutti_units::{Normalized, SampleRate, Samples};
+use tutti_plugin_client::tutti_units::{Losses, Normalized, SampleRate, Samples};
 use tutti_plugin_client::{
-    Controller, ErrorKind, Notice, Output, Processor, Report, Reports, StatePurpose, ValueMark,
+    Controller, ErrorKind, Notice, Output, Processor, Report, Reports, Server, StatePurpose,
+    Timeouts, ValueMark,
 };
 use tutti_plugin_db::Format;
 use tutti_shared_plugin::transcript;
@@ -25,6 +26,7 @@ use crate::support::*;
 
 const GAIN: ParamId = ParamId::new(0);
 const MODE: ParamId = ParamId::new(1);
+const TONE: ParamId = ParamId::new(5);
 /// Script triggers of the test plugin.
 const EDIT_LONE: u8 = 28;
 const EDIT_TWICE: u8 = 29;
@@ -50,7 +52,25 @@ fn activate_with_capacity(
     plugin_files: &PluginFiles,
     capacity: Capacity,
 ) -> (tutti_plugin_client::Server, Active) {
-    let server = server();
+    activate_in_mode(format, plugin_files, capacity, ProcessMode::Realtime)
+}
+
+fn activate_in_mode(
+    format: Format,
+    plugin_files: &PluginFiles,
+    capacity: Capacity,
+    mode: ProcessMode,
+) -> (tutti_plugin_client::Server, Active) {
+    activate_on(server(), format, plugin_files, capacity, mode)
+}
+
+fn activate_on(
+    server: tutti_plugin_client::Server,
+    format: Format,
+    plugin_files: &PluginFiles,
+    capacity: Capacity,
+    mode: ProcessMode,
+) -> (tutti_plugin_client::Server, Active) {
     let (mut plugin, reports) = reported(&server, &plugin_files.shared(format), &host());
     let ports = get(plugin.ports());
     let setup = Setup::new(
@@ -58,7 +78,8 @@ fn activate_with_capacity(
         MaxBlock::new(Samples::new(64)).expect("a block size"),
         Layout::default_for(&ports),
     )
-    .with_capacity(capacity);
+    .with_capacity(capacity)
+    .with_mode(mode);
     let (controller, processor) = get(plugin.activate::<f32>(setup));
     let active = Active {
         controller,
@@ -125,6 +146,12 @@ impl Active {
         self.processor.send(block).expect("sent");
     }
 
+    /// Returns once the plugin's controller has every value set so far, so that a block or flush
+    /// sent from here on brings them: any request is answered after them.
+    fn wait_for_the_controller(&mut self) {
+        get(self.controller.value_to_text(GAIN, Normalized::MIN));
+    }
+
     fn flush(&mut self) {
         let mut out = Output::new(&Capacity::default());
         self.processor.flush().expect("sent");
@@ -135,13 +162,18 @@ impl Active {
 
     /// Sends a flush, or a block of silence, and returns whether the plugin ran it.
     fn runs(&mut self, is_flush: bool) -> bool {
+        self.run(is_flush).is_ok()
+    }
+
+    /// Sends a flush, or a block of silence, and returns what became of it.
+    fn run(&mut self, is_flush: bool) -> Result<(), ProcessError> {
         let mut out = Output::new(&Capacity::default());
         if is_flush {
             self.processor.flush().expect("sent");
             return self
                 .processor
                 .recv_deadline(Instant::now() + LIMIT, &mut [], &mut out)
-                .is_ok();
+                .map(drop);
         }
         let block = Process::new(Samples::new(64));
         let layout = self.controller.activation().layout().clone();
@@ -168,7 +200,7 @@ impl Active {
         self.processor.send(block.audio_in(&inputs)).expect("sent");
         self.processor
             .recv_deadline(Instant::now() + LIMIT, &mut outputs, &mut out)
-            .is_ok()
+            .map(drop)
     }
 
     /// Reads reports until `is_last` finds one, which it returns.
@@ -274,8 +306,14 @@ fn a_mark_is_reached_by_the_next_block_after_what_was_pushed_before() {
 
         // A flush carries a mark as a block does.
         let given = active.controller.value_mark().expect("a mark");
+        active.wait_for_the_controller();
+        while let Some(report) = active.reports.try_next() {
+            assert!(!is_reached(&report, given), "{format}: no flush since");
+        }
+        assert!(active.processor.value_mark() < Some(given), "{format}");
         active.flush();
         active.until_reached(given);
+        assert!(active.processor.value_mark() >= Some(given), "{format}");
     }
 }
 
@@ -379,15 +417,18 @@ fn a_mark_is_reached_once_everything_before_it_has_been_carried() {
         let given = active.controller.value_mark().expect("a mark");
         let is_reached =
             |report: &Report| matches!(report, Report::ValuesTaken(mark) if *mark >= given);
+        active.wait_for_the_controller();
         for _ in 1..values.len() {
             active.flush();
             get(active.controller.save(StatePurpose::Project));
             while let Some(report) = active.reports.try_next() {
                 assert!(!is_reached(&report), "{format}: values still wait");
             }
+            assert!(active.processor.value_mark() < Some(given), "{format}");
         }
         active.flush();
         active.until_reached(given);
+        assert!(active.processor.value_mark() >= Some(given), "{format}");
     }
 }
 
@@ -500,6 +541,7 @@ fn writes_from_two_threads_reach_the_plugin_in_their_order() {
             });
             let written = writers.map(|writer| writer.join().expect("no panic"));
             let (given, last) = written.into_iter().max_by_key(|w| w.0).expect("two");
+            active.wait_for_the_controller();
             active.flush();
             active.until_reached(given);
             assert_eq!(active.read_of(GAIN), last.get(), "{format}, round {round}");
@@ -515,6 +557,7 @@ fn a_single_write_has_a_mark_too() {
         let first = active.controller.set(GAIN, value(0.25)).expect("set");
         let second = active.controller.set(GAIN, value(0.75)).expect("set");
         assert!(second > first, "{format}");
+        active.wait_for_the_controller();
         active.flush();
         active.until_reached(second);
         assert_eq!(active.read_of(GAIN), 0.75, "{format}");
@@ -572,6 +615,7 @@ fn a_value_written_from_another_thread_during_a_restore_stays() {
         while restored.try_wait().is_err() {
             active.flush();
         }
+        active.wait_for_the_controller();
         active.flush();
         active.until_reached(given);
         assert_eq!(active.read_of(GAIN), last.get(), "{format}");
@@ -597,6 +641,7 @@ fn an_edit_that_crossed_a_value_is_not_told() {
         .set_all(&[(GAIN, value(0.875))])
         .expect("set");
     get(turned);
+    active.wait_for_the_controller();
     active.flush();
     active.until_reached(given);
 
@@ -1030,6 +1075,7 @@ fn a_value_set_during_a_restore_stands_over_its_values() {
             .restore(&with_value, StatePurpose::Project);
         let _ = active.controller.set(GAIN, value(0.75)).expect("set");
         let _ = answer(restored);
+        active.wait_for_the_controller();
         active.flush();
         active.flush();
         assert_eq!(
@@ -1112,6 +1158,129 @@ impl Gate {
     fn open(&self) {
         std::fs::remove_file(self.beside(&format!(".{}-gate", self.1))).expect("the gate opens");
     }
+}
+
+/// An offline block waits for the values set before it. While the controller does not take one,
+/// the block neither waits for ever nor passes for one that had it.
+#[test]
+fn an_offline_block_fails_while_the_controller_does_not_take_a_value() {
+    let plugin_files = PluginFiles::new();
+    let gate = Gate::install(Format::Vst3, &plugin_files, "set");
+    let (_server, mut active) = activate_in_mode(
+        Format::Vst3,
+        &plugin_files,
+        Capacity::default(),
+        ProcessMode::Offline,
+    );
+    assert!(active.runs(false), "a block with nothing set");
+    gate.shut();
+    let given = active.controller.set(TONE, value(0.75)).expect("set");
+    gate.wait_for_the_plugin();
+
+    for is_flush in [false, true] {
+        let start = Instant::now();
+        let error = active.run(is_flush).expect_err("the value is not there");
+        assert_eq!(error.kind(), ErrorKind::TimedOut, "{error}");
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+    assert_eq!(active.processor.counts().blocks_lost, Losses::late(1));
+    while let Some(report) = active.reports.try_next() {
+        let is_taken = matches!(report, Report::ValuesTaken(mark) if mark >= given);
+        assert!(!is_taken, "{report:?}");
+    }
+
+    gate.open();
+    assert!(active.runs(false), "once the controller has taken it");
+    active.until_reached(given);
+    assert_eq!(active.processors(TONE), 0.75);
+}
+
+/// What an offline block waits for the controller is not time the plugin takes: a server whose
+/// limit on a block is shorter than the wait is not ended.
+#[test]
+fn an_offline_blocks_wait_for_the_controller_is_not_timed_as_the_plugins() {
+    for is_flush in [false, true] {
+        let plugin_files = PluginFiles::new();
+        let gate = Gate::install(Format::Vst3, &plugin_files, "set");
+        let timeouts = Timeouts::new()
+            .with_spawn(LIMIT)
+            .with_block(Duration::from_secs(1));
+        let server = Server::spawn(SERVER, timeouts)
+            .wait()
+            .expect("the server starts");
+        let (_server, mut active) = activate_on(
+            server,
+            Format::Vst3,
+            &plugin_files,
+            Capacity::default(),
+            ProcessMode::Offline,
+        );
+        assert!(active.runs(is_flush), "a block with nothing set");
+        gate.shut();
+        let _ = active.controller.set(TONE, value(0.75)).expect("set");
+        gate.wait_for_the_plugin();
+        // Longer than the limit on a block, shorter than a block waits for a value.
+        let opens = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(2500));
+            gate.open();
+        });
+        active.run(is_flush).expect("the value came in time");
+        opens.join().expect("opened");
+        assert_eq!(active.processors(TONE), 0.75, "the server is there");
+    }
+}
+
+/// A block or flush that the plugin ran without a value does not say that it carried it: one that
+/// did not wait, and an offline one that gave up.
+#[test]
+fn a_block_does_not_carry_the_mark_of_a_value_the_controller_has_not_taken() {
+    for mode in [ProcessMode::Realtime, ProcessMode::Offline] {
+        let plugin_files = PluginFiles::new();
+        let gate = Gate::install(Format::Vst3, &plugin_files, "set");
+        let (_server, mut active) =
+            activate_in_mode(Format::Vst3, &plugin_files, Capacity::default(), mode);
+        assert!(active.runs(false), "a block with nothing set");
+        gate.shut();
+        let given = active.controller.set(TONE, value(0.75)).expect("set");
+        gate.wait_for_the_plugin();
+        for is_flush in [true, false] {
+            assert_eq!(active.runs(is_flush), mode == ProcessMode::Realtime);
+            let carried = active.processor.value_mark();
+            assert!(carried < Some(given), "{mode:?}: {carried:?}, {given:?}");
+        }
+        gate.open();
+        active.wait_for_the_controller();
+        assert!(active.runs(true), "once the controller has taken it");
+        assert!(active.processor.value_mark() >= Some(given), "{mode:?}");
+        active.until_reached(given);
+    }
+}
+
+/// A change pushed to a block after a value was set, and before the controller took that one, is
+/// the newer: the value does not replace it when it arrives.
+#[test]
+fn a_push_made_before_the_controller_took_a_value_stands_over_it() {
+    let plugin_files = PluginFiles::new();
+    let gate = Gate::install(Format::Vst3, &plugin_files, "set");
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    active.push_and_run(None);
+    gate.shut();
+    // The controller is busy with this one, so the next waits behind it.
+    let _ = active.controller.set(TONE, value(0.75)).expect("set");
+    gate.wait_for_the_plugin();
+    let given = active.controller.set(GAIN, value(0.25)).expect("set");
+    active.push_and_run(Some((GAIN, value(0.75))));
+    gate.open();
+    active.wait_for_the_controller();
+    active.flush();
+    active.until_reached(given);
+    assert_eq!(active.processors(GAIN), 0.75);
+    assert_eq!(get(active.controller.value(GAIN)), value(0.75));
+    assert_eq!(active.controller.pending(), []);
 }
 
 /// A pushed change is pending, and saved as such, from the send of its block until the plugin has
@@ -1203,6 +1372,7 @@ fn the_later_of_two_edits_in_one_call_stands() {
         .controller
         .restore(&telling(EDIT_TWICE), StatePurpose::Project));
     let _ = active.controller.set(GAIN, value(0.75)).expect("set");
+    active.wait_for_the_controller();
     active.push_and_run(None);
     while active.reports.try_next().is_some() {}
     // In this call the window gives `Gain` 0.25, then 0.5.
@@ -1343,6 +1513,48 @@ fn a_value_of_a_block_a_restore_did_not_wait_for_is_the_one_read() {
     let plays = active.processors(GAIN);
     assert_eq!(get(active.controller.value(GAIN)).get(), plays);
     assert_eq!(active.read_of(GAIN), plays);
+}
+
+/// A change in the plugin's window whose notice the app never takes, given again at an
+/// activation: a value set after that one is what the next activation has.
+#[test]
+fn an_edit_given_at_one_activation_does_not_replace_a_value_set_after_it() {
+    let plugin_files = PluginFiles::new();
+    let (_server, mut active) = active(Format::Vst3, &plugin_files);
+    get(active
+        .controller
+        .restore(&telling(EDIT_AT_TRACK), StatePurpose::Project));
+    get(active.controller.set_track(&TrackInfo::default()));
+    let setup = |layout| {
+        let block = MaxBlock::new(Samples::new(64)).expect("a block size");
+        Setup::new(SampleRate::HZ_44100, block, layout)
+    };
+    let Active {
+        controller,
+        processor,
+        reports,
+        ..
+    } = active;
+    let layout = controller.activation().layout().clone();
+    let plugin = get(controller.deactivate(processor)).plugin;
+    let (controller, processor) = get(plugin.activate::<f32>(setup(layout.clone())));
+    let mut active = Active {
+        controller,
+        processor,
+        reports,
+        seen: Vec::new(),
+    };
+    let _ = active.controller.set(GAIN, value(0.625)).expect("set");
+    active.push_and_run(None);
+    let Active {
+        controller,
+        processor,
+        ..
+    } = active;
+    let plugin = get(controller.deactivate(processor)).plugin;
+    let (mut controller, _processor) = get(plugin.activate::<f32>(setup(layout)));
+    assert_eq!(get(controller.value(GAIN)), value(0.625));
+    assert_eq!(controller.pending(), []);
 }
 
 /// A change in the plugin's window whose notice the app has not taken, then a push that a block

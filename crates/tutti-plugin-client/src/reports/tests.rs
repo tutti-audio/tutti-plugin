@@ -1,5 +1,6 @@
 use super::*;
-use tutti_plugin_types::ErrorKind;
+use tutti_plugin_types::{ErrorKind, Exit, ExitCause, ParamId, ValueMark};
+use tutti_units::Normalized;
 
 fn value(id: u32, of: f64) -> Report {
     Report::Notice(Notice::Edit {
@@ -20,10 +21,7 @@ fn all(queue: &ReportQueue) -> Vec<Report> {
 }
 
 fn exit() -> Exit {
-    Exit {
-        status: None,
-        cause: ExitCause::Exited,
-    }
+    Exit::new(None, ExitCause::Exited)
 }
 
 #[test]
@@ -64,9 +62,9 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
         queue.push(gesture(1, EditKind::Begin));
         queue.push(value(1, f64::from(step % 100) / 100.0));
         queue.push(gesture(1, EditKind::End));
-        queue.push(Report::ValuesTaken(ValueMark(u64::from(step))));
+        queue.push(Report::ValuesTaken(ValueMark::new(u64::from(step))));
         queue.push(Report::ValuesRead {
-            at: ValueMark(u64::from(step)),
+            at: ValueMark::new(u64::from(step)),
             values: Ok(Vec::new()),
         });
     }
@@ -84,7 +82,7 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
     assert_eq!(count(|r| matches!(r, Report::ValuesRead { .. })), 1);
     assert!(reports.contains(&Report::Notice(Notice::PortsRenamed)));
     assert!(reports.contains(&Report::Notice(Notice::Restart(why))));
-    assert!(reports.contains(&Report::ValuesTaken(ValueMark(9_999))));
+    assert!(reports.contains(&Report::ValuesTaken(ValueMark::new(9_999))));
     // The last value, whose gesture's markers were dropped.
     assert!(reports.contains(&value(1, 0.99)), "{reports:?}");
     assert_eq!(reports.last(), Some(&Report::Ended(exit())));
@@ -94,7 +92,7 @@ fn a_flood_drops_markers_and_counts_them_and_nothing_else() {
 fn a_reading_that_failed_keeps_the_last_values_read() {
     let queue = ReportQueue::default();
     let reading = |at, values| Report::ValuesRead {
-        at: ValueMark(at),
+        at: ValueMark::new(at),
         values,
     };
     let failed = || Err(tutti_plugin_types::Error::new(ErrorKind::Gone, "gone"));
@@ -151,10 +149,10 @@ fn losses_that_do_not_stop_leave_the_first_of_them_where_it_is() {
 #[test]
 fn nothing_follows_the_close() {
     let queue = ReportQueue::default();
-    queue.push(Report::ValuesTaken(ValueMark(1)));
+    queue.push(Report::ValuesTaken(ValueMark::new(1)));
     queue.close();
-    queue.push(Report::ValuesTaken(ValueMark(2)));
-    assert_eq!(all(&queue), [Report::ValuesTaken(ValueMark(1))]);
+    queue.push(Report::ValuesTaken(ValueMark::new(2)));
+    assert_eq!(all(&queue), [Report::ValuesTaken(ValueMark::new(1))]);
 }
 
 #[test]

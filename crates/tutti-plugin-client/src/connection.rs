@@ -5,7 +5,8 @@
 //! loaded plugin) from a `Weak`, and may be where the last one is dropped (by a notify function, or
 //! with an answer nobody takes): the drop then leaves that thread to end by itself.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::values::SharedValues;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -32,7 +33,9 @@ use crate::group::{Group, Leader};
 use crate::limit_thread;
 use crate::notice_tracker::NoticeTracker;
 use crate::reply;
-use crate::reports::{Exit, ExitCause, Report, ReportQueue, ValueMark};
+use tutti_plugin_types::{Exit, ExitCause, Report, ValueMark};
+
+use crate::reports::ReportQueue;
 use crate::watchdog::{CallKind, Timeouts, is_past_limit};
 use tutti_plugin_types::Notify;
 use tutti_plugin_types::hosting::{self, NoAnswer, ReplySender};
@@ -75,14 +78,12 @@ impl Shared {
     }
 
     fn server_exit(&self) -> Exit {
-        Exit {
-            status: self.exit_status(),
-            cause: match self.kill_cause.load(Ordering::Acquire) {
-                CAUSE_KILLED => ExitCause::Killed,
-                CAUSE_TIMED_OUT => ExitCause::TimedOut,
-                _ => ExitCause::Exited,
-            },
-        }
+        let cause = match self.kill_cause.load(Ordering::Acquire) {
+            CAUSE_KILLED => ExitCause::Killed,
+            CAUSE_TIMED_OUT => ExitCause::TimedOut,
+            _ => ExitCause::Exited,
+        };
+        Exit::new(self.exit_status(), cause)
     }
 }
 
@@ -148,16 +149,39 @@ struct PendingCall {
     limit_counts_from: Instant,
 }
 
+/// How many values may wait for one controller before only the latest of each parameter is kept.
+const MOST_VALUES_TO_SEND: usize = 1024;
+
+/// A value given to a parameter, with its turn.
+type ValueToSend = (ParamId, Normalized, u64);
+
+/// Adds `values` to those that wait. What waits never gets longer than [`MOST_VALUES_TO_SEND`], or
+/// than the number of parameters if that is greater, and always ends each parameter on its latest
+/// value.
+fn add_values_to_send(unsent: &mut Vec<ValueToSend>, values: &[ValueToSend]) {
+    unsent.extend_from_slice(values);
+    if unsent.len() > MOST_VALUES_TO_SEND {
+        let mut seen = HashSet::new();
+        unsent.reverse();
+        unsent.retain(|&(id, ..)| seen.insert(id));
+        unsent.reverse();
+    }
+}
+
 /// The values on their way to the controller of one active VST 3 plugin or Audio Unit: one message
-/// at a time, so that a knob being turned sends no more than the server takes.
+/// at a time, so that a knob being turned sends no more messages than the server takes.
 #[derive(Default)]
 struct ValueSends {
-    /// Each with its turn, by which the server passes over one that something newer replaced.
-    unsent: BTreeMap<ParamId, (Normalized, u64)>,
+    /// In the order they were given, each with its turn, by which the server passes over one that
+    /// something newer replaced. All of them, so that a refused one leaves the one before it: only
+    /// past [`MOST_VALUES_TO_SEND`] does the latest of each parameter stand for the rest.
+    unsent: Vec<ValueToSend>,
     /// The mark of the values given since the last message.
     unsent_mark: Option<u64>,
     /// The calls on their way.
     in_flight: Vec<u64>,
+    /// Where a VST 3 value the controller refused is taken out of.
+    table: Option<Arc<SharedValues>>,
 }
 
 pub(crate) type AraNotifySink = Arc<dyn Fn(wire::ara::Notify) + Send + Sync>;
@@ -236,8 +260,7 @@ impl State {
         let Some(entry) = self.plugins.get_mut(&plugin) else {
             return;
         };
-        let values = values.iter().map(|&(id, value, turn)| (id, (value, turn)));
-        entry.value_sends.unsent.extend(values);
+        add_values_to_send(&mut entry.value_sends.unsent, values);
         entry.value_sends.unsent_mark = entry.value_sends.unsent_mark.max(Some(mark));
         if is_at_once && entry.value_sends.in_flight.is_empty() {
             self.send_unsent_values(plugin);
@@ -252,12 +275,9 @@ impl State {
         let Some(mark) = entry.value_sends.unsent_mark.take() else {
             return;
         };
-        let values: Vec<_> = mem::take(&mut entry.value_sends.unsent)
-            .into_iter()
-            .map(|(id, (value, turn))| (id, value, turn))
-            .collect();
+        let values = mem::take(&mut entry.value_sends.unsent);
         let notify = entry.notify.clone();
-        // Values are few, one for each parameter at most, so they are encoded under the lock.
+        // Values are few, so they are encoded under the lock.
         let ask = Ask::SetValues { mark, values };
         let Ok(request) = Unnumbered::new(plugin, &ask) else {
             return;
@@ -468,7 +488,7 @@ impl Connection {
 
     /// Why a server that sent no first message is gone.
     pub(crate) fn start_error(&self) -> Error {
-        match self.shared.server_exit().cause {
+        match self.shared.server_exit().cause() {
             ExitCause::TimedOut => Error::new(
                 ErrorKind::TimedOut,
                 "spawn: the server sent no first message in time",
@@ -581,6 +601,13 @@ impl Connection {
         write(&mut |mark, values| state.set_values(plugin, mark, values, is_at_once))
     }
 
+    /// The values of an activation of `plugin` whose controller is asked first.
+    pub(crate) fn set_values_table(&self, plugin: InstanceId, table: Arc<SharedValues>) {
+        if let Some(entry) = self.shared.state().plugins.get_mut(&plugin) {
+            entry.value_sends.table = Some(table);
+        }
+    }
+
     /// Closes the plugin's stream and forgets it.
     pub(crate) fn remove(&self, plugin: InstanceId) {
         let removed = self.shared.state().plugins.remove(&plugin);
@@ -645,8 +672,9 @@ impl Connection {
     /// The plugin is being deactivated.
     pub(crate) fn remove_tracker(&self, plugin: InstanceId) {
         if let Some(plugin) = self.shared.state().plugins.get_mut(&plugin) {
+            // What waits for the controller goes ahead of the deactivation, and a refusal is
+            // still taken out of the table.
             plugin.tracker = None;
-            plugin.value_sends = ValueSends::default();
         }
     }
 
@@ -988,9 +1016,40 @@ fn read_messages(
     }
 }
 
+impl Shared {
+    fn remove_refused_value(&self, plugin: InstanceId, refused: &[wire::Refused]) {
+        let to = self.state().plugins.get(&plugin).map(|entry| {
+            let table = entry.value_sends.table.clone();
+            (table, Arc::clone(&entry.reports), entry.notify.clone())
+        });
+        let Some((table, reports, notify)) = to else {
+            return;
+        };
+        for refused in refused {
+            if let Some(table) = &table {
+                table
+                    .lock_table()
+                    .remove_refused_value(refused.id, refused.turn, refused.before);
+            }
+            reports.push(Report::Notice(Notice::SetRefused { id: refused.id }));
+        }
+        call_notify(notify);
+    }
+}
+
 fn handle_message(shared: &Shared, message: Message) {
     match message {
-        Message::Answer { call, answer, .. } => {
+        Message::Answer {
+            call,
+            plugin,
+            answer,
+        } => {
+            // Before anything says so: the value is in no list by then.
+            if let Ok(Answer::ValuesSet { refused }) = &answer
+                && !refused.is_empty()
+            {
+                shared.remove_refused_value(plugin, refused);
+            }
             let call = {
                 let mut state = shared.state();
                 if state.block_time_call == Some(call) {
@@ -1057,7 +1116,7 @@ fn handle_message(shared: &Shared, message: Message) {
                 .get(&plugin)
                 .map(|entry| (Arc::clone(&entry.reports), entry.notify.clone()));
             if let Some((reports, notify)) = to {
-                reports.push(Report::ValuesTaken(ValueMark(mark)));
+                reports.push(Report::ValuesTaken(ValueMark::new(mark)));
                 call_notify(notify);
             }
         }

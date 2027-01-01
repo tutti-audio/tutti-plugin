@@ -179,6 +179,8 @@ fn run(format: Format, acts: &[Act]) -> Option<String> {
         world.act(act);
     }
     world.finish();
+    // At rest: the controller has every value set, so that a block from here on brings the last.
+    get(world.controller.value_to_text(GAIN, Normalized::MIN));
     for _ in 0..4 {
         world.block();
     }

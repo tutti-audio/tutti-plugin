@@ -269,6 +269,24 @@ impl Blocks {
     }
 }
 
+impl Blocks {
+    /// The block or flush that runs now, to ask [`has_ended`](Self::has_ended) of later.
+    #[must_use]
+    pub fn running(&self) -> Option<u64> {
+        let count = self.count.load(Ordering::Acquire);
+        (!count.is_multiple_of(2)).then_some(count)
+    }
+
+    /// Whether `block`, which [`running`](Self::running) gave, has ended, whether or not another
+    /// runs by now. All it did is then to be seen.
+    #[must_use]
+    pub fn has_ended(&self, block: u64) -> bool {
+        fence(Ordering::SeqCst);
+        // Acquire, to see all that the block did.
+        self.count.load(Ordering::Acquire) != block
+    }
+}
+
 impl Drop for RunningBlock<'_> {
     fn drop(&mut self) {
         // Release, for the waiting load's Acquire.

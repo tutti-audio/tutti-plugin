@@ -51,21 +51,23 @@ pub(crate) struct ParamSender {
     /// In slot order, which is id order.
     params: Box<[Param]>,
     /// The last value set in each slot.
-    set: Box<[Option<SetRecord>]>,
+    set: Box<[Option<LastSetValue>]>,
     /// The turn of the last edit of each slot that the plugin had when it was told of, or 0.
     had: Box<[u64]>,
-    carrier: SeqSlotsWriter<ParamSlotCells>,
+    carrier: SeqSlotsWriter<ValueTurnAndUse>,
     /// What each parameter's value in the plugin comes from.
     turn_table: TurnTable,
     /// The processor's blocks.
     blocks: Arc<Blocks>,
     /// A load went on while a block ran, which is not yet reported.
-    is_block_late: bool,
+    late_block: Option<u64>,
     /// The turn of the newest value the controller has in each slot: of what the processor says
     /// it has, the controller takes nothing older.
     controller: Box<[u64]>,
     /// The turn of the last edit of each slot, or 0.
     edited: Box<[u64]>,
+    /// The turn of the newest value sent to the plugin in a call in each slot, or 0.
+    sent: Box<[u64]>,
     /// What the controller answered in each slot after it was [told](ParamSender::told) a value
     /// that the processor gets from the caller.
     told: Box<[Option<Normalized>]>,
@@ -75,7 +77,7 @@ pub(crate) struct ParamSender {
 
 /// The value last set for a parameter.
 #[derive(Debug, Clone, Copy)]
-struct SetRecord {
+struct LastSetValue {
     value: Normalized,
     /// The turn of the act that set it.
     turn: u64,
@@ -83,7 +85,7 @@ struct SetRecord {
 
 /// One slot of the carrier: the bits of a normalized value, its turn, and what the value is to the
 /// plugin, [`TO_GIVE`], [`SYNCED`] or [`SET_AT_THE_CALL`].
-pub(crate) type ParamSlotCells = [u64; 3];
+pub(crate) type ValueTurnAndUse = [u64; 3];
 
 /// The plugin is to be given the value: [`ParamSender::store`].
 pub(crate) const TO_GIVE: u64 = 0;
@@ -94,7 +96,7 @@ pub(crate) const SET_AT_THE_CALL: u64 = 2;
 
 /// The two ends of an activation's values: `params` is in slot order.
 pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
-    let (carrier, slots) = seq_slots::<ParamSlotCells>(params.len());
+    let (carrier, slots) = seq_slots::<ValueTurnAndUse>(params.len());
     let turn_table = TurnTable::new(params.len());
     let loads = WriteGuards::default();
     let receiver = ParamReceiver::new(slots, turn_table.clone(), loads.clone(), params.len());
@@ -104,8 +106,9 @@ pub(crate) fn channel(params: Box<[Param]>) -> (ParamSender, ParamReceiver) {
         told: vec![None; params.len()].into_boxed_slice(),
         controller: vec![0; params.len()].into_boxed_slice(),
         edited: vec![0; params.len()].into_boxed_slice(),
+        sent: vec![0; params.len()].into_boxed_slice(),
         blocks: Arc::default(),
-        is_block_late: false,
+        late_block: None,
         params,
         carrier,
         turn_table,
@@ -146,7 +149,7 @@ impl ParamSender {
     pub(crate) fn store_at(&mut self, slot: usize, value: Normalized, turn: u64) {
         self.carrier
             .write(slot, [value.get().to_bits(), turn, TO_GIVE]);
-        self.set[slot] = Some(SetRecord { value, turn });
+        self.set[slot] = Some(LastSetValue { value, turn });
         self.controller_has(slot, turn);
         self.told[slot] = None;
     }
@@ -219,15 +222,28 @@ impl ParamSender {
             std::thread::sleep(Duration::from_micros(50));
             start.elapsed() < BLOCK_WAIT
         });
-        self.is_block_late |= !has_ended;
+        if !has_ended {
+            // None if it has ended since the wait gave up: what it gave the plugin is before the
+            // load's, which replaces it.
+            self.late_block = self.blocks.running().or(self.late_block);
+        }
         guard
+    }
+
+    /// Whether a load went on while a block ran that has not been seen to end.
+    pub(crate) fn has_late_block(&self) -> bool {
+        self.late_block.is_some()
     }
 
     /// Whether a load went on while a block ran, and that block has ended since: the plugin may
     /// then have a value from before the load. Answers so once.
     pub(crate) fn take_late_block(&mut self) -> bool {
-        let is_over = self.is_block_late && self.blocks.wait_for_running(|| false);
-        self.is_block_late &= !is_over;
+        let is_over = self
+            .late_block
+            .is_some_and(|block| self.blocks.has_ended(block));
+        if is_over {
+            self.late_block = None;
+        }
         is_over
     }
 
@@ -305,7 +321,19 @@ impl ParamSender {
         if has_it {
             self.turn_table.advance(slot, turn);
         }
+        self.record_sent_turn(slot, turn);
         self.tell(slot, value, turn, SET_AT_THE_CALL);
+    }
+
+    /// A call sends the plugin the value of the act of `turn` in `slot`.
+    pub(crate) fn record_sent_turn(&mut self, slot: usize, turn: u64) {
+        self.sent[slot] = self.sent[slot].max(turn);
+    }
+
+    /// Whether the plugin has been given something newer in `slot` than the last value
+    /// [sent to it](Self::record_sent_turn): a push, a load, or what it changed itself.
+    pub(crate) fn is_given_newer_than_sent(&self, slot: usize) -> bool {
+        self.turn_table.turn_of(slot) > self.sent[slot]
     }
 
     fn tell(&mut self, slot: usize, value: Normalized, turn: u64, what: u64) {
@@ -324,6 +352,11 @@ impl ParamSender {
         self.turn_table
             .is_newer(slot, set.turn)
             .then_some(set.value)
+    }
+
+    /// The parameters' ids, in slot order.
+    pub(crate) fn ids(&self) -> Vec<ParamId> {
+        self.params.iter().map(|p| p.id).collect()
     }
 
     /// How many slots there are.
@@ -384,6 +417,20 @@ mod tests {
         assert_eq!(sender.turn_table().turn_of(0), load);
     }
 
+    /// A plugin server sends an Audio Unit a set value in a call, and a block brings the same
+    /// value: that is nothing newer, a later push is.
+    #[test]
+    fn a_block_of_a_sent_value_gives_nothing_newer() {
+        let (mut sender, _receiver) = one_param();
+        let set = sender.turn_table().draw();
+        sender.record_sent_turn(0, set);
+        sender.turn_table().advance(0, set);
+        assert!(!sender.is_given_newer_than_sent(0));
+        let push = sender.turn_table().draw();
+        sender.turn_table().advance(0, push);
+        assert!(sender.is_given_newer_than_sent(0));
+    }
+
     /// An edit read late does not take the place of a value set since.
     #[test]
     fn an_edit_older_than_a_set_value_is_left() {
@@ -424,5 +471,21 @@ mod tests {
         drop(loading);
         assert_eq!(given(&mut receiver), []);
         assert!(!receiver.any_waiting());
+    }
+
+    /// A block that a load did not wait for has ended, though the next one runs.
+    #[test]
+    fn a_late_block_is_over_once_it_has_ended() {
+        let (mut sender, _receiver) = one_param();
+        let blocks = sender.blocks();
+        let late = blocks.enter();
+        let loading = sender.loading();
+        drop(loading);
+        assert!(sender.has_late_block());
+        assert!(!sender.take_late_block(), "it runs");
+        drop(late);
+        let _next = blocks.enter();
+        assert!(sender.take_late_block());
+        assert!(!sender.has_late_block());
     }
 }

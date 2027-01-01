@@ -25,7 +25,7 @@ use tutti_plugin_types::{
     Error, Event, Failed, Host, InstanceId, MenuAction, MenuItem, NoteName, Notice, Output,
     ParamChange, ParamId, ParamInfo, ParamModulation, PluginSource, PortConfig, PortConfigId,
     Ports, PresetLocation, Process, ProcessError, ProcessStatus, ProcessorCounts, ProgramList,
-    PushError, Setup, State, StatePurpose, TrackInfo,
+    PushError, Report, Setup, State, StatePurpose, TrackInfo, ValueMark,
 };
 use tutti_units::{Normalized, Tail};
 
@@ -89,14 +89,23 @@ impl<T> std::ops::DerefMut for PluginWithReports<T> {
 impl<T> PluginWithReports<T> {
     /// The notices among the reports not yet read, as a take would give them.
     fn taken(&mut self) -> Vec<Notice> {
+        self.taken_with_reports().0
+    }
+
+    /// The notices among the reports not yet read, and the others.
+    fn taken_with_reports(&mut self) -> (Vec<Notice>, Vec<Report>) {
+        let mut others = Vec::new();
         let notices: tutti_plugin_types::Notices = std::iter::from_fn(|| self.reports.try_next())
             .filter_map(|report| match report {
                 client::Report::Notice(notice) => Some(notice),
-                _ => None,
+                other => {
+                    others.push(other);
+                    None
+                }
             })
             .collect();
         // In the order a take gives them in process, which the cases are written for.
-        notices.into_vec()
+        (notices.into_vec(), others)
     }
 }
 
@@ -508,6 +517,8 @@ pub(crate) struct Deactivated {
     pub(crate) stop_error: Option<Error>,
     pub(crate) pending: Vec<(ParamId, Normalized)>,
     pub(crate) notices: Vec<Notice>,
+    /// In a server, what its stream had beside the notices by the answer.
+    pub(crate) reports: Vec<Report>,
 }
 
 /// An activation's main-thread half.
@@ -556,6 +567,53 @@ impl Controller {
         match self {
             Controller::Local(controller, ids) => controller.set(ids.host_id(id), value),
             Controller::Remote(controller, ids) => controller.set(ids.host_id(id), value).map(drop),
+        }
+    }
+
+    /// Returns once the plugin's controller has every value set so far, so that a block or flush
+    /// sent from here on brings them. A server asks it first, on its main thread; in this process
+    /// it has them when `set` returns.
+    #[track_caller]
+    pub(crate) fn wait_for_the_controller(&mut self) {
+        if let Controller::Remote(controller, _) = self {
+            // Any request is answered after the values given before it.
+            let id = controller.check_writable()[0].0;
+            answer(&mut controller.value_to_text(id, Normalized::MIN)).expect("an answer");
+        }
+    }
+
+    pub(crate) fn set_all(&mut self, values: &[(ParamId, Normalized)]) -> Result<ValueMark, Error> {
+        let (Controller::Local(_, ids) | Controller::Remote(_, ids)) = self;
+        let values: Vec<_> = values
+            .iter()
+            .map(|&(id, value)| (ids.host_id(id), value))
+            .collect();
+        match self {
+            Controller::Local(controller, _) => controller.set_all(&values),
+            Controller::Remote(controller, _) => controller.set_all(&values),
+        }
+    }
+
+    pub(crate) fn read_values(&mut self) -> Result<ValueMark, Error> {
+        match self {
+            Controller::Local(controller, _) => controller.read_values(),
+            Controller::Remote(controller, _) => controller.read_values(),
+        }
+    }
+
+    /// The reports that are there now, their ids as the cases have them.
+    pub(crate) fn reports(&mut self) -> Vec<Report> {
+        match self {
+            Controller::Local(controller, ids) => {
+                std::iter::from_fn(|| controller.try_next_report())
+                    .map(|report| ids.report(report))
+                    .collect()
+            }
+            Controller::Remote(controller, ids) => {
+                std::iter::from_fn(|| controller.reports.try_next())
+                    .map(|report| ids.report(report))
+                    .collect()
+            }
         }
     }
 
@@ -867,12 +925,29 @@ impl Controller {
         match (self, processor) {
             (Controller::Local(controller, mut ids), Processor::Local(processor, _)) => {
                 match controller.deactivate(processor) {
-                    Ok(deactivated) => Ok(Deactivated {
-                        plugin: Plugin::Local(deactivated.plugin),
-                        stop_error: deactivated.stop_error,
-                        pending: ids.values(deactivated.pending),
-                        notices: ids.notices(deactivated.notices),
-                    }),
+                    Ok(deactivated) => {
+                        let mut plugin = deactivated.plugin;
+                        let mut notices = Vec::new();
+                        let mut reports = Vec::new();
+                        while let Some(report) = plugin.try_next_report() {
+                            match report {
+                                Report::Notice(notice) => notices.push(notice),
+                                other => reports.push(other),
+                            }
+                        }
+                        let notices = ids.notices(notices);
+                        let reports = reports
+                            .into_iter()
+                            .map(|report| ids.report(report))
+                            .collect();
+                        Ok(Deactivated {
+                            plugin: Plugin::Local(plugin),
+                            stop_error: deactivated.stop_error,
+                            pending: ids.values(deactivated.pending),
+                            notices,
+                            reports,
+                        })
+                    }
                     Err(failed) => {
                         Err(failed
                             .map(|(c, p)| (Controller::Local(c, ids), Processor::Local(p, ids))))
@@ -888,12 +963,18 @@ impl Controller {
                             reports,
                         };
                         // Before the ids go with the plugin: this take is the one a load is hidden from.
-                        let notices = ids.notices(plugin.taken());
+                        let (notices, reports) = plugin.taken_with_reports();
+                        let notices = ids.notices(notices);
+                        let reports = reports
+                            .into_iter()
+                            .map(|report| ids.report(report))
+                            .collect();
                         Ok(Deactivated {
                             plugin: Plugin::Remote(plugin, ids),
                             stop_error: deactivated.stop_error,
                             pending: ids.values(deactivated.pending),
                             notices,
+                            reports,
                         })
                     }
                     Err(failed) => Err(refused(failed, |(handle, p)| {

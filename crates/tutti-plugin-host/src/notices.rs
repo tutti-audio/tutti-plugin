@@ -4,14 +4,18 @@
 //! and turns them into [`Notice`]s. The layer keeps nothing but the flags an activation took and
 //! could not satisfy.
 
+use tutti_plugin_types::Report;
 use tutti_plugin_types::turn_table;
 use tutti_plugin_types::{
     ControlPageId, ControllerCounts, EditorSize, MenuRequest, Notice, Notices, RestartReasons,
 };
 use tutti_units::Tail;
 
+use tutti_rt_seqlock::WriteGuard;
+
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
+use crate::reports::drain_notices;
 use crate::{Controller, Plugin};
 
 /// The notices raised and not yet returned, as flags.
@@ -196,13 +200,46 @@ impl Plugin {
         let mut edits = std::mem::take(&mut *self.edits);
         edits.append(each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::finish_take(plugin, &mut raised)));
         raised.editor |= edits.editor;
-        *self.notices_lost += raised.param_clears.losses();
+        self.carried.notices_lost += raised.param_clears.losses();
         if raised.editor_closed {
             self.drop_answer_if_editor_closed();
         }
-        let mut notices = raised.notices(None);
+        // Those of the last activation that were not read came first.
+        let mut notices = drain_notices(&mut self.carried.queued);
+        notices.extend(raised.notices(None));
         notices.extend(edits.notices);
         notices
+    }
+
+    /// Returns the next thing the plugin says, or `None` if there is nothing now. It never waits.
+    ///
+    /// The stream is the one of [`Controller::try_next_report`](crate::Controller::try_next_report):
+    /// what you had not read at a deactivation is here, in order, with a reading asked for and not
+    /// yet given answered with what the plugin had at the end. The next activation goes on with
+    /// what you leave.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::{Plugin, Report};
+    ///
+    /// fn read(plugin: &mut Plugin) {
+    ///     while let Some(report) = plugin.try_next_report() {
+    ///         if let Report::Notice(notice) = report {
+    ///             println!("{notice:?}");
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    pub fn try_next_report(&mut self) -> Option<Report> {
+        if let Some(report) = self.carried.queued.pop_front() {
+            return Some(report);
+        }
+        let notices = self.take_notices();
+        self.carried
+            .queued
+            .extend(notices.into_iter().map(Report::Notice));
+        self.carried.queued.pop_front()
     }
 }
 
@@ -216,6 +253,13 @@ impl Controller {
     /// Call it regularly on the main thread: after blocks, after other calls into the plugin, and
     /// when the host's [`with_notify`](crate::Host::with_notify) function runs. Do not rely on it
     /// alone, because some changes do not cause one. It never waits.
+    ///
+    /// Until you call it, or [`try_next_report`](Self::try_next_report):
+    ///
+    /// - you do not learn that the plugin needs a restart or changed its parameters or latency;
+    /// - a CLAP plugin's main-thread work that it asked for does not run;
+    /// - a VST 3 plugin's window does not follow the values the audio was given, and a knob your
+    ///   user turns there is not sure to reach the audio.
     ///
     /// # Examples
     ///
@@ -265,10 +309,15 @@ impl Controller {
     ///
     /// # Activating and deactivating
     ///
-    /// - An activation reads the ports, parameters, latency and tail again, so earlier changes of
-    ///   these are not reported. Everything else the plugin raised before is in the first call.
-    /// - Notices you have not taken when you deactivate the plugin are in
-    ///   [`Deactivated::notices`](crate::Deactivated::notices).
+    /// - An activation reads the ports, parameters, latency and tail again. What the plugin raised
+    ///   about these while it was inactive, and no take or
+    ///   [`try_next_report`](Self::try_next_report) had gathered, is dropped; everything else it
+    ///   raised is in the first call. A notice already gathered and not given stays, also one of
+    ///   these.
+    /// - Notices you have not taken when you deactivate the plugin stay with it: take them from
+    ///   [`Plugin::take_notices`](crate::Plugin::take_notices) or
+    ///   [`Plugin::try_next_report`](crate::Plugin::try_next_report). [`close`](Self::close) loses
+    ///   them.
     ///
     /// # CLAP
     ///
@@ -341,7 +390,9 @@ impl Controller {
             self.drop_answer_if_editor_closed();
         }
         let tail = raised.tail.then(|| self.binding.tail());
-        let mut notices = raised.notices(tail);
+        // Those gathered for the stream and not given came first.
+        let mut notices = self.inner.reporting.drain_notices();
+        notices.append(&mut raised.notices(tail));
         notices.append(&mut self.inner.edits);
         notices
     }
@@ -393,8 +444,22 @@ impl Controller {
         // Before the values are followed: a value the controller has changed since an edit replaces the edit's.
         self.collect_edits();
         self.apply_values_change();
-        // After the edits and a values change, so that what they brought is not overwritten.
-        self.binding.send_values_to_controller(&self.inner.sender);
+        // After the edits and a values change, so that what they brought is not overwritten. Not
+        // while a late block runs: what it gave is for the controller once it has ended, and
+        // would be passed over as older than the state now.
+        if !self.inner.sender.has_late_block() {
+            self.binding.send_values_to_controller(&self.inner.sender);
+        }
+    }
+
+    /// [`ParamSender::loading`]. With a block that goes on, what earlier blocks gave is told
+    /// the controller first: the load replaces it.
+    pub(crate) fn loading_without_late_values(&mut self) -> WriteGuard {
+        let loading = self.inner.sender.loading();
+        if self.inner.sender.has_late_block() {
+            self.binding.send_values_to_controller(&self.inner.sender);
+        }
+        loading
     }
 
     /// Follows a values change the plugin reported, if one is kept.
@@ -419,6 +484,11 @@ impl Controller {
     /// Reads the edits, keeps their notices for the take and gives the processor the values it has
     /// not heard of.
     pub(crate) fn collect_edits(&mut self) {
+        for slot in 0..self.inner.sender.len() {
+            if self.inner.sender.is_given_newer_than_sent(slot) {
+                self.binding.forget_sent_value(slot);
+            }
+        }
         let edits = self.binding.take_edits();
         self.keep_edits(edits);
     }

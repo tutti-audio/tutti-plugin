@@ -140,7 +140,8 @@ impl Timeouts {
 
     /// Returns these limits with `limit` for one block, in place of 10 seconds: how long a
     /// plugin's audio thread may stay in one. Leave room for blocks rendered offline, which may
-    /// take far longer than they last.
+    /// take far longer than they last. What an offline block waits, before the plugin runs it, for
+    /// a value set before it is not part of this.
     ///
     /// The server is asked while it is idle, so a block that hangs while a call runs is found
     /// after the call.

@@ -2,7 +2,7 @@
 //! knows a parameter by the hash of its key path, so the wrappers of the `hosting` module translate in both directions.
 //! An id the host gives that is no such hash stays as it is, so that it equals no number and fails its case.
 
-use tutti_plugin_types::{ControlPage, Error, Notice, ParamId, State};
+use tutti_plugin_types::{ControlPage, Error, Notice, ParamId, Report, State};
 
 use crate::Format;
 
@@ -98,6 +98,18 @@ impl Ids {
         list: Result<Vec<(ParamId, Error)>, Error>,
     ) -> Result<Vec<(ParamId, Error)>, Error> {
         list.map(|list| self.values(list))
+    }
+
+    /// `report` with the parameters called by their numbers.
+    pub(crate) fn report(self, mut report: Report) -> Report {
+        match &mut report {
+            Report::Notice(Notice::Edit { id, .. }) => *id = self.number_of(*id),
+            Report::ValuesRead {
+                values: Ok(values), ..
+            } => *values = self.values(std::mem::take(values)),
+            _ => {}
+        }
+        report
     }
 
     /// `notices` with the parameters called by their numbers, less a [hidden](Self::load_hidden) load's.

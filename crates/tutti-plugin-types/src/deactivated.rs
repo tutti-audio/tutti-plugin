@@ -1,10 +1,12 @@
 use tutti_units::Normalized;
 
-use crate::{Error, Notice, ParamId};
+use crate::{Error, ParamId};
 
 /// A plugin that was just deactivated, and what was left over.
 ///
-/// You get this from `Controller::deactivate`.
+/// You get this from `Controller::deactivate`. What the plugin told your app and you had not read
+/// is not here: it stays in the stream of reports, which a plugin in a server has beside it, and
+/// one in your own process takes with it (`Plugin::try_next_report`).
 ///
 /// # Examples
 ///
@@ -30,10 +32,6 @@ pub struct Deactivated<P> {
     ///
     /// To keep them, set them again after the next activation.
     pub pending: Vec<(ParamId, Normalized)>,
-    /// What the plugin told your app that you had not taken yet.
-    ///
-    /// A change of the tail is left out, because the next activation reads the tail again.
-    pub notices: Vec<Notice>,
 }
 
 impl<P> Deactivated<P> {
@@ -45,7 +43,6 @@ impl<P> Deactivated<P> {
             plugin,
             stop_error: None,
             pending: Vec::new(),
-            notices: Vec::new(),
         }
     }
 
@@ -57,7 +54,6 @@ impl<P> Deactivated<P> {
             plugin: change(self.plugin),
             stop_error: self.stop_error,
             pending: self.pending,
-            notices: self.notices,
         }
     }
 }

@@ -19,7 +19,9 @@ use tutti_plugin_types::{
 use tutti_units::{Losses, Samples, Tail};
 
 use crate::gestures::Gestures;
-use crate::reports::{ReportQueue, ValueMark};
+use tutti_plugin_types::ValueMark;
+
+use crate::reports::ReportQueue;
 use crate::values::UnsentValues;
 use input::BlockInput;
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
@@ -166,7 +168,7 @@ pub struct Processor<F: Float> {
     /// Whether the plugin has taken every value the server was sent, as its last answer had it.
     is_every_value_taken: bool,
     gestures: Arc<Gestures>,
-    /// The mark of the last request sent.
+    /// The mark the server answered with, of the last answer read that had one.
     mark: u64,
     /// Where the tail the server reports is.
     reports: Arc<ReportQueue>,
@@ -231,9 +233,12 @@ impl<F: Float> Processor<F> {
     }
 
     /// Returns how far what you have given the plugin had got with the last
-    /// [block](Self::send) or [flush](Self::flush): it carried every value given up to this mark.
+    /// [block](Self::send) or [flush](Self::flush) whose answer you have
+    /// [received](Self::recv_deadline): the plugin had every value given up to this mark.
     ///
-    /// What that block edits or reports was made by a plugin that had them.
+    /// What that block edits or reports was made by a plugin that had them. A VST 3 value is not
+    /// among them until the plugin's controller has taken it: see
+    /// [`Controller::set`](crate::Controller::set).
     ///
     /// # Examples
     ///
@@ -245,7 +250,7 @@ impl<F: Float> Processor<F> {
     /// ```
     #[must_use]
     pub fn value_mark(&self) -> Option<ValueMark> {
-        (self.mark > 0).then_some(ValueMark(self.mark))
+        (self.mark > 0).then_some(ValueMark::new(self.mark))
     }
 
     /// Returns the plugin's tail as the server last reported it, without waiting for a block. An
@@ -424,6 +429,10 @@ impl<F: Float> Processor<F> {
     /// - [`ErrorKind::Busy`]: the plugin has not finished the last block, or you have not called
     ///   `recv_deadline` for it.
     /// - [`ErrorKind::Gone`]: the server has ended, or the controller was dropped or deactivated.
+    ///
+    /// [`recv_deadline`](Self::recv_deadline) of an [offline](crate::ProcessMode::Offline) flush
+    /// fails with [`ErrorKind::TimedOut`] as that of a block does, when the plugin has not taken a
+    /// value you set before it.
     pub fn flush(&mut self) -> Result<(), ProcessError> {
         self.check_ready(Call::Flush)?;
         let header = Header {
@@ -488,6 +497,14 @@ impl<F: Float> Processor<F> {
     ///   ([`Capacity::out_events`](crate::Capacity::out_events) and the like); the rest is counted
     ///   in [`Output::losses`]. Until the plugin is done, [`send`](Self::send) fails with
     ///   [`ErrorKind::Busy`].
+    ///
+    ///   An [offline](crate::ProcessMode::Offline) block or flush also fails with this kind when
+    ///   the plugin has not taken a value you set before it, after 5 seconds of waiting. Give a
+    ///   deadline with room for that wait and the plugin's own time; the server's
+    ///   [limit on a block](crate::Timeouts::with_block) does not count it. It ran without that
+    ///   value: stop the render, or send blocks until
+    ///   [`Report::ValuesTaken`](crate::Report::ValuesTaken) says the plugin has it. Its events
+    ///   are in `out`, and you can send the next block at once.
     /// - [`ErrorKind::Gone`]: the server has ended. This does not wait for the deadline.
     /// - [`ErrorKind::InvalidInput`]: you have sent nothing, or `audio` does not match the block.
     ///   In the second case you can call this again.
@@ -572,6 +589,10 @@ impl<F: Float> Processor<F> {
         };
         // The server has counted this one.
         if let Some(failure) = failure {
+            // An offline block without a value set before it: the plugin's controller was late.
+            if failure.kind() == ErrorKind::TimedOut {
+                self.count_lost_block(flush, Losses::late(1));
+            }
             self.values.take_back_pushed(pushed_at);
             return Err(failure);
         }
@@ -632,6 +653,7 @@ impl<F: Float> Processor<F> {
         !self.has_ended.load(Ordering::Acquire)
             && (!self.is_every_value_taken
                 || self.values.has_unsent()
+                || self.values.has_values_with_controller()
                 || self.values.has_server_values())
     }
 
@@ -728,6 +750,7 @@ impl<F: Float> Processor<F> {
             Some(out) => out.add_lost(lost),
             None => late_output.out.add_lost(lost),
         }
+        self.mark = self.mark.max(head.mark);
         self.is_every_value_taken = head.settled;
         if self.is_every_value_taken {
             self.values.confirm_server_values();
@@ -811,7 +834,6 @@ impl<F: Float> Processor<F> {
                 ));
             }
         };
-        self.mark = header.mark;
         let reset = std::mem::take(&mut self.reset);
         self.values.mark_sent(values);
         self.is_every_value_taken &= values == 0;
