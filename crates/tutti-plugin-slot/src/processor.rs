@@ -291,6 +291,10 @@ impl<'a, F: Float> Gap<'a, F> {
 }
 
 /// The plugin, for one block. Dropping it gives it back.
+///
+/// What is pushed to it belongs to this block: if it is dropped without
+/// [`process_deadline`](Self::process_deadline), that is forgotten, and the knob values it took
+/// go with a later one.
 pub struct SlotBlock<'a, P: Instance, F: Float = f32> {
     /// `None` only while it is dropped.
     place: Option<MutexGuard<'a, ProcessorPlace<P::Processor<F>>>>,

@@ -346,6 +346,12 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// [`replace`](Self::replace). The last instance plays until this one is ready, then this one
     /// takes over in one block, and stays if this one fails.
     ///
+    /// The call fails, and the last instance plays on, when that one cannot be saved or this one
+    /// refuses its state. [`remove`](Self::remove) the last one to give up on saving it: an
+    /// `install` then takes nothing from it but what the slot has. For a state that is refused,
+    /// also give the slot what [`to_saved`](Self::to_saved) answers with its `state` taken out to
+    /// [`restore_under_knobs`](Self::restore_under_knobs): the instance then gets the knobs only.
+    ///
     /// # Errors
     ///
     /// The instance back: while another move runs, and when it is of another plugin than the
@@ -374,6 +380,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// It gets nothing of the last one but the bypass and the track: its state and its knobs are
     /// its own. The last one plays until this one is ready, then this one takes over, and stays,
     /// with its setup and knobs, if this one fails.
+    ///
+    /// Make `setup`'s layout for the new plugin's ports: those of the last one may not fit it.
     ///
     /// # Errors
     ///
@@ -522,6 +530,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// Gives the plugin the state and the knobs of `saved`, over what it has. With no plugin, the
     /// next one gets them, and the slot gets the knobs of `saved` that it had none for. It
     /// answers with the values the plugin takes none of.
+    ///
+    /// It goes over every knob turned before it, and a knob turned after it goes over it. When a
+    /// block has such an earlier value and has not played, the restore is a move until that block
+    /// is gone, as [`load_preset`](Self::load_preset) is.
     ///
     /// # Errors
     ///
@@ -851,7 +863,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     }
 
     /// Whether no instance is loaded and none is on its way: before the first
-    /// [`install`](Self::install), and after one has ended.
+    /// [`install`](Self::install), and after one has ended or was [removed](Self::remove).
     #[must_use]
     pub fn is_empty(&self) -> bool {
         matches!(self.life, Life::Empty)

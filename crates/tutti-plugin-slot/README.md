@@ -14,7 +14,8 @@ and its knobs, and can be restored where the plugin cannot be loaded.
 The plugin in the slot plays on while an `install` or a `replace` makes the new one ready, which
 then takes over in one block with a fade. `configure` and a restart the plugin asks for activate
 the same instance again, so they have a gap, as a crash has. A plugin server that crashed is gone
-with its plugin: start a new one and `install` from it.
+with its plugin: start a new one and `install` from it. `remove` takes the plugin out and leaves
+the knobs for the next one.
 
 [`examples/app.rs`](examples/app.rs) is what an app does with one; the crate's documentation shows
 it.
