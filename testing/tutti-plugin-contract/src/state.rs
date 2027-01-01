@@ -84,6 +84,28 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
             ),
         ]);
     }
+    if format == Format::Clap {
+        list.extend([
+            (
+                "a_values_change_in_a_flush_is_read_at_once",
+                flushed_values_change as Case,
+            ),
+            (
+                "a_values_change_in_a_deactivations_flush_is_read_at_once",
+                values_change_at_a_deactivation,
+            ),
+            (
+                "a_values_change_in_a_restores_flush_does_not_replace_its_pending_value",
+                flushed_values_change_in_a_restore,
+            ),
+        ]);
+    }
+    if format != Format::Au {
+        list.push((
+            "a_refused_activation_keeps_the_notices_taken_in",
+            notices_over_a_refused_activation,
+        ));
+    }
     if format == Format::Vst3 {
         list.push((
             "a_kept_value_the_plugin_refuses_at_the_activation_is_reported",
@@ -1301,6 +1323,64 @@ fn inactive_values_change(context: &CaseContext<'_>) {
     plays(context, plugin, 0.25);
 }
 
+/// As [`inactive_values_change`], but the plugin says so from the flush it asked for.
+fn flushed_values_change(context: &CaseContext<'_>) {
+    let mut plugin = left_by_a_script(context, trigger::VALUES_AT_FLUSH);
+    plugin
+        .set_track(&Default::default())
+        .expect("set the track");
+    assert_eq!(read(&mut plugin, id::GAIN), 0.25);
+    assert_eq!(saved_pending(&mut plugin), []);
+    plays(context, plugin, 0.25);
+}
+
+/// The plugin asks for the flush while active, and the deactivation runs it, with 0.75 left pending.
+fn values_change_at_a_deactivation(context: &CaseContext<'_>) {
+    let mut plugin = load(context);
+    plugin
+        .restore(
+            &triggered(context.format, trigger::VALUES_AT_FLUSH),
+            StatePurpose::Project,
+        )
+        .expect("restore");
+    let (mut controller, mut processor) = activate(context, plugin);
+    run(&mut processor);
+    let _ = controller.take_notices();
+    set(&mut controller, id::GAIN, 0.75);
+    controller
+        .set_track(&Default::default())
+        .expect("set the track");
+    let mut plugin = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"))
+        .plugin;
+    assert_eq!(read(&mut plugin, id::GAIN), 0.25);
+    assert_eq!(saved_pending(&mut plugin), []);
+    plays(context, plugin, 0.25);
+}
+
+fn flushed_values_change_in_a_restore(context: &CaseContext<'_>) {
+    restore_over_the_loads_edit(context, trigger::VALUES_AT_FLUSH);
+}
+
+fn notices_over_a_refused_activation(context: &CaseContext<'_>) {
+    let mut values = STATE_VALUES;
+    values[id::SCRIPT as usize] = f64::from(trigger::DIRTY) / 255.0;
+    let state = State::new(bytes(context.format, blob(script::REFUSE_ACTIVATE, values)));
+    let mut plugin = load(context);
+    plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("restore");
+    // The restore has taken the notice in.
+    let failed = plugin
+        .activate::<f32>(setup(layout(context, false)))
+        .expect_err("the script refuses the activation");
+    let (mut plugin, _) = failed.into_parts();
+    let notices = plugin.take_notices();
+    assert!(notices.contains(&Notice::StateDirty), "{notices:?}");
+    close(plugin);
+}
+
 /// A restored state with `Gain` pending at 0.875, whose load makes the plugin edit `Gain`: the
 /// pending value is the newer, in an active plugin and in an inactive one.
 fn restore_over_the_loads_edit(context: &CaseContext<'_>, script: u8) {
@@ -1396,6 +1476,13 @@ fn kept_value_refused(context: &CaseContext<'_>) {
     let mut state = triggered(context.format, trigger::REFUSE_GAIN_SET);
     state.pending = pairs(&[(id::GAIN, 0.75)]);
     let mut plugin = load(context);
+    // An edit made before the activation, whose notice the next restore keeps.
+    plugin
+        .restore(
+            &triggered(context.format, trigger::EDIT_LONE),
+            StatePurpose::Project,
+        )
+        .expect("restore");
     plugin
         .restore(&state, StatePurpose::Project)
         .expect("restore");
@@ -1406,6 +1493,9 @@ fn kept_value_refused(context: &CaseContext<'_>) {
         id: ParamId::new(id::GAIN),
     };
     let notices = controller.take_notices();
-    assert!(notices.contains(&refusal), "{notices:?}");
+    let at = |found: &dyn Fn(&Notice) -> bool| notices.iter().position(found);
+    let edit = at(&|notice| matches!(notice, Notice::Edit { .. }));
+    let refused = at(&|notice| *notice == refusal);
+    assert!(edit.is_some() && edit < refused, "{notices:?}");
     end(controller, processor);
 }

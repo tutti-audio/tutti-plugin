@@ -64,7 +64,8 @@ impl Host {
     ///
     /// For a plugin in your own process, it runs once until you take the notices, however many
     /// there are. It also runs when the plugin has what a `set_all` gave it, from the block or
-    /// flush that took the last of it, and after a `read_values`. For a plugin in a server, it can run more often, and also when a reply arrives.
+    /// flush that took the last of it, and after a `read_values`. For a plugin in a server, it can
+    /// run more often, and also when a reply arrives.
     ///
     /// # When it does not run
     ///
@@ -76,6 +77,16 @@ impl Host {
     /// - Knobs your user moves in a CLAP plugin's window. They arrive with the audio.
     ///
     /// A panic in the function is caught.
+    ///
+    /// # After a plugin ends
+    ///
+    /// A plugin has ended when its `close` answers `Ok`, or when you have dropped all you held of
+    /// it; the plugins of a server that ended say [`Report::Ended`](crate::Report::Ended). Take
+    /// those as the sign. **Do not wait for the function, or what it captured, to be dropped**: a
+    /// plugin in your own process that keeps one of the host's objects keeps the function too, for
+    /// as long as the process runs, so a captured channel sender never disconnects and a captured
+    /// [`Arc`] keeps its count. The function can also run as a plugin ends and just after, so a run
+    /// does not mean that the plugin is still there.
     ///
     /// See [`Host`] for an example.
     #[must_use]

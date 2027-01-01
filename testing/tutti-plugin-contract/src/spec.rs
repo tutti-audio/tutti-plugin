@@ -650,6 +650,9 @@ pub mod trigger {
     pub const EDIT_AT_FLUSH: u8 = 100;
     /// From the next track the plugin is given, `Gain` is 0.25 and the values changed.
     pub const VALUES_AT_TRACK: u8 = 101;
+    /// CLAP: from the load, and from the next track the plugin is given, it asks for a flush, in
+    /// which `Gain` is 0.25 and the values changed.
+    pub const VALUES_AT_FLUSH: u8 = 123;
     /// From the next track the plugin is given, its user turns `Gain` to 0.125 (CLAP: in a flush the
     /// plugin asks for).
     pub const EDIT_AT_TRACK: u8 = 102;
