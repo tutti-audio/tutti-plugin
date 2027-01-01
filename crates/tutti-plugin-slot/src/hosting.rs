@@ -5,10 +5,11 @@ use std::task::{Context, Poll};
 
 use tutti_buffers::Float;
 use tutti_events::Timed;
+use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
     Accepts, Activation, Deactivated, Error, Event, Failed, Output, ParamChange, ParamId,
-    ParamInfo, ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError,
-    Reply, Report, Setup, State, TrackInfo, ValueMark,
+    ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
+    Report, Setup, State, TrackInfo, ValueMark,
 };
 use tutti_units::Normalized;
 
@@ -45,12 +46,9 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
     #[doc(hidden)]
     type Deactivating<F: Float>: Future<Output = Deactivation<Self, F>> + Unpin;
 
-    /// Whether only a notifier can wake a task that waits for the plugin's news.
+    /// Which plugin it is, its format with it.
     #[doc(hidden)]
-    const NEEDS_NOTIFIER: bool;
-
-    #[doc(hidden)]
-    fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>>;
+    fn plugin_id(&self) -> PluginId;
     #[doc(hidden)]
     fn restore_inactive(&mut self, state: &State) -> Reply<()>;
     /// What the deactivation left to read, where it stays with the plugin.

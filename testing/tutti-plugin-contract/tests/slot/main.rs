@@ -12,17 +12,31 @@ use std::time::{Duration, Instant};
 
 use libtest_mimic::{Arguments, Trial};
 use tutti_buffers::{MaxBlock, Planes, PlanesMut};
+use tutti_events::Timed;
 use tutti_plugin_client::{Reports, Server, Timeouts};
 use tutti_plugin_contract::{Format, PluginFiles, spec};
 use tutti_plugin_db::{ClapId, ClassUid, PluginId};
 use tutti_plugin_host as host;
-use tutti_plugin_slot::{Away, Instance, PluginSlot, SlotEvent, SlotProcessor};
+use tutti_plugin_slot::{
+    Away, InstallError, Instance, PluginSlot, SavedParam, SavedSlot, SlotEvent, SlotProcessor,
+};
 use tutti_plugin_types::{
-    Capacity, EditKind, Host, Layout, Notice, Output, ParamId, PluginSource, Process, Setup,
+    Capacity, EditKind, ErrorKind, Host, Layout, Notice, Output, ParamChange, ParamId,
+    PluginSource, Process, Setup, State,
 };
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_rt_notify::Notifiers;
+use tutti_shared_plugin::transcript::{self, Saved};
 use tutti_units::{Normalized, SampleRate, Samples};
+
+/// The slot crate's example, which its documentation shows.
+#[allow(
+    dead_code,
+    unreachable_pub,
+    reason = "an example: its `main` and `play` need an app"
+)]
+#[path = "../../../../crates/tutti-plugin-slot/examples/app.rs"]
+mod app;
 
 /// Only a hang runs this out.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -143,14 +157,18 @@ fn played<P: Instance>(processor: &mut SlotProcessor<P, f32>, layout: &Layout) -
                 .expect("a block");
             Ok(())
         }
-        Err(gap) => Err(gap.fill(&mut outputs).away),
+        Err(gap) => {
+            let away = gap.away();
+            gap.fill(&mut outputs);
+            Err(away)
+        }
     }
 }
 
 fn install<P: Instance>(slot: &mut PluginSlot<P>, plugin: P) {
     let call = slot
         .install(plugin)
-        .unwrap_or_else(|failed| panic!("refused: {}", failed.into_parts().1));
+        .unwrap_or_else(|refused| panic!("{refused}"));
     slot.wait(call).expect("installed");
 }
 
@@ -169,13 +187,17 @@ fn knob<P: Instance>(slot: &PluginSlot<P>, param: u32, value: f64) {
 }
 
 /// Load, play, save, and load again elsewhere, with a knob turned before and after the plugin was replaced.
-fn a_slot_keeps_its_knobs<P: Instance>(mut load: impl FnMut() -> P, setup: Setup) {
-    let mut slot = PluginSlot::<P>::new(setup.clone());
+fn a_slot_keeps_its_knobs<P: Instance>(
+    mut load: impl FnMut() -> P,
+    mut make: impl FnMut(SavedSlot) -> PluginSlot<P>,
+    setup: Setup,
+) {
+    let mut slot = make(SavedSlot::default());
     let mut processor = slot.processor();
     assert_eq!(block(&mut processor, &setup.layout), Err(Away::Empty));
     install(&mut slot, load());
     // It has other parameters than the empty slot had.
-    assert_eq!(block(&mut processor, &setup.layout), Err(Away::Changed));
+    assert_eq!(block(&mut processor, &setup.layout), Err(Away::Stale));
     let mut processor = slot.processor();
     knob(&slot, spec::id::GAIN, 0.25);
     assert!(processor.has_work());
@@ -189,7 +211,7 @@ fn a_slot_keeps_its_knobs<P: Instance>(mut load: impl FnMut() -> P, setup: Setup
 
     let call = slot.save().expect("asked");
     let saved = slot.wait(call).expect("saved");
-    let mut again = PluginSlot::<P>::from_saved(saved.clone(), setup.clone());
+    let mut again = make(saved.clone());
     assert_eq!(
         again.params().param(id(spec::id::GAIN)).map(|k| k.load()),
         Some(n(0.25))
@@ -208,7 +230,7 @@ fn a_slot_keeps_its_knobs<P: Instance>(mut load: impl FnMut() -> P, setup: Setup
     // A newer processor takes the plugin over.
     let mut newer = slot.processor();
     block(&mut newer, &setup.layout).expect("plays");
-    assert_eq!(block(&mut processor, &setup.layout), Err(Away::Replaced));
+    assert_eq!(block(&mut processor, &setup.layout), Err(Away::Stale));
     drop(newer);
     block(&mut processor, &setup.layout).expect("plays again");
 
@@ -317,11 +339,10 @@ impl Knob {
     fn new() -> Knob {
         let files = PluginFiles::new();
         let setup = setup(&files, Format::Clap);
-        let mut slot = PluginSlot::<host::Plugin>::new(setup.clone());
         let (notifiers, tick) = Notifiers::new();
         std::thread::spawn(move || tick.expect("a tick").run());
-        let notifier = slot.notifier(&notifiers);
-        let host = test_host().with_notify(move || notifier.notify());
+        let (mut slot, host) =
+            PluginSlot::<host::Plugin>::in_process(setup.clone(), &notifiers, test_host());
         install(&mut slot, in_process(&files, Format::Clap, &host));
         let mut processor = slot.processor();
         knob(&slot, SCRIPT, 0.0);
@@ -398,20 +419,298 @@ fn news_after_the_sleep_wakes() {
     assert!(plugin.says_the_edit(&waker));
 }
 
-fn a_wait_with_no_notifier_panics() {
+type Served = (tutti_plugin_client::Plugin, Reports);
+
+/// The state with which the test plugin writes its `Gain` in effect, in dB, to every output sample.
+fn level() -> State {
+    State::new(transcript::encode(&Saved {
+        word: spec::script::LEVEL,
+        values: [0.5, 0.0, 0.0, 0.0, 0.0, 0.5],
+        ..Saved::default()
+    }))
+}
+
+/// The first channel of the main output of one block.
+fn heard<P: Instance>(processor: &mut SlotProcessor<P, f32>, layout: &Layout) -> Vec<f32> {
+    let silence = [0.0_f32; FRAMES * 8];
+    let inputs: Vec<_> = layout
+        .inputs()
+        .iter()
+        .flatten()
+        .map(|map| {
+            let length = FRAMES * map.channels().count();
+            Planes::new(&silence[..length], map.channels()).expect("planes")
+        })
+        .collect();
+    let mut audio: Vec<_> = layout
+        .outputs()
+        .iter()
+        .flatten()
+        .map(|map| {
+            (
+                vec![0.0_f32; FRAMES * map.channels().count()],
+                map.channels(),
+            )
+        })
+        .collect();
+    let mut outputs: Vec<_> = audio
+        .iter_mut()
+        .map(|(samples, channels)| PlanesMut::new(samples, *channels).expect("planes"))
+        .collect();
+    let mut out = Output::new(&Capacity::default());
+    let mut playing = processor.try_begin().expect("a plugin");
+    let block = Process::new(Samples::new(FRAMES))
+        .audio_in(&inputs)
+        .audio_out(&mut outputs);
+    playing
+        .process_deadline(block, Instant::now() + LIMIT, &mut out)
+        .expect("a block");
+    drop(playing);
+    audio[0].0[..FRAMES].to_vec()
+}
+
+/// The plugin's server ends after the plugin has answered the save of an install, and before the slot has looked.
+fn a_server_that_ends_during_an_install_is_said() {
     let files = PluginFiles::new();
-    let mut slot = PluginSlot::<host::Plugin>::new(setup(&files, Format::Clap));
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        slot.poll_next_event(&mut Context::from_waker(Waker::noop()))
-    }));
-    let panic = caught.expect_err("nothing would wake it");
-    let message = panic.downcast_ref::<&str>().map(|s| (*s).to_owned());
-    let message = message.or_else(|| panic.downcast_ref::<String>().cloned());
-    let message = message.expect("a message");
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    install(&mut slot, in_server(&server, &files, Format::Clap));
+    while slot.try_next_event().is_some() {}
+    let next = in_server(&server, &files, Format::Clap);
+    let call = slot.install(next).map_err(|_| ()).expect("asked");
+    // Long enough for an answer of the test plugin to be there.
+    let answered = || std::thread::sleep(Duration::from_millis(200));
+    answered();
+    // This look asks the old one for its state.
+    while slot.try_next_event().is_some() {}
+    answered();
+    server.kill();
+    answered();
+    assert!(slot.wait(call).is_err(), "the new one's server ended too");
+    let mut is_said = false;
+    while let Some(event) = slot.try_next_event() {
+        is_said |= matches!(event, SlotEvent::Ended(_));
+    }
+    assert!(is_said, "the end was not said");
+    assert!(slot.instance_mut().is_none(), "a dead plugin is kept");
+}
+
+fn a_restore_with_no_plugin_keeps_the_knobs() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut first = PluginSlot::<Served>::new(setup.clone());
+    install(&mut first, in_server(&server, &files, Format::Clap));
+    let call = first.save().expect("asked");
+    first.wait(call).expect("saved");
+    // Turned after the save: it goes over the state.
+    knob(&first, spec::id::GAIN, 0.75);
+    let saved = first.to_saved();
+
+    let mut slot = PluginSlot::<Served>::new(setup);
+    let call = slot.restore(&saved).expect("asked");
+    slot.wait(call).expect("restored");
+    let again = slot.to_saved();
+    assert_eq!(again.params, saved.params);
+    assert_eq!(again.activation, saved.activation);
+    install(&mut slot, in_server(&server, &files, Format::Clap));
+    assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.75);
+}
+
+/// A VST 3 plugin in a server gets a value through its controller, on the server's main thread.
+fn the_first_block_has_the_knobs() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Vst3);
+    let server = server();
+    for round in 0..20 {
+        let saved = SavedSlot {
+            state: Some(level()),
+            params: vec![SavedParam {
+                id: id(spec::id::GAIN),
+                value: n(0.5),
+                is_newer: false,
+            }],
+            ..SavedSlot::default()
+        };
+        let mut slot = PluginSlot::<Served>::from_saved(saved, setup.clone());
+        knob(&slot, spec::id::GAIN, 0.25);
+        install(&mut slot, in_server(&server, &files, Format::Vst3));
+        let mut processor = slot.processor();
+        assert_eq!(
+            heard(&mut processor, &setup.layout),
+            vec![-9.0; FRAMES],
+            "round {round}"
+        );
+    }
+}
+
+fn a_slot_does_not_take_the_answer_of_another_slots_call() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut a = PluginSlot::<Served>::new(setup.clone());
+    let mut b = PluginSlot::<Served>::new(setup);
+    install(&mut a, in_server(&server, &files, Format::Clap));
+    install(&mut b, in_server(&server, &files, Format::Clap));
+    let of_a = a.save().expect("asked");
+    let of_b = b.save().expect("asked");
+    assert_ne!(of_a.id(), of_b.id());
+    let error = b.wait(of_a).expect_err("b has no such call");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    // The event says which call; its answer is still to be had, once.
+    let mut call = of_b;
+    let saved = loop {
+        match b.try_wait(call) {
+            Ok(answer) => break answer,
+            Err(again) => call = again,
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(saved.is_ok());
     assert!(
-        message.contains("notifier") && message.contains("with_notify"),
-        "{message}"
+        std::iter::from_fn(|| b.try_next_event())
+            .all(|event| !matches!(event, SlotEvent::Answered { .. })),
+        "the answer was taken"
     );
+}
+
+fn install_takes_the_same_plugin_only() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    install(&mut slot, in_server(&server, &files, Format::Clap));
+    knob(&slot, spec::id::GAIN, 0.25);
+    let other = in_server(&server, &files, Format::Vst3);
+    let expected = slot
+        .to_saved()
+        .plugin
+        .expect("the saved slot names its plugin");
+    let refused = slot.install(other).expect_err("another plugin was taken");
+    assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+    assert!(
+        matches!(&refused, InstallError::OtherPlugin { expected: named, .. } if *named == expected)
+    );
+    let other = refused.into_plugin();
+
+    // What was saved of it is not for a slot of another, and the other way round.
+    let first = slot.to_saved();
+    let mut processor = slot.processor();
+    let call = slot
+        .replace(other, setup.clone())
+        .unwrap_or_else(|failed| panic!("refused: {}", failed.into_parts().1));
+    slot.wait(call).expect("replaced");
+    assert_eq!(block(&mut processor, &setup.layout), Err(Away::Stale));
+    let second = slot.to_saved();
+    assert_ne!(second.plugin, first.plugin);
+    let gain = second.params.iter().find(|p| p.id == id(spec::id::GAIN));
+    assert_eq!(
+        gain.map(|p| p.value),
+        Some(n(0.5)),
+        "its own, not the last one's"
+    );
+    let error = slot.restore(&first).expect_err("saved of another plugin");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    let mut named = PluginSlot::<Served>::from_saved(first, setup);
+    let clap = in_server(&server, &files, Format::Vst3);
+    assert!(
+        named.install(clap).is_err(),
+        "the save names another plugin"
+    );
+}
+
+/// A replacement that fails leaves the one that plays, with its knobs.
+fn a_replacement_that_fails_keeps_the_old_one() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    install(&mut slot, in_server(&server, &files, Format::Clap));
+    knob(&slot, spec::id::GAIN, 0.25);
+    let mut processor = slot.processor();
+    let other = in_server(&server, &files, Format::Vst3);
+    let none = Layout::default_for(&tutti_plugin_types::Ports::default());
+    let wrong = Setup::new(SampleRate::HZ_44100, setup.max_block, none);
+    let call = slot
+        .replace(other, wrong)
+        .unwrap_or_else(|failed| panic!("refused: {}", failed.into_parts().1));
+    assert!(
+        slot.wait(call).is_err(),
+        "a layout the plugin does not take"
+    );
+    block(&mut processor, &setup.layout).expect("the old one plays on");
+    assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.25);
+}
+
+fn a_driven_knob_stays_as_the_app_set_it() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone());
+    install(&mut slot, in_server(&server, &files, Format::Clap));
+    let mut processor = slot.processor();
+    slot.set_driven(&[id(spec::id::GAIN)]);
+    knob(&slot, spec::id::GAIN, 0.25);
+    block(&mut processor, &setup.layout).expect("plays");
+    // What the app pushes goes over the knob in the plugin, and not in the knob.
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            let mut playing = processor.try_begin().expect("a plugin");
+            let change = ParamChange {
+                id: id(spec::id::GAIN),
+                value: n(0.875),
+            };
+            playing
+                .push_param(Timed::new(Samples::ZERO, change))
+                .expect("taken");
+        });
+        audio.join().expect("pushed");
+    });
+    block(&mut processor, &setup.layout).expect("plays");
+    assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.25);
+    let saved = slot.to_saved();
+    let gain = saved.params.iter().find(|p| p.id == id(spec::id::GAIN));
+    assert_eq!(gain.map(|p| (p.value, p.is_newer)), Some((n(0.25), true)));
+}
+
+fn a_state_is_given_under_the_knobs() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut original = PluginSlot::<Served>::new(setup.clone());
+    install(&mut original, in_server(&server, &files, Format::Clap));
+    knob(&original, spec::id::GAIN, 0.75);
+    let call = original.save().expect("asked");
+    let saved = original.wait(call).expect("saved");
+
+    let mut copy = PluginSlot::<Served>::from_saved(original.to_saved(), setup);
+    knob(&copy, spec::id::GAIN, 0.25);
+    copy.restore_under_knobs(&saved).expect("no plugin yet");
+    install(&mut copy, in_server(&server, &files, Format::Clap));
+    assert_eq!(saved_value(&mut copy, spec::id::GAIN), 0.25);
+    let error = copy.restore_under_knobs(&saved).expect_err("loaded");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+fn the_crate_example_keeps_playing() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut slot = app::Slot::new(setup.clone());
+    let mut newest = None;
+    app::run(
+        &mut slot,
+        &server,
+        &test_host(),
+        setup.clone(),
+        &source(&files, Format::Clap),
+        &source(&files, Format::Vst3),
+        &mut |processor| newest = Some(processor),
+    )
+    .expect("the example runs");
+    let mut processor = newest.expect("a processor");
+    assert_eq!(block(&mut processor, &setup.layout), Ok(()));
 }
 
 fn main() {
@@ -428,7 +727,14 @@ fn main() {
             Box::new(move || {
                 let files = PluginFiles::new();
                 let setup = setup(&files, format);
-                a_slot_keeps_its_knobs(|| in_process(&files, format, &test_host()), setup);
+                let (notifiers, tick) = Notifiers::new();
+                std::thread::spawn(move || tick.expect("a tick").run());
+                let make = |saved| {
+                    let setup = setup.clone();
+                    PluginSlot::in_process_from_saved(saved, setup, &notifiers, test_host()).0
+                };
+                let load = || in_process(&files, format, &test_host());
+                a_slot_keeps_its_knobs(load, make, setup.clone());
             }),
         );
         trial(
@@ -437,7 +743,9 @@ fn main() {
                 let files = PluginFiles::new();
                 let setup = setup(&files, format);
                 let server = server();
-                a_slot_keeps_its_knobs(|| in_server(&server, &files, format), setup);
+                let make = |saved| PluginSlot::<Served>::from_saved(saved, setup.clone());
+                let load = || in_server(&server, &files, format);
+                a_slot_keeps_its_knobs(load, make, setup.clone());
             }),
         );
     }
@@ -457,9 +765,44 @@ fn main() {
         "clap::news_after_the_sleep_wakes",
         Box::new(news_after_the_sleep_wakes),
     );
+
     trial(
-        "clap::a_wait_with_no_notifier_panics",
-        Box::new(a_wait_with_no_notifier_panics),
+        "server::a_server_that_ends_during_an_install_is_said",
+        Box::new(a_server_that_ends_during_an_install_is_said),
+    );
+    trial(
+        "server::a_restore_with_no_plugin_keeps_the_knobs",
+        Box::new(a_restore_with_no_plugin_keeps_the_knobs),
+    );
+    trial(
+        "server::the_first_block_has_the_knobs",
+        Box::new(the_first_block_has_the_knobs),
+    );
+    trial(
+        "server::a_slot_does_not_take_the_answer_of_another_slots_call",
+        Box::new(a_slot_does_not_take_the_answer_of_another_slots_call),
+    );
+    trial(
+        "server::install_takes_the_same_plugin_only",
+        Box::new(install_takes_the_same_plugin_only),
+    );
+
+    trial(
+        "server::the_crate_example_keeps_playing",
+        Box::new(the_crate_example_keeps_playing),
+    );
+
+    trial(
+        "server::a_replacement_that_fails_keeps_the_old_one",
+        Box::new(a_replacement_that_fails_keeps_the_old_one),
+    );
+    trial(
+        "server::a_driven_knob_stays_as_the_app_set_it",
+        Box::new(a_driven_knob_stays_as_the_app_set_it),
+    );
+    trial(
+        "server::a_state_is_given_under_the_knobs",
+        Box::new(a_state_is_given_under_the_knobs),
     );
 
     let mut arguments = Arguments::from_args();

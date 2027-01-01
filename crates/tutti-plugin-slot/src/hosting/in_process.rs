@@ -4,15 +4,18 @@ use std::time::Instant;
 
 use tutti_buffers::Float;
 use tutti_events::Timed;
+use tutti_plugin_db::PluginId;
 use tutti_plugin_host::{Controller, Plugin, Processor};
 use tutti_plugin_types::{
-    Accepts, Activation, Error, Event, Failed, Output, ParamChange, ParamId, ParamInfo,
-    ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
-    Report, Setup, State, StatePurpose, TrackInfo, ValueMark,
+    Accepts, Activation, Error, Event, Failed, Host, Output, ParamChange, ParamId, ParamModulation,
+    PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply, Report, Setup, State,
+    StatePurpose, TrackInfo, ValueMark,
 };
+use tutti_rt_notify::Notifiers;
 use tutti_units::Normalized;
 
 use super::{Activated, Deactivation, Instance, sealed};
+use crate::{PluginSlot, SavedSlot};
 
 impl sealed::Sealed for Plugin {}
 
@@ -23,10 +26,8 @@ impl Instance for Plugin {
     type Activating<F: Float> = Ready<Activated<Self, F>>;
     type Deactivating<F: Float> = Ready<Deactivation<Self, F>>;
 
-    const NEEDS_NOTIFIER: bool = true;
-
-    fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
-        Reply::ready(Plugin::params(self))
+    fn plugin_id(&self) -> PluginId {
+        Plugin::plugin_id(self)
     }
 
     fn left_over(&mut self) -> Option<Report> {
@@ -142,5 +143,40 @@ impl Instance for Plugin {
 
     fn has_news<F: Float>(processor: &mut Processor<F>) -> bool {
         processor.take_for_controller()
+    }
+}
+
+impl<F: Float> PluginSlot<Plugin, F> {
+    /// An empty slot for a plugin in this process, with no parameters and no ports until the
+    /// first [`install`](Self::install), and the `Host` to load its plugins with.
+    ///
+    /// What such a plugin says between your calls can come from the audio callback, so a notifier
+    /// of `notifiers` wakes [`poll_next_event`](Self::poll_next_event) for it: the slot's blocks
+    /// notify it, and so does the plugin through the returned `Host`'s
+    /// [`with_notify`](Host::with_notify) function, which runs `host`'s own too.
+    #[must_use]
+    pub fn in_process(setup: Setup, notifiers: &Notifiers, host: Host) -> (Self, Host) {
+        Self::in_process_from_saved(SavedSlot::default(), setup, notifiers, host)
+    }
+
+    /// As [`in_process`](Self::in_process), with the ports and knobs the slot was saved with.
+    /// They can be used before a plugin is there, and without one.
+    #[must_use]
+    pub fn in_process_from_saved(
+        saved: SavedSlot,
+        setup: Setup,
+        notifiers: &Notifiers,
+        host: Host,
+    ) -> (Self, Host) {
+        let mut slot = Self::with_saved(saved, setup);
+        let notifier = slot.listen(notifiers);
+        let earlier = host.notify();
+        let host = host.with_notify(move || {
+            notifier.notify();
+            if let Some(earlier) = &earlier {
+                earlier();
+            }
+        });
+        (slot, host)
     }
 }

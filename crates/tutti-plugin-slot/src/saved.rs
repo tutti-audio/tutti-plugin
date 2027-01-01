@@ -1,5 +1,6 @@
 //! What is kept of a slot.
 
+use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{Activation, ParamId, State};
 use tutti_units::Normalized;
 
@@ -13,6 +14,8 @@ use tutti_units::Normalized;
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SavedSlot {
+    /// Which plugin this is of, its format with it, or `None` for a slot that never had one.
+    pub plugin: Option<PluginId>,
     /// The plugin's own state, or `None` for a plugin that keeps none or has not been saved.
     pub state: Option<State>,
     /// Every knob of the slot.
@@ -40,6 +43,7 @@ mod tests {
     #[test]
     fn a_saved_slot_is_read_back_as_it_was_written() {
         let saved = SavedSlot {
+            plugin: Some("clap:com.example.synth".parse().expect("an id")),
             state: Some(State::new(vec![1, 2, 3])),
             params: vec![SavedParam {
                 id: ParamId::new(7),

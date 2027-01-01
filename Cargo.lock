@@ -1775,6 +1775,7 @@ dependencies = [
  "tutti-events",
  "tutti-param",
  "tutti-plugin-client",
+ "tutti-plugin-db",
  "tutti-plugin-host",
  "tutti-plugin-types",
  "tutti-rt-notify",

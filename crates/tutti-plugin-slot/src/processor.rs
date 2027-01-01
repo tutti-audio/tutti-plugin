@@ -69,10 +69,9 @@ pub enum Away {
     Busy,
     /// No instance now: none yet, between two, or it ended.
     Empty,
-    /// A newer processor plays it.
-    Replaced,
-    /// It has other ports or parameters: take a new processor.
-    Changed,
+    /// This processor plays it no more: a newer one does, or it has other ports or parameters.
+    /// Take a new one.
+    Stale,
 }
 
 impl<P: Instance, F: Float> SlotProcessor<P, F> {
@@ -96,13 +95,9 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
     }
 
     fn away(&self) -> Option<Away> {
-        if self.slot.newest.load(Ordering::Relaxed) > self.number {
-            Some(Away::Replaced)
-        } else if self.slot.shape.load(Ordering::Relaxed) != self.shape {
-            Some(Away::Changed)
-        } else {
-            None
-        }
+        let is_stale = self.slot.newest.load(Ordering::Relaxed) > self.number
+            || self.slot.shape.load(Ordering::Relaxed) != self.shape;
+        is_stale.then_some(Away::Stale)
     }
 
     /// Takes the plugin for one block, and gives it the knobs turned by now. It never waits.
@@ -133,6 +128,9 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
     /// Waits while another thread has the plugin, then does as [`try_begin`](Self::try_begin):
     /// for an offline render, never for an audio callback.
     ///
+    /// Drop the [`SlotBlock`] before the thread that holds it calls the slot: a move waits for
+    /// the block, so a [`wait`](crate::PluginSlot::wait) on that same thread would never end.
+    ///
     /// # Errors
     ///
     /// Those of [`try_begin`](Self::try_begin) but [`Away::Busy`].
@@ -160,11 +158,10 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         seen: &'a mut Option<u64>,
         joint: &'a mut Joint<F>,
     ) -> Result<SlotBlock<'a, P, F>, Gap<'a, F>> {
-        if slot.newest.load(Ordering::Relaxed) > number {
-            return Err(Gap::new(Away::Replaced, joint));
-        }
-        if slot.shape.load(Ordering::Relaxed) != shape {
-            return Err(Gap::new(Away::Changed, joint));
+        if slot.newest.load(Ordering::Relaxed) > number
+            || slot.shape.load(Ordering::Relaxed) != shape
+        {
+            return Err(Gap::new(Away::Stale, joint));
         }
         // Before the knobs are looked at: what is turned after this is another count.
         let raised = slot.raised.load(Ordering::Acquire);
@@ -175,13 +172,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         *seen = None;
         let mut has_knobs = false;
         if let Ok(mut knobs) = knobs.try_lock() {
-            let mut is_left = false;
-            knobs.take(|id, value| {
-                let change = Timed::new(Samples::ZERO, ParamChange { id, value });
-                let is_taken = P::push_param::<F>(&mut now.processor, change).is_ok();
-                is_left |= !is_taken;
-                is_taken
-            });
+            let is_left = push_knobs::<P, F>(&mut knobs, &mut now.processor);
             has_knobs = true;
             // What no block can give, the slot's next look at the plugin does.
             if is_left && let Some(notifier) = slot.notifier.get() {
@@ -212,6 +203,22 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
     }
 }
 
+/// Pushes every knob turned to `processor`, which its next block plays. Returns whether one was
+/// refused, and so stays turned. Nothing here allocates, frees, locks or waits.
+pub(crate) fn push_knobs<P: Instance, F: Float>(
+    knobs: &mut Knobs,
+    processor: &mut P::Processor<F>,
+) -> bool {
+    let mut is_left = false;
+    knobs.take(|id, value| {
+        let change = Timed::new(Samples::ZERO, ParamChange { id, value });
+        let is_taken = P::push_param::<F>(processor, change).is_ok();
+        is_left |= !is_taken;
+        is_taken
+    });
+    is_left
+}
+
 /// A block with no plugin.
 #[must_use = "the outputs are to be filled"]
 pub struct Gap<'a, F: Float> {
@@ -227,45 +234,30 @@ impl<F: Float> fmt::Debug for Gap<'_, F> {
     }
 }
 
-/// What a gap was filled with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Filled {
-    /// Why there was no plugin.
-    pub away: Away,
-    /// Only zeros were written.
-    pub is_silent: bool,
-    /// Nothing of the fade is left for a next block.
-    pub is_finished: bool,
-}
-
 impl<'a, F: Float> Gap<'a, F> {
     fn new(away: Away, joint: &'a mut Joint<F>) -> Gap<'a, F> {
         Gap { away, joint }
     }
 
-    /// Fills the outputs with what the plugin played last, faded to silence.
-    pub fn fill(self, audio_out: &mut [PlanesMut<'_, F>]) -> Filled {
+    /// Why there is no plugin.
+    #[must_use]
+    pub fn away(&self) -> Away {
+        self.away
+    }
+
+    /// Fills the outputs with what the plugin played last, faded to silence. Returns whether only
+    /// zeros were written.
+    pub fn fill(self, audio_out: &mut [PlanesMut<'_, F>]) -> bool {
         for out in &mut *audio_out {
             out.silence();
         }
-        let (is_silent, is_finished) = self.joint.leave(audio_out);
-        Filled {
-            away: self.away,
-            is_silent,
-            is_finished,
-        }
+        self.joint.leave(audio_out)
     }
 
     /// Fades what the plugin played last into what you have written to the outputs, such as the
     /// dry input of an effect. When the plugin is back, the last frame of that is faded out.
-    pub fn fade_into(self, audio_out: &mut [PlanesMut<'_, F>]) -> Filled {
-        let (_, is_finished) = self.joint.leave(audio_out);
-        Filled {
-            away: self.away,
-            is_silent: false,
-            is_finished,
-        }
+    pub fn fade_into(self, audio_out: &mut [PlanesMut<'_, F>]) {
+        self.joint.leave(audio_out);
     }
 }
 

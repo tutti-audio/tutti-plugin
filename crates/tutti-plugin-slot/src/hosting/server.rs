@@ -7,14 +7,17 @@ use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_plugin_client::futures_core::Stream;
 use tutti_plugin_client::{Activate, Controller, Deactivate, Plugin, Processor, Reports};
+use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Accepts, Activation, Error, ErrorKind, Event, Failed, Output, ParamChange, ParamId, ParamInfo,
+    Accepts, Activation, Error, ErrorKind, Event, Failed, Output, ParamChange, ParamId,
     ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
     Report, Setup, State, StatePurpose, TrackInfo, ValueMark,
 };
+use tutti_rt_notify::{Notifier, Notifiers};
 use tutti_units::Normalized;
 
 use super::{Activated, Deactivation, Instance, sealed};
+use crate::{PluginSlot, SavedSlot};
 
 /// A server's answer, joined to the plugin's stream of reports, which stays with the plugin
 /// through its activations.
@@ -82,10 +85,8 @@ impl Instance for (Plugin, Reports) {
     type Activating<F: Float> = WithReports<Activate<F>, Activated<Self, F>>;
     type Deactivating<F: Float> = WithReports<Deactivate<F>, Deactivation<Self, F>>;
 
-    const NEEDS_NOTIFIER: bool = false;
-
-    fn params(&mut self) -> Reply<Vec<Result<ParamInfo, Error>>> {
-        self.0.params()
+    fn plugin_id(&self) -> PluginId {
+        self.0.plugin_id()
     }
 
     fn left_over(&mut self) -> Option<Report> {
@@ -227,5 +228,31 @@ impl Instance for (Plugin, Reports) {
     fn has_news<F: Float>(_: &mut Processor<F>) -> bool {
         // The server sends what it has to say, and the reports wake whoever waits for them.
         false
+    }
+}
+
+impl<F: Float> PluginSlot<(Plugin, Reports), F> {
+    /// An empty slot for a plugin in a server, with no parameters and no ports until the first
+    /// [`install`](Self::install).
+    #[must_use]
+    pub fn new(setup: Setup) -> Self {
+        Self::with_saved(SavedSlot::default(), setup)
+    }
+
+    /// An empty slot with the ports and knobs it was saved with. They can be used before a plugin
+    /// is there, and without one.
+    #[must_use]
+    pub fn from_saved(saved: SavedSlot, setup: Setup) -> Self {
+        Self::with_saved(saved, setup)
+    }
+
+    /// The notifier that the slot's blocks wake
+    /// [`poll_next_event`](Self::poll_next_event) by, for what no report of the server's tells:
+    /// a knob that a block could not give. Every call returns the one of the first.
+    pub fn notifier(&mut self, notifiers: &Notifiers) -> Notifier {
+        match self.slot.notifier.get() {
+            Some(notifier) => notifier.clone(),
+            None => self.listen(notifiers),
+        }
     }
 }

@@ -42,6 +42,8 @@ pub(crate) struct Knobs {
     /// The number of each cell's last edit in the plugin's window, or 0.
     edited_at: Box<[u64]>,
     edits: u64,
+    /// The app pushes this one's value in every block: its cell stays what the app set.
+    driven: Box<[bool]>,
 }
 
 /// A point between the writes and edits of the knobs.
@@ -63,6 +65,7 @@ impl Knobs {
             taken_at: vec![0; values.len()].into(),
             edited_at: vec![0; values.len()].into(),
             edits: 0,
+            driven: vec![false; values.len()].into(),
         };
         (knobs, SlotParams { ids, bank })
     }
@@ -123,7 +126,12 @@ impl Knobs {
     /// Whether each cell was written, or edited in the window, after `moment`.
     fn newer_than(&mut self, moment: Moment) -> Vec<bool> {
         let mut is_newer: Vec<bool> = (0..self.ids.len())
-            .map(|at| self.edited_at[at] > moment.edits || self.taken_at[at] > moment.takes)
+            .map(|at| {
+                // What the plugin has of a driven one is never the cell's, so the cell goes over.
+                self.driven[at]
+                    || self.edited_at[at] > moment.edits
+                    || self.taken_at[at] > moment.takes
+            })
             .collect();
         // Offered and refused: seen, and still written.
         self.writes.drain(|at, _| {
@@ -145,8 +153,29 @@ impl Knobs {
     /// Sets the cell to a value the plugin had when it was asked at `asked`, unless the app has
     /// set it since.
     pub(crate) fn follow(&mut self, id: ParamId, value: Normalized, asked: Moment) {
-        if let Some(at) = self.at(id) {
+        if let Some(at) = self.at(id)
+            && !self.driven[at]
+        {
             self.writes.follow(at, value.get(), asked.stamp);
+        }
+    }
+
+    /// Sets the cell to a value that was saved, unless the app has set it since `since`.
+    pub(crate) fn load(&mut self, id: ParamId, value: Normalized, since: Moment) {
+        if let Some(at) = self.at(id) {
+            self.writes.follow(at, value.get(), since.stamp);
+        }
+    }
+
+    /// The knobs the app drives are `params` from here. One it no longer drives is given to the
+    /// plugin again, which has what was pushed last.
+    pub(crate) fn set_driven(&mut self, params: &[ParamId]) {
+        for (at, id) in self.ids.iter().enumerate() {
+            let is_driven = params.contains(id);
+            if self.driven[at] && !is_driven {
+                self.writes.resend(at);
+            }
+            self.driven[at] = is_driven;
         }
     }
 
@@ -156,6 +185,9 @@ impl Knobs {
         let Some(at) = self.at(id) else {
             return false;
         };
+        if self.driven[at] {
+            return false;
+        }
         let is_unsure = self.newer_than(read)[at];
         let now = self.writes.stamp();
         self.writes.follow(at, value.get(), now);

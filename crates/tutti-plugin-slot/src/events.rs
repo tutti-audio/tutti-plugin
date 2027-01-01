@@ -29,32 +29,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
 
     /// The next thing the slot says, waking `cx` when there is more to take.
     ///
-    /// A plugin in a server wakes it by itself. A plugin in this process needs both of these
-    /// first, since what it says can come from the audio callback:
-    ///
-    /// ```no_run
-    /// # fn example<P: tutti_plugin_slot::Instance>(
-    /// #     slot: &mut tutti_plugin_slot::PluginSlot<P>,
-    /// #     notifiers: &tutti_rt_notify::Notifiers,
-    /// #     host: tutti_plugin_types::Host,
-    /// # ) {
-    /// let notifier = slot.notifier(notifiers);
-    /// let host = host.with_notify(move || notifier.notify());
-    /// # }
-    /// ```
-    ///
-    /// # Panics
-    ///
-    /// For a plugin in this process, when [`notifier`](Self::notifier) has not been asked for:
-    /// nothing would ever wake the task. Give the `Host` you load with its
-    /// [`with_notify`](tutti_plugin_types::Host::with_notify) function too, or what the plugin
-    /// says between your calls waits until the next block.
+    /// A plugin in a server wakes it by itself, and one in this process through what
+    /// [`in_process`](Self::in_process) set up.
     pub fn poll_next_event(&mut self, cx: &mut Context<'_>) -> Poll<SlotEvent> {
-        assert!(
-            !P::NEEDS_NOTIFIER || self.listener.is_some(),
-            "poll_next_event: nothing wakes this task for a plugin in this process. Ask for \
-             `PluginSlot::notifier` first, and give its `notify` to `Host::with_notify`."
-        );
         self.waker.clone_from(cx.waker());
         loop {
             self.advance(cx);
@@ -69,59 +46,47 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
     }
 
-    /// The wake of this slot's news, for [`poll_next_event`](Self::poll_next_event). The slot's
-    /// blocks notify it. Give it also to the `Host` a plugin in this process is loaded with, as
-    /// [`with_notify`](tutti_plugin_types::Host::with_notify): the slot cannot do that itself, and
-    /// both are needed.
-    ///
-    /// ```no_run
-    /// # fn example<P: tutti_plugin_slot::Instance>(
-    /// #     slot: &mut tutti_plugin_slot::PluginSlot<P>,
-    /// #     notifiers: &tutti_rt_notify::Notifiers,
-    /// #     host: tutti_plugin_types::Host,
-    /// # ) {
-    /// let notifier = slot.notifier(notifiers);
-    /// let host = host.with_notify(move || notifier.notify());
-    /// # }
-    /// ```
-    ///
-    /// Every call returns the same one, from the `notifiers` of the first.
-    pub fn notifier(&mut self, notifiers: &Notifiers) -> Notifier {
-        if let Some(notifier) = self.slot.notifier.get() {
-            return notifier.clone();
-        }
+    /// Makes the notifier that the slot's blocks, and a plugin in this process, wake a task by.
+    pub(crate) fn listen(&mut self, notifiers: &Notifiers) -> Notifier {
         let (notifier, listener) = notifiers.notifier();
         self.listener = Some(listener);
         self.slot.notifier.get_or_init(|| notifier).clone()
+    }
+
+    /// The answer of `call`, or the call back while it runs. It never waits.
+    ///
+    /// # Errors
+    ///
+    /// The call, while it is not answered. The answer itself is the call's own `Result`, which is
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a call of another slot.
+    pub fn try_wait<T>(&mut self, call: Call<T>) -> Result<Result<T, Error>, Call<T>> {
+        self.go_on();
+        match self.take_answer(&call) {
+            Some(answer) => Ok(answer),
+            None => Err(call),
+        }
     }
 
     /// Takes the plugin forward until `call` is answered. Other events wait to be taken.
     ///
     /// # Errors
     ///
-    /// The call's own, and [`InvalidInput`](ErrorKind::InvalidInput) for a call whose answer you
-    /// have taken as an event, or one of another slot.
+    /// The call's own, and [`InvalidInput`](ErrorKind::InvalidInput) for a call of another slot.
     pub fn wait<T>(&mut self, call: Call<T>) -> Result<T, Error> {
-        self.wait_until(|slot| {
-            let at = slot.events.iter().position(
-                |event| matches!(event, SlotEvent::Answered { call: id, .. } if *id == call.id),
-            );
-            if let Some(SlotEvent::Answered { answer, .. }) =
-                at.and_then(|at| slot.events.remove(at))
-            {
-                return Some(answer.and_then(|answer| {
-                    (call.take)(answer).ok_or_else(|| {
-                        Error::new(ErrorKind::InvalidInput, "wait: a call of another slot")
-                    })
-                }));
-            }
-            (!slot.is_open(call.id)).then(|| {
-                Err(Error::new(
-                    ErrorKind::InvalidInput,
-                    "wait: the call was answered already, by an event",
-                ))
-            })
-        })
+        self.wait_until(|slot| slot.take_answer(&call))
+    }
+
+    fn take_answer<T>(&mut self, call: &Call<T>) -> Option<Result<T, Error>> {
+        if call.slot != self.number {
+            return Some(Err(Error::new(
+                ErrorKind::InvalidInput,
+                "wait: a call of another slot",
+            )));
+        }
+        let answer = call.answer()?;
+        self.events
+            .retain(|event| !matches!(event, SlotEvent::Answered { call: id } if *id == call.id));
+        Some(answer)
     }
 
     /// Takes the plugin forward until the slot [`is_ready`](Self::is_ready): before a save at

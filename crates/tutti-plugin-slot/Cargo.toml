@@ -25,10 +25,16 @@ clap = ["dep:tutti-plugin-host", "tutti-plugin-host/clap"]
 vst3 = ["dep:tutti-plugin-host", "tutti-plugin-host/vst3"]
 au = ["dep:tutti-plugin-host", "tutti-plugin-host/au"]
 # `Serialize` and `Deserialize` for what is saved.
-serde = ["dep:serde", "tutti-plugin-types/serde", "tutti-param/serde", "tutti-units/serde"]
+serde = ["dep:serde", "tutti-plugin-db/serde", "tutti-plugin-types/serde", "tutti-param/serde", "tutti-units/serde"]
+
+[[example]]
+name = "app"
+required-features = ["server"]
 
 [dependencies]
 tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
+# Which plugin a slot is for.
+tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
 tutti-plugin-client = { version = "0.1.0", path = "../tutti-plugin-client", optional = true }
 tutti-plugin-host = { version = "0.1.0", path = "../tutti-plugin-host", optional = true }
 # The audio of a block, and the events pushed with it.

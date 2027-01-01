@@ -1,20 +1,35 @@
 //! The calls that are answered later, and what a slot says.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use tutti_plugin_types::{Error, Notice, ParamId};
+use tutti_plugin_db::PluginId;
+use tutti_plugin_types::{Error, ErrorKind, Notice, ParamId};
 
 use crate::SavedSlot;
 
-/// Tells one call of a slot from another.
+/// A number that no other slot and no other call of any slot has.
+pub(crate) fn next_number() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Tells one call from another, of this slot or any other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CallId(pub(crate) u64);
 
-/// A call that has begun. Give it to [`PluginSlot::wait`](crate::PluginSlot::wait) for its answer,
-/// or let the answer come as [`SlotEvent::Answered`].
-#[must_use = "the call goes on without it, and only an event then tells how it ended"]
+/// Where a slot leaves the answer of one call.
+pub(crate) type Place = Arc<Mutex<Option<Result<Answer, Error>>>>;
+
+/// A call that has begun. Give it to [`PluginSlot::wait`](crate::PluginSlot::wait) or
+/// [`PluginSlot::try_wait`](crate::PluginSlot::try_wait) for its answer.
+#[must_use = "the call goes on without it, and its answer is then lost"]
 pub struct Call<T> {
     pub(crate) id: CallId,
+    /// The number of the slot it is a call of.
+    pub(crate) slot: u64,
+    pub(crate) place: Place,
     pub(crate) take: fn(Answer) -> Option<T>,
 }
 
@@ -23,6 +38,20 @@ impl<T> Call<T> {
     #[must_use]
     pub fn id(&self) -> CallId {
         self.id
+    }
+
+    /// The answer, if the slot has left it.
+    pub(crate) fn answer(&self) -> Option<Result<T, Error>> {
+        let answer = self
+            .place
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()?;
+        Some(
+            answer.map(|answer| {
+                (self.take)(answer).expect("a call is answered with what it asked for")
+            }),
+        )
     }
 }
 
@@ -37,12 +66,10 @@ impl<T> fmt::Debug for Call<T> {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum SlotEvent {
-    /// A call was answered.
+    /// A call was answered: [`PluginSlot::try_wait`](crate::PluginSlot::try_wait) has its answer.
     Answered {
         /// The call.
         call: CallId,
-        /// How it went.
-        answer: Result<Answer, Error>,
     },
     /// The plugin's own notice.
     Notice(Notice),
@@ -50,24 +77,27 @@ pub enum SlotEvent {
     ValuesRead,
     /// An instance plays: the first, another, or the same one activated again.
     Restarted,
-    /// The ports or the parameters are others. Take a new
-    /// [`processor`](crate::PluginSlot::processor) and new
+    /// The ports, the layout or the parameters are others. Take a new
+    /// [`processor`](crate::PluginSlot::processor) for the audio thread and new
     /// [`params`](crate::PluginSlot::params): the old ones do nothing any more.
     NeedsNewProcessor,
     /// The plugin does not take what you set.
     Refused(Setting, Error),
-    /// A restart the plugin asked for left no instance.
+    /// A restart the plugin asked for failed, and it plays on as it was.
     Failed(Error),
-    /// The instance is gone, its server with it. The slot keeps what it knows of it, which the
-    /// next [`install`](crate::PluginSlot::install) gives the new one.
+    /// An instance is gone though you did not replace it: its server ended, or a restart lost
+    /// it. Every instance that the slot gives up this way is told here.
+    ///
+    /// The slot keeps what it knows of it, which the next
+    /// [`install`](crate::PluginSlot::install) gives the new one. Install one if the slot has
+    /// none coming: [`is_ready`](crate::PluginSlot::is_ready) and no
+    /// [`instance_mut`](crate::PluginSlot::instance_mut). Otherwise one is on its way.
     Ended(Error),
 }
 
 /// What a call answered.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum Answer {
-    /// An install, a configure or a preset load is done.
+pub(crate) enum Answer {
+    /// An install, a replace, a configure or a preset load is done.
     Done,
     /// A restore is done, with the values the plugin took none of.
     Restored(Vec<(ParamId, Error)>),
@@ -94,6 +124,63 @@ impl Answer {
         }
     }
 }
+
+/// Why [`PluginSlot::install`](crate::PluginSlot::install) did not take a plugin. It has it.
+pub enum InstallError<P> {
+    /// Another move runs.
+    Busy(P),
+    /// The slot is another plugin's. [`PluginSlot::replace`](crate::PluginSlot::replace) takes
+    /// one.
+    OtherPlugin {
+        /// The plugin you gave.
+        plugin: P,
+        /// The one the slot is for.
+        expected: PluginId,
+    },
+}
+
+impl<P> InstallError<P> {
+    /// The plugin back.
+    pub fn into_plugin(self) -> P {
+        match self {
+            InstallError::Busy(plugin) | InstallError::OtherPlugin { plugin, .. } => plugin,
+        }
+    }
+
+    /// [`Busy`](ErrorKind::Busy) or [`InvalidInput`](ErrorKind::InvalidInput).
+    #[must_use]
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            InstallError::Busy(_) => ErrorKind::Busy,
+            InstallError::OtherPlugin { .. } => ErrorKind::InvalidInput,
+        }
+    }
+}
+
+impl<P> fmt::Debug for InstallError<P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InstallError::Busy(_) => f.debug_tuple("Busy").finish_non_exhaustive(),
+            InstallError::OtherPlugin { expected, .. } => f
+                .debug_struct("OtherPlugin")
+                .field("expected", expected)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+impl<P> fmt::Display for InstallError<P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InstallError::Busy(_) => f.write_str("install: the plugin is being replaced"),
+            InstallError::OtherPlugin { expected, .. } => {
+                write!(f, "install: the slot is for the plugin {expected}")
+            }
+        }
+    }
+}
+
+impl<P> std::error::Error for InstallError<P> {}
 
 /// What a [`SlotEvent::Refused`] is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

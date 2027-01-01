@@ -7,17 +7,19 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use tutti_buffers::Float;
+use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Activation, Deactivated, Error, ErrorKind, Failed, Notice, ParamId, ParamInfo, PresetLocation,
-    Reply, Report, RestartReasons, Setup, State, TrackInfo, ValueMark,
+    Activation, Deactivated, Error, ErrorKind, Failed, Notice, ParamId, PresetLocation, Reply,
+    Report, RestartReasons, Setup, State, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Listener;
 use tutti_units::{Frame, Latency, Normalized};
 
-use crate::calls::{Answer, Call, CallId, Setting, SlotEvent};
+use crate::calls::{Answer, Call, CallId, InstallError, Place, Setting, SlotEvent, next_number};
 use crate::fade::Joint;
 use crate::hosting::{Activated, Deactivation};
 use crate::knobs::{Knobs, Moment, SlotParams};
+use crate::processor::push_knobs;
 use crate::saved::{SavedParam, SavedSlot};
 use crate::shared::{Playing, Shared};
 use crate::{Instance, SlotProcessor};
@@ -119,10 +121,11 @@ struct Old<P: Instance, F: Float> {
     processor: P::Processor<F>,
 }
 
-/// With the parameters it says it has.
+/// A loaded plugin on its way in.
 struct New<P> {
     plugin: P,
-    params: Vec<ParamId>,
+    /// It is another plugin, which gets nothing of the last one, and this setup.
+    replacement: Option<Setup>,
 }
 
 #[expect(
@@ -160,20 +163,22 @@ enum Step<P: Instance, F: Float> {
         reply: P::Activating<F>,
         from: From<P, F>,
     },
-    /// It has a parameter with no knob. A knob is made with the value the plugin has, never with
-    /// one made up, so the values are read first.
-    Reading {
-        control: P::Control,
+    /// It is active and has its values. It plays once the plugin has said what it has of them,
+    /// which it does after it has taken them: so its first block has them.
+    Confirming {
+        live: Live<P>,
         processor: P::Processor<F>,
         mark: ValueMark,
-        early: VecDeque<Report>,
+        /// When it was asked.
+        asked: Moment,
         from: From<P, F>,
+        /// [`PluginSlot::changes`] then.
+        changes: u64,
     },
 }
 
 enum Then<P> {
-    /// With its parameters, read while the old one plays.
-    Install(P, Reply<Vec<Result<ParamInfo, Error>>>),
+    Install(New<P>),
     Reactivate(Option<Setup>),
 }
 
@@ -181,7 +186,8 @@ enum From<P: Instance, F: Float> {
     /// A new instance: it gets `Last` over what it restored.
     New {
         old: Option<Old<P, F>>,
-        params: Vec<ParamId>,
+        id: PluginId,
+        replacement: Option<Setup>,
     },
     /// The same one again, with what it had not taken. A new setup that it refuses is dropped, and
     /// it is tried with the old one.
@@ -218,7 +224,16 @@ pub struct PluginSlot<P: Instance, F: Float = f32> {
     /// Of the newest activation, or what `SavedSlot` says.
     activation: Option<Activation>,
     pub(crate) slot: Arc<Shared<P::Processor<F>>>,
-    calls: u64,
+    /// Tells this slot from every other.
+    pub(crate) number: u64,
+    /// The calls that have no answer yet, and where each one's goes.
+    unanswered: Vec<(CallId, Place)>,
+    /// Which plugin the slot is for, once it had one.
+    plugin: Option<PluginId>,
+    /// The parameters the app pushes by itself, kept over a change of knobs.
+    driven: Vec<ParamId>,
+    /// How often the app has changed a setting.
+    changes: u64,
     processors: u64,
     /// Of the last `poll_next_event`. Whatever else takes the plugin forward keeps it.
     pub(crate) waker: Waker,
@@ -257,16 +272,8 @@ fn lock(knobs: &Mutex<Knobs>) -> MutexGuard<'_, Knobs> {
 }
 
 impl<P: Instance, F: Float> PluginSlot<P, F> {
-    /// An empty slot, with no parameters and no ports until the first [`install`](Self::install).
-    #[must_use]
-    pub fn new(setup: Setup) -> PluginSlot<P, F> {
-        Self::from_saved(SavedSlot::default(), setup)
-    }
-
-    /// An empty slot with the ports and knobs it was saved with. They can be used before a plugin
-    /// is there, and without one.
-    #[must_use]
-    pub fn from_saved(saved: SavedSlot, setup: Setup) -> PluginSlot<P, F> {
+    /// An empty slot with what was saved, for the hosting's own constructors.
+    pub(crate) fn with_saved(saved: SavedSlot, setup: Setup) -> PluginSlot<P, F> {
         let values: Vec<_> = saved.params.iter().map(|p| (p.id, p.value)).collect();
         let (knobs, params) = Knobs::new(&values);
         let last = Last::new(saved.state, &saved.params, knobs.now());
@@ -280,33 +287,82 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             last,
             activation: saved.activation,
             slot: Arc::new(Shared::new()),
-            calls: 0,
+            number: next_number(),
+            unanswered: Vec::new(),
+            plugin: saved.plugin,
+            driven: Vec::new(),
+            changes: 0,
             processors: 0,
             waker: Waker::noop().clone(),
             listener: None,
         }
     }
 
-    /// Takes a loaded plugin and gives it everything the last instance had. The last one plays
-    /// until this one is ready, and stays if this one fails.
+    /// Takes a loaded instance of the slot's plugin and gives it everything the last one had. The
+    /// last one plays until this one is ready, and stays if this one fails.
     ///
     /// # Errors
     ///
-    /// The plugin back, while another move runs.
-    pub fn install(&mut self, mut instance: P) -> Result<Call<()>, Failed<P>> {
-        let call = self.begin_call(Answer::done);
-        let old = match std::mem::replace(&mut self.life, Life::Empty) {
-            Life::Empty => None,
-            Life::Live(live) => Some(live),
-            moving @ Life::Moving(..) => {
-                self.life = moving;
-                return Err(Failed::new(instance, busy()));
-            }
+    /// The instance back: while another move runs, and when it is of another plugin than the
+    /// slot's, which [`replace`](Self::replace) takes.
+    pub fn install(&mut self, instance: P) -> Result<Call<()>, InstallError<P>> {
+        self.finish_move();
+        if !self.is_ready() {
+            return Err(InstallError::Busy(instance));
+        }
+        if let Some(expected) = &self.plugin
+            && *expected != instance.plugin_id()
+        {
+            return Err(InstallError::OtherPlugin {
+                plugin: instance,
+                expected: expected.clone(),
+            });
+        }
+        Ok(self.move_to(New {
+            plugin: instance,
+            replacement: None,
+        }))
+    }
+
+    /// Takes another plugin, with the `setup` it and every later one gets. It gets nothing of the
+    /// last one but the bypass and the track: its state and its knobs are its own. The last one
+    /// plays until this one is ready, and stays, with its setup and knobs, if this one fails.
+    ///
+    /// # Errors
+    ///
+    /// The instance back, while another move runs.
+    pub fn replace(&mut self, instance: P, setup: Setup) -> Result<Call<()>, Failed<P>> {
+        self.finish_move();
+        if !self.is_ready() {
+            return Err(Failed::new(instance, busy()));
+        }
+        self.keep_bypass();
+        Ok(self.move_to(New {
+            plugin: instance,
+            replacement: Some(setup),
+        }))
+    }
+
+    /// The knob that bypasses the plugin goes with it, so what it says is kept.
+    fn keep_bypass(&mut self) {
+        let Life::Live(live) = &self.life else {
+            return;
         };
-        let params = instance.params();
-        let then = Then::Install(instance, params);
-        self.life = Life::Moving(Step::Answering(old, then), Some(call.id));
-        Ok(call)
+        let knob = P::bypass_param(&live.control).and_then(|id| self.params.param(id));
+        if self.settings.bypass.is_none() && knob.is_some_and(|knob| knob.load().get() >= 0.5) {
+            self.settings.bypass = Some(true);
+        }
+    }
+
+    /// Starts the move to `new`, with no move running.
+    fn move_to(&mut self, new: New<P>) -> Call<()> {
+        let call = self.new_call(Answer::done);
+        let old = match std::mem::replace(&mut self.life, Life::Empty) {
+            Life::Live(live) => Some(live),
+            Life::Empty | Life::Moving(..) => None,
+        };
+        self.life = Life::Moving(Step::Answering(old, Then::Install(new)), Some(call.id));
+        call
     }
 
     /// Activates the plugin again with `setup`, which every later one also gets. A setup that it
@@ -316,19 +372,19 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///
     /// [`Busy`](ErrorKind::Busy) while another move runs.
     pub fn configure(&mut self, setup: Setup) -> Result<Call<()>, Error> {
-        let call = self.begin_call(Answer::done);
+        self.finish_move();
+        if !self.is_ready() {
+            return Err(busy());
+        }
+        let call = self.new_call(Answer::done);
         match std::mem::replace(&mut self.life, Life::Empty) {
-            Life::Empty => {
-                self.setup = setup;
-                self.answer(Some(call.id), Ok(Answer::Done));
-            }
             Life::Live(live) => {
                 let then = Then::Reactivate(Some(setup));
                 self.life = Life::Moving(Step::Answering(Some(live), then), Some(call.id));
             }
-            moving @ Life::Moving(..) => {
-                self.life = moving;
-                return Err(busy());
+            Life::Empty | Life::Moving(..) => {
+                self.setup = setup;
+                self.answer(Some(call.id), Ok(Answer::Done));
             }
         }
         Ok(call)
@@ -341,7 +397,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///
     /// [`Busy`](ErrorKind::Busy) while a move runs.
     pub fn save(&mut self) -> Result<Call<SavedSlot>, Error> {
-        let call = self.begin_call(Answer::saved);
+        self.finish_move();
+        if !self.is_ready() {
+            return Err(busy());
+        }
+        let call = self.new_call(Answer::saved);
         if matches!(self.life, Life::Empty) {
             let saved = self.to_saved();
             self.answer(Some(call.id), Ok(Answer::Saved(Box::new(saved))));
@@ -382,6 +442,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             })
             .collect();
         SavedSlot {
+            plugin: self.plugin.clone(),
             state: self.last.state.clone(),
             params,
             activation: self.activation.clone(),
@@ -389,39 +450,42 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     }
 
     /// Gives the plugin the state and the knobs of `saved`, over what it has. With no plugin, the
-    /// next one gets them. It answers with the values the plugin takes none of.
+    /// next one gets them, and the slot gets the knobs of `saved` that it had none for. It
+    /// answers with the values the plugin takes none of.
     ///
     /// # Errors
     ///
-    /// [`Busy`](ErrorKind::Busy) while a move runs.
+    /// [`Busy`](ErrorKind::Busy) while a move runs, and
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for what was saved of another plugin.
     pub fn restore(&mut self, saved: &SavedSlot) -> Result<Call<Vec<(ParamId, Error)>>, Error> {
-        let call = self.begin_call(Answer::restored);
+        self.finish_move();
+        if !self.is_ready() {
+            return Err(busy());
+        }
+        self.check_plugin(saved, "restore: saved of another plugin")?;
+        let call = self.new_call(Answer::restored);
+        if matches!(self.life, Life::Empty) {
+            self.take_saved(saved, false);
+            self.answer(Some(call.id), Ok(Answer::Restored(Vec::new())));
+            return Ok(call);
+        }
         let now = lock(&self.knobs).now();
         let last = Last::new(saved.state.clone(), &saved.params, now);
-        if matches!(self.life, Life::Empty) {
+        if let Some(mut state) = last.state {
+            // No reading brings a driven knob what was saved.
             let mut knobs = lock(&self.knobs);
-            // What was turned before goes under it, as it would have entered an instance.
-            knobs.discard_writes();
-            let last = Last {
-                at: knobs.now(),
-                ..last
-            };
             for param in &saved.params {
-                knobs.follow(param.id, param.value, last.at);
+                if self.driven.contains(&param.id) {
+                    knobs.load(param.id, param.value, now);
+                }
             }
             drop(knobs);
-            self.last = last;
-            self.answer(Some(call.id), Ok(Answer::Restored(Vec::new())));
-        } else if let Some(mut state) = last.state {
             state.pending = last.over;
             self.ask(call.id, |control, _knobs| {
                 OpenReply::Restore(P::restore(control, &state), state)
             })?;
         } else {
             // Saved before the plugin had a state: only knobs, which enter as knobs do.
-            if !self.is_ready() {
-                return Err(busy());
-            }
             for (id, value) in last.over {
                 if let Some(param) = self.params.param(id) {
                     param.store(value);
@@ -430,6 +494,101 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             self.answer(Some(call.id), Ok(Answer::Restored(Vec::new())));
         }
         Ok(call)
+    }
+
+    /// Gives a slot that has no instance the state and the values of `saved`, under every knob
+    /// set since the slot was made (for one whose plugin has ended, since its last save or
+    /// restore): the next instance gets them.
+    ///
+    /// For a copy whose knobs can be turned before the state is there: make it from
+    /// [`to_saved`](Self::to_saved), and give it here what the original's [`save`](Self::save)
+    /// answers.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorKind::InvalidInput) with an instance or for what was saved of
+    /// another plugin, and [`Busy`](ErrorKind::Busy) while a move runs.
+    pub fn restore_under_knobs(&mut self, saved: &SavedSlot) -> Result<(), Error> {
+        self.finish_move();
+        match self.life {
+            Life::Empty => {}
+            Life::Live(_) => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "restore_under_knobs: a plugin is loaded",
+                ));
+            }
+            Life::Moving(..) => return Err(busy()),
+        }
+        self.check_plugin(saved, "restore_under_knobs: saved of another plugin")?;
+        self.take_saved(saved, true);
+        Ok(())
+    }
+
+    fn check_plugin(&self, saved: &SavedSlot, what: &'static str) -> Result<(), Error> {
+        match (&self.plugin, &saved.plugin) {
+            (Some(ours), Some(theirs)) if ours != theirs => {
+                Err(Error::new(ErrorKind::InvalidInput, what))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Takes what was saved into a slot with no instance: over the knobs, or under what was set
+    /// since the last state.
+    fn take_saved(&mut self, saved: &SavedSlot, is_under: bool) {
+        let knobs = Arc::clone(&self.knobs);
+        let mut knobs = lock(&knobs);
+        let set_since = if is_under {
+            knobs.newer(self.last.at)
+        } else {
+            knobs.discard_writes();
+            Vec::new()
+        };
+        let mut values: Vec<_> = knobs
+            .ids()
+            .filter_map(|id| Some((id, knobs.value(id)?)))
+            .collect();
+        let had = values.len();
+        values.extend(
+            saved
+                .params
+                .iter()
+                .filter(|param| knobs.value(param.id).is_none())
+                .map(|param| (param.id, param.value)),
+        );
+        let mut has_other_shape = values.len() > had;
+        if has_other_shape {
+            self.remake_knobs(&mut knobs, &values);
+        }
+        let at = knobs.now();
+        for param in &saved.params {
+            if !set_since.iter().any(|&(id, _)| id == param.id) {
+                knobs.load(param.id, param.value, at);
+            }
+        }
+        self.last = Last::new(saved.state.clone(), &saved.params, knobs.now());
+        self.last.over.extend(set_since);
+        drop(knobs);
+        if self.activation.is_none() && saved.activation.is_some() {
+            self.activation.clone_from(&saved.activation);
+            has_other_shape = true;
+        }
+        if saved.plugin.is_some() {
+            self.plugin.clone_from(&saved.plugin);
+        }
+        if has_other_shape {
+            self.change_shape();
+        }
+    }
+
+    /// The values you push in every block, such as a knob with a signal added. Their cells stay
+    /// what you set: they do not follow the plugin, and they go over its state in what is saved.
+    /// Each call replaces the list, and [`replace`](Self::replace) empties it.
+    pub fn set_driven(&mut self, params: &[ParamId]) {
+        self.driven = params.to_vec();
+        lock(&self.knobs).set_driven(params);
+        self.slot.wake_blocks();
     }
 
     /// Has the plugin load a preset. The knobs follow it.
@@ -442,10 +601,13 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         location: PresetLocation,
         key: Option<&str>,
     ) -> Result<Call<()>, Error> {
-        if matches!(self.life, Life::Empty) {
-            return Err(Error::new(ErrorKind::Gone, "no plugin is loaded"));
+        self.finish_move();
+        match self.life {
+            Life::Empty => return Err(Error::new(ErrorKind::Gone, "no plugin is loaded")),
+            Life::Moving(..) => return Err(busy()),
+            Life::Live(_) => {}
         }
-        let call = self.begin_call(Answer::done);
+        let call = self.new_call(Answer::done);
         self.ask(call.id, |control, _knobs| {
             OpenReply::Preset(P::load_preset(control, location, key))
         })?;
@@ -458,12 +620,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// the knob is what is kept.
     pub fn set_bypass(&mut self, is_bypassed: bool) {
         self.settings.bypass = Some(is_bypassed);
+        self.changes += 1;
         self.tell_live(Setting::Bypass);
     }
 
     /// Tells the plugin about the track it is on, and every later one.
     pub fn set_track(&mut self, track: &TrackInfo) {
         self.settings.track = Some(track.clone());
+        self.changes += 1;
         self.tell_live(Setting::Track);
     }
 
@@ -481,30 +645,25 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     fn tell(&mut self, live: &mut Live<P>, only: Option<Setting>) {
         let asked = lock(&self.knobs).now();
         let is_told = |setting| only.is_none_or(|only| only == setting);
-        let bypass_knob = P::bypass_param(&live.control).and_then(|id| self.params.param(id));
-        let bypass = self.settings.bypass;
-        if let Some(knob) = bypass_knob {
-            if let Some(is_bypassed) = bypass {
-                knob.store(if is_bypassed {
-                    Normalized::MAX
-                } else {
-                    Normalized::MIN
-                });
+        if is_told(Setting::Bypass)
+            && let Some(is_bypassed) = self.settings.bypass
+        {
+            let knob = P::bypass_param(&live.control).and_then(|id| self.params.param(id));
+            if let Some(knob) = knob {
+                knob.store(bypass_value(is_bypassed));
                 // The knob is what is kept from here on.
                 self.settings.bypass = None;
+            } else {
+                let reply = OpenReply::Setting(
+                    P::set_bypass(&mut live.control, is_bypassed),
+                    Setting::Bypass,
+                );
+                live.open.push_back(Open {
+                    call: None,
+                    asked,
+                    reply,
+                });
             }
-        } else if is_told(Setting::Bypass)
-            && let Some(is_bypassed) = bypass
-        {
-            let reply = OpenReply::Setting(
-                P::set_bypass(&mut live.control, is_bypassed),
-                Setting::Bypass,
-            );
-            live.open.push_back(Open {
-                call: None,
-                asked,
-                reply,
-            });
         }
         if is_told(Setting::Track)
             && let Some(track) = &self.settings.track
@@ -562,28 +721,25 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         !matches!(self.life, Life::Moving(..))
     }
 
-    pub(crate) fn is_open(&self, call: CallId) -> bool {
-        let has = |live: &Live<P>| live.open.iter().any(|open| open.call == Some(call));
-        match &self.life {
-            Life::Empty => false,
-            Life::Live(live) => has(live),
-            Life::Moving(step, of) => {
-                *of == Some(call) || matches!(step, Step::Answering(Some(live), _) if has(live))
-            }
-        }
-    }
-
-    /// Every call begins here. A move that could have ended does so first, so that only one that
-    /// still runs refuses it. An instance that plays is not looked at: it could begin a restart of
-    /// its own just now, and refuse the call that `wait_until_ready` was for.
-    fn begin_call<T>(&mut self, take: fn(Answer) -> Option<T>) -> Call<T> {
+    /// A move that could have ended does so before a call, so that only one that still runs
+    /// refuses it. An instance that plays is not looked at: it could begin a restart of its own
+    /// just now, and refuse the call that `wait_until_ready` was for.
+    fn finish_move(&mut self) {
         if !self.is_ready() {
             self.go_on();
         }
+    }
+
+    /// A call that is not refused, which is to be answered.
+    fn new_call<T>(&mut self, take: fn(Answer) -> Option<T>) -> Call<T> {
         self.waker.wake_by_ref();
-        self.calls += 1;
+        let id = CallId(next_number());
+        let place = Place::default();
+        self.unanswered.push((id, Arc::clone(&place)));
         Call {
-            id: CallId(self.calls),
+            id,
+            slot: self.number,
+            place,
             take,
         }
     }
@@ -595,8 +751,13 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     }
 
     fn answer(&mut self, call: Option<CallId>, answer: Result<Answer, Error>) {
-        if let Some(call) = call {
-            self.events.push_back(SlotEvent::Answered { call, answer });
+        let Some(call) = call else {
+            return;
+        };
+        if let Some(at) = self.unanswered.iter().position(|&(id, _)| id == call) {
+            let (_, place) = self.unanswered.swap_remove(at);
+            *place.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
+            self.events.push_back(SlotEvent::Answered { call });
         }
     }
 
@@ -659,7 +820,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
         let found = self.look(&mut live, cx);
         if let Some(error) = found.ended {
-            return (self.ended(live.open, None, error), false);
+            return (self.gone(live.open, None, error), false);
         }
         if found.wants_restart {
             let step = Step::Answering(Some(live), Then::Reactivate(None));
@@ -825,8 +986,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         asks
     }
 
-    /// The processor goes with it, and every call it had not answered fails.
-    fn ended(&mut self, open: VecDeque<Open>, call: Option<CallId>, error: Error) -> Life<P, F> {
+    /// The one way an instance goes that no other takes the place of, whatever the reason:
+    /// [`SlotEvent::Ended`] says it. The processor goes with it, and every call it had not
+    /// answered fails.
+    fn gone(&mut self, open: VecDeque<Open>, call: Option<CallId>, error: Error) -> Life<P, F> {
         drop(self.slot.put(None));
         for open in open {
             // Done, and only its reading had not come: `last` has it, and the next instance gets
@@ -860,25 +1023,37 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             } => {
                 // What was edited since the save goes over it, and the old one's end does not end
                 // the install.
-                let ended = self.reports(&mut old.live, cx).ended.is_some();
-                match Pin::new(&mut reply).poll_in(cx) {
-                    Poll::Pending if !ended => stay(Step::Saving {
+                let ended = self.reports(&mut old.live, cx).ended;
+                let answer = Pin::new(&mut reply).poll_in(cx);
+                if answer.is_pending() && ended.is_none() {
+                    return stay(Step::Saving {
                         reply,
                         asked,
                         old,
                         new,
-                    }),
+                    });
+                }
+                let error = match answer {
                     Poll::Ready(Ok(state)) => {
                         self.last = Last::new(Some(state), &[], asked);
-                        go(self.restore_into(Some(old), new))
+                        ended
                     }
-                    Poll::Ready(Err(error)) if !ended && has_no_state(&error) => {
-                        go(self.restore_into(Some(old), new))
+                    Poll::Ready(Err(error)) if ended.is_none() && has_no_state(&error) => None,
+                    Poll::Ready(Err(error))
+                        if ended.is_none() && error.kind() != ErrorKind::Gone =>
+                    {
+                        return (self.back(old, call, error), true);
                     }
-                    Poll::Ready(Err(error)) if !ended && error.kind() != ErrorKind::Gone => {
-                        (self.back(old, call, error), true)
+                    Poll::Ready(Err(error)) => Some(ended.unwrap_or(error)),
+                    Poll::Pending => ended,
+                };
+                match error {
+                    None => go(self.restore_into(Some(old), new)),
+                    // The old one is not there to go back to. The call goes on with the new one.
+                    Some(error) => {
+                        self.gone(old.live.open, None, error);
+                        go(self.restore_into(None, new))
                     }
-                    _ => go(self.restore_into(None, new)),
                 }
             }
             Step::Restoring {
@@ -887,13 +1062,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 new,
             } => match Pin::new(&mut reply).poll_in(cx) {
                 Poll::Pending => stay(Step::Restoring { reply, old, new }),
-                Poll::Ready(Ok(())) => go(self.activate(
-                    new.plugin,
-                    From::New {
-                        old,
-                        params: new.params,
-                    },
-                )),
+                Poll::Ready(Ok(())) => go(self.activate_new(old, new)),
                 Poll::Ready(Err(error)) => (self.failed(old, call, error), true),
             },
             Step::Deactivating { mut reply, setup } => {
@@ -908,52 +1077,57 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                     Poll::Ready(answer) => self.activated(answer, from, call),
                 }
             }
-            Step::Reading {
-                mut control,
+            Step::Confirming {
+                mut live,
                 processor,
                 mark,
-                mut early,
+                asked,
                 from,
+                changes,
             } => loop {
-                let error = match P::poll_report(&mut control, cx) {
+                match P::poll_report(&mut live.control, cx) {
                     Poll::Pending => {
-                        return stay(Step::Reading {
-                            control,
+                        return stay(Step::Confirming {
+                            live,
                             processor,
                             mark,
-                            early,
+                            asked,
                             from,
+                            changes,
                         });
                     }
-                    Poll::Ready(Report::ValuesRead { at, .. }) if at < mark => continue,
-                    Poll::Ready(Report::ValuesRead {
-                        values: Ok(values), ..
-                    }) => {
-                        self.make_knobs(&values);
-                        return (self.arrive(control, processor, from, early, call), true);
+                    Poll::Ready(Report::ValuesRead { at, values }) if at >= mark => {
+                        live.read_to = Some(at);
+                        let read = Confirmed {
+                            values,
+                            asked,
+                            changes,
+                        };
+                        return (self.arrive(live, processor, read, from, call), true);
                     }
-                    Poll::Ready(Report::ValuesRead {
-                        values: Err(error), ..
-                    }) => error,
-                    Poll::Ready(Report::Ended(exit)) => ended_error(&exit),
-                    Poll::Ready(report) => {
-                        early.push_back(report);
-                        continue;
+                    Poll::Ready(Report::ValuesRead { .. }) => {}
+                    Poll::Ready(Report::Ended(exit)) => {
+                        return (self.unready(from, call, ended_error(&exit)), true);
                     }
-                };
-                let old = match from {
-                    From::New { old, .. } => old,
-                    From::Same { .. } => None,
-                };
-                return (self.failed(old, call, error), true);
+                    Poll::Ready(report) => live.early.push_back(report),
+                }
             },
+        }
+    }
+
+    /// The instance that was on its way failed: the old one plays on, or, where it was the same
+    /// one again, it is gone.
+    fn unready(&mut self, from: From<P, F>, call: Option<CallId>, error: Error) -> Life<P, F> {
+        match from {
+            From::New { old, .. } => self.failed(old, call, error),
+            From::Same { .. } => self.gone(VecDeque::new(), call, error),
         }
     }
 
     fn answering(
         &mut self,
         mut old: Option<Live<P>>,
-        mut then: Then<P>,
+        then: Then<P>,
         call: Option<CallId>,
         cx: &mut Context<'_>,
     ) -> (Life<P, F>, bool) {
@@ -964,47 +1138,20 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 // An install goes on: what the new one gets is known.
                 return match then {
                     Then::Install(..) => {
-                        self.ended(open, None, error);
+                        self.gone(open, None, error);
                         (Life::Moving(Step::Answering(None, then), call), true)
                     }
-                    Then::Reactivate(_) => (self.ended(open, call, error), false),
+                    Then::Reactivate(_) => (self.gone(open, call, error), false),
                 };
             }
         }
         let is_answered = old.as_ref().is_none_or(|live| live.open.is_empty());
-        match &mut then {
-            Then::Install(_, reply) => {
-                let params = match Pin::new(&mut *reply).poll_in(cx) {
-                    Poll::Ready(params) => params,
-                    Poll::Pending => {
-                        return (Life::Moving(Step::Answering(old, then), call), false);
-                    }
-                };
-                let Then::Install(plugin, _) = then else {
-                    unreachable!("matched above");
-                };
-                match params {
-                    Err(error) => {
-                        drop(plugin);
-                        self.answer(call, Err(error));
-                        (old.map_or(Life::Empty, Life::Live), true)
-                    }
-                    Ok(params) if !is_answered => {
-                        let then = Then::Install(plugin, Reply::ready(Ok(params)));
-                        (Life::Moving(Step::Answering(old, then), call), false)
-                    }
-                    Ok(params) => {
-                        let params = params.into_iter().flatten().map(|p| p.id()).collect();
-                        let step = self.leave(old, New { plugin, params });
-                        (Life::Moving(step, call), true)
-                    }
-                }
-            }
-            Then::Reactivate(_) if !is_answered => {
-                (Life::Moving(Step::Answering(old, then), call), false)
-            }
+        if !is_answered {
+            return (Life::Moving(Step::Answering(old, then), call), false);
+        }
+        match then {
+            Then::Install(new) => (Life::Moving(self.leave(old, new), call), true),
             Then::Reactivate(setup) => {
-                let setup = setup.take();
                 let Some(live) = old else {
                     return (Life::Empty, false);
                 };
@@ -1049,11 +1196,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             Err(failed) => {
                 let (both, error) = failed.into_parts();
                 let now = lock(&self.knobs).now();
-                let old = both.map(|(control, processor)| Old {
-                    live: Live::new(control, now, VecDeque::new()),
-                    processor,
-                });
-                (self.failed(old, call, error), true)
+                let life = match both {
+                    Some((control, processor)) => {
+                        let live = Live::new(control, now, VecDeque::new());
+                        self.back(Old { live, processor }, call, error)
+                    }
+                    None => self.gone(VecDeque::new(), call, error),
+                };
+                (life, true)
             }
         }
     }
@@ -1064,49 +1214,30 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         from: From<P, F>,
         call: Option<CallId>,
     ) -> (Life<P, F>, bool) {
-        match (answer, from) {
-            (Ok((mut control, processor)), From::New { old, params })
-                if !lock(&self.knobs).has_all(&params) =>
-            {
-                let from = From::New { old, params };
-                match P::read_values(&mut control) {
-                    Ok(mark) => {
-                        let step = Step::Reading {
-                            control,
-                            processor,
-                            mark,
-                            early: VecDeque::new(),
-                            from,
-                        };
-                        (Life::Moving(step, call), true)
-                    }
-                    Err(error) => {
-                        let From::New { old, .. } = from else {
-                            unreachable!("made above");
-                        };
-                        (self.failed(old, call, error), true)
-                    }
-                }
+        let failed = match answer {
+            Ok((control, processor)) => {
+                return (self.confirm(control, processor, from, call), true);
             }
-            (Ok((control, processor)), from) => {
-                let life = self.arrive(control, processor, from, VecDeque::new(), call);
-                (life, true)
+            Err(failed) => failed,
+        };
+        let (plugin, error) = failed.into_parts();
+        match (from, plugin) {
+            (
+                From::Same {
+                    pending,
+                    setup: Some(_),
+                    ..
+                },
+                Some(plugin),
+            ) => {
+                let from = From::Same {
+                    pending,
+                    setup: None,
+                    refused: Some(error),
+                };
+                (Life::Moving(self.activate(plugin, from), call), true)
             }
-            (Err(failed), From::New { old, .. }) => {
-                let (_, error) = failed.into_parts();
-                (self.failed(old, call, error), true)
-            }
-            (Err(failed), From::Same { pending, setup, .. }) => match failed.into_parts() {
-                (Some(plugin), error) if setup.is_some() => {
-                    let from = From::Same {
-                        pending,
-                        setup: None,
-                        refused: Some(error),
-                    };
-                    (Life::Moving(self.activate(plugin, from), call), true)
-                }
-                (_, error) => (self.failed(None, call, error), true),
-            },
+            (from, _) => (self.unready(from, call, error), true),
         }
     }
 
@@ -1141,25 +1272,33 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
 
     fn restore_into(&mut self, old: Option<Old<P, F>>, mut new: New<P>) -> Step<P, F> {
         match &self.last.state {
-            Some(state) => Step::Restoring {
+            // Another plugin does not get the last one's.
+            Some(state) if new.replacement.is_none() => Step::Restoring {
                 reply: new.plugin.restore_inactive(state),
                 old,
                 new,
             },
-            None => self.activate(
-                new.plugin,
-                From::New {
-                    old,
-                    params: new.params,
-                },
-            ),
+            _ => self.activate_new(old, new),
         }
+    }
+
+    fn activate_new(&self, old: Option<Old<P, F>>, new: New<P>) -> Step<P, F> {
+        let from = From::New {
+            old,
+            id: new.plugin.plugin_id(),
+            replacement: new.replacement,
+        };
+        self.activate(new.plugin, from)
     }
 
     fn activate(&self, plugin: P, from: From<P, F>) -> Step<P, F> {
         let setup = match &from {
             From::Same {
                 setup: Some(setup), ..
+            }
+            | From::New {
+                replacement: Some(setup),
+                ..
             } => setup,
             _ => &self.setup,
         };
@@ -1169,37 +1308,36 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
     }
 
-    /// Activated: its values in their order, then its settings, then it may play. Only from here
-    /// on is the old one given up.
-    fn arrive(
+    /// Activated: its values in their order, then its settings. Then it is asked for what it has,
+    /// which it answers once it has taken all of them.
+    fn confirm(
         &mut self,
         mut control: P::Control,
         processor: P::Processor<F>,
-        from: From<P, F>,
-        early: VecDeque<Report>,
+        mut from: From<P, F>,
         call: Option<CallId>,
     ) -> Life<P, F> {
-        let mut answer = Ok(Answer::Done);
-        let over = match from {
-            From::New { .. } => {
+        // The knobs of another plugin's are not this one's.
+        let mut is_replacement = false;
+        let mut over = match &mut from {
+            From::New {
+                replacement: None, ..
+            } => {
                 let mut over = self.last.over.clone();
                 over.extend(lock(&self.knobs).newer(self.last.at));
                 over
             }
-            From::Same {
-                pending,
-                setup,
-                refused,
-            } => {
-                if let Some(setup) = setup {
-                    self.setup = setup;
-                }
-                if let Some(error) = refused {
-                    answer = Err(error);
-                }
-                pending
+            From::New { .. } => {
+                is_replacement = true;
+                Vec::new()
             }
+            From::Same { pending, .. } => std::mem::take(pending),
         };
+        // Where the bypass is a parameter, it goes as a value, and the reading brings the knob it.
+        let bypass_param = P::bypass_param(&control);
+        if let (Some(id), Some(is_bypassed)) = (bypass_param, self.settings.bypass) {
+            over.push((id, bypass_value(is_bypassed)));
+        }
         {
             let mut knobs = lock(&self.knobs);
             for (id, value) in over {
@@ -1209,22 +1347,103 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 }
             }
             // Those turned since go over them.
-            Self::give_knobs(&mut knobs, &mut control, &mut self.events);
-        }
-        let activation = P::activation(&control).clone();
-        // `make_knobs` has raised the shape already if the parameters are others.
-        let is_other = self.activation.as_ref().is_none_or(|old| {
-            old.ports() != activation.ports() || old.layout() != activation.layout()
-        });
-        if is_other {
-            self.change_shape();
+            if !is_replacement {
+                Self::give_knobs(&mut knobs, &mut control, &mut self.events);
+            }
         }
         let now = lock(&self.knobs).now();
-        let mut live = Live::new(control, now, early);
-        live.read_values(now);
-        self.tell(&mut live, None);
+        let mut live = Live::new(control, now, VecDeque::new());
+        if bypass_param.is_none() {
+            self.tell(&mut live, Some(Setting::Bypass));
+        }
+        self.tell(&mut live, Some(Setting::Track));
+        match live.read_values(now) {
+            Some(mark) => {
+                let step = Step::Confirming {
+                    live,
+                    processor,
+                    mark,
+                    asked: now,
+                    from,
+                    changes: self.changes,
+                };
+                Life::Moving(step, call)
+            }
+            None => {
+                let error = Error::new(ErrorKind::Gone, "the plugin cannot be asked");
+                self.unready(from, call, error)
+            }
+        }
+    }
+
+    /// It has its values: it may play. Only from here on is the old one given up.
+    fn arrive(
+        &mut self,
+        mut live: Live<P>,
+        mut processor: P::Processor<F>,
+        read: Confirmed,
+        from: From<P, F>,
+        call: Option<CallId>,
+    ) -> Life<P, F> {
+        let values = match read.values {
+            Ok(values) => values,
+            Err(error) => return self.unready(from, call, error),
+        };
+        let mut answer = Ok(Answer::Done);
+        let mut is_replacement = false;
+        match from {
+            From::New {
+                id, replacement, ..
+            } => {
+                self.plugin = Some(id);
+                if let Some(setup) = replacement {
+                    self.setup = setup;
+                    is_replacement = true;
+                }
+            }
+            From::Same { setup, refused, .. } => {
+                if let Some(setup) = setup {
+                    self.setup = setup;
+                }
+                if let Some(error) = refused {
+                    answer = Err(error);
+                }
+            }
+        }
+        let knobs = Arc::clone(&self.knobs);
+        let mut knobs = lock(&knobs);
+        let mut has_other_shape = if is_replacement {
+            let (made, params) = Knobs::new(&values);
+            *knobs = made;
+            self.params = params;
+            self.driven.clear();
+            self.last = Last::new(None, &[], knobs.now());
+            true
+        } else {
+            // Turned while the plugin was asked: pushed, so that the first block has them.
+            push_knobs::<P, F>(&mut knobs, &mut processor);
+            for &(id, value) in &values {
+                knobs.follow(id, value, read.asked);
+            }
+            self.make_knobs(&mut knobs, &values)
+        };
+        drop(knobs);
+        let activation = P::activation(&live.control).clone();
+        has_other_shape |= self.activation.as_ref().is_none_or(|old| {
+            old.ports() != activation.ports() || old.layout() != activation.layout()
+        });
+        if has_other_shape {
+            self.change_shape();
+        }
+        if read.changes != self.changes {
+            self.tell(&mut live, None);
+        } else if P::bypass_param(&live.control).is_some() {
+            // The knob is what is kept from here on.
+            self.settings.bypass = None;
+        }
         self.play(processor, activation.latency());
         self.activation = Some(activation);
+        self.events.push_back(SlotEvent::ValuesRead);
         self.events.push_back(SlotEvent::Restarted);
         self.answer(call, answer);
         Life::Live(live)
@@ -1249,8 +1468,6 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         match old {
             Some(old) => self.back(old, call, error),
             None => {
-                // A call says it too; a restart the plugin asked for has only this.
-                self.events.push_back(SlotEvent::Failed(error.clone()));
                 self.answer(call, Err(error));
                 Life::Empty
             }
@@ -1272,31 +1489,56 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.tell(&mut live, None);
         let latency = P::activation(&live.control).latency();
         self.play(processor, latency);
+        if call.is_none() {
+            // A restart the plugin asked for has only this.
+            self.events.push_back(SlotEvent::Failed(error.clone()));
+        }
         self.answer(call, Err(error));
         Life::Live(live)
     }
 
-    /// The knobs are made here, once an install cannot fail any more, or by `from_saved`. A plugin
-    /// with a parameter that has none gets new ones: with the values of the old knobs, and with
-    /// what the plugin has where there was none. A parameter that cannot be read has no knob.
-    fn make_knobs(&mut self, found: &[(ParamId, Normalized)]) {
-        let mut knobs = lock(&self.knobs);
+    /// The knobs are made here, once an install cannot fail any more, or from what was saved. A
+    /// plugin with a parameter that has none gets new ones: with the values of the old knobs, and
+    /// with what the plugin has where there was none. A parameter that cannot be read has no
+    /// knob. Returns whether they are others.
+    fn make_knobs(&mut self, knobs: &mut Knobs, found: &[(ParamId, Normalized)]) -> bool {
         let ids: Vec<_> = found.iter().map(|&(id, _)| id).collect();
         if knobs.has_all(&ids) {
-            return;
+            return false;
         }
-        let newer = knobs.newer(self.last.at);
         let values: Vec<_> = found
             .iter()
             .map(|&(id, read)| (id, knobs.value(id).unwrap_or(read)))
             .collect();
-        let (made, params) = Knobs::new(&values);
+        self.remake_knobs(knobs, &values);
+        true
+    }
+
+    /// Puts knobs for `values` in place of `knobs`. What was set since the last state stays over
+    /// it.
+    fn remake_knobs(&mut self, knobs: &mut Knobs, values: &[(ParamId, Normalized)]) {
+        let newer = knobs.newer(self.last.at);
+        let (mut made, params) = Knobs::new(values);
+        made.set_driven(&self.driven);
         *knobs = made;
         self.last.at = knobs.now();
         self.last.over.extend(newer);
-        drop(knobs);
         self.params = params;
-        self.change_shape();
+    }
+}
+
+/// What the plugin said of its values before it played.
+struct Confirmed {
+    values: Result<Vec<(ParamId, Normalized)>, Error>,
+    asked: Moment,
+    changes: u64,
+}
+
+fn bypass_value(is_bypassed: bool) -> Normalized {
+    if is_bypassed {
+        Normalized::MAX
+    } else {
+        Normalized::MIN
     }
 }
 

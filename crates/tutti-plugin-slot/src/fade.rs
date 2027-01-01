@@ -115,7 +115,9 @@ impl<F: Float> Joint<F> {
                 self.waits = None;
                 for (output, out) in self.outputs.iter_mut().zip(&mut *out) {
                     output.compose(&mut out.slice_mut(..start));
-                    if start > 0 || !output.is_heard() {
+                    // One that waited shorter than its latency fades in from silence whatever
+                    // the block, so that blocks of any size sound the same.
+                    if start > 0 || waits < latency.get().get() || !output.is_heard() {
                         output.jump(false);
                     }
                     output.compose(&mut out.slice_mut(start..));
@@ -144,14 +146,79 @@ impl<F: Float> Joint<F> {
     }
 
     /// No plugin for this block, and `out` has what is heard in its place. Returns whether nothing
-    /// was faded, and whether nothing of the fade is left.
-    pub(crate) fn leave(&mut self, out: &mut [PlanesMut<'_, F>]) -> (bool, bool) {
+    /// was faded.
+    pub(crate) fn leave(&mut self, out: &mut [PlanesMut<'_, F>]) -> bool {
         self.waits = None;
         if !std::mem::replace(&mut self.is_away, true) {
             self.jump_from_last();
         }
         let is_silent = !self.is_fading();
         self.play(out);
-        (is_silent, !self.is_fading())
+        is_silent
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_buffers::ChannelCount;
+
+    /// 128 frames of 1, `gap` frames with no plugin, then a plugin that gives `zeros` zeros and
+    /// then 1, all in blocks of `block`.
+    fn heard(block: usize, latency: usize, gap: usize, zeros: usize) -> Vec<f32> {
+        let mono = ChannelCount::from_count(1);
+        let splice = Splice::<f32>::new(mono);
+        let mut joint = Joint::<f32> {
+            outputs: vec![OutputFade {
+                old: vec![0.0; splice.fade_length().get()].into(),
+                last: vec![0.0; 1].into(),
+                splice,
+            }]
+            .into(),
+            is_away: false,
+            waits: None,
+        };
+        let latency = Latency::new(Samples::new(latency)).expect("a latency");
+        let back = 128 + gap;
+        let mut all = Vec::new();
+        while all.len() < back + 192 {
+            let at = all.len();
+            let mut buffer = vec![0.0f32; block];
+            let mut out = [PlanesMut::new(&mut buffer, mono).expect("planes")];
+            if at >= 128 && at < back {
+                joint.leave(&mut out);
+            } else {
+                for (i, x) in buffer.iter_mut().enumerate() {
+                    *x = if at + i < 128 || at + i >= back + zeros {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                }
+                let mut out = [PlanesMut::new(&mut buffer, mono).expect("planes")];
+                joint.follow(&mut out, latency);
+            }
+            all.extend_from_slice(&buffer);
+        }
+        all.truncate(back + 192);
+        all
+    }
+
+    #[test]
+    fn a_plugin_comes_back_the_same_for_every_size_of_block() {
+        for latency in [0, 8, 16, 32, 64, 128] {
+            for gap in [16, 64, 128] {
+                for zeros in [0, 8, 16, 32, 48, 64, 128, 160] {
+                    let sample_by_sample = heard(1, latency, gap, zeros);
+                    for block in [2, 4, 8, 16] {
+                        assert_eq!(
+                            heard(block, latency, gap, zeros),
+                            sample_by_sample,
+                            "latency {latency}, gap {gap}, zeros {zeros}, blocks of {block}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
