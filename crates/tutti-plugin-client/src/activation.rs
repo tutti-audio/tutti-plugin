@@ -460,9 +460,13 @@ impl Controller {
     /// Audio Unit takes no value from a flush: it stays pending until the next block.
     ///
     /// A VST 3 value goes to the plugin's controller first, on the server's main thread, and to the
-    /// processing with a block you send after the controller took it: usually the next one, a later
-    /// one while the plugin is busy on that thread, as when it opens its window. An
-    /// [offline](crate::ProcessMode::Offline) block waits for it, so it has every value you set
+    /// processing with the first block or flush you send after the controller has taken it. That
+    /// takes a round trip to the server, so a block or flush sent right after this call does not
+    /// have it, and it is longer while the plugin is busy on that thread, as when it opens its
+    /// window. When you are not processing, flush until
+    /// [`has_pending_values`](crate::Processor::has_pending_values) is `false`.
+    ///
+    /// An [offline](crate::ProcessMode::Offline) block waits instead, so it has every value you set
     /// before it, or fails after 5 seconds: see
     /// [`recv_deadline`](crate::Processor::recv_deadline).
     ///
@@ -700,6 +704,10 @@ impl Controller {
     /// pushed changes and modulations take of the same room: an app that fills
     /// [`param_changes`](crate::Capacity::param_changes) in every block gets no `ValuesTaken`
     /// while a value waits. So leave room, or send a flush.
+    ///
+    /// For a VST 3 plugin, only a block or flush sent once the plugin's controller has taken what
+    /// was set counts, as for [`set`](Self::set): one sent right after this call does not. An
+    /// offline one waits for that.
     ///
     /// An Audio Unit has a value when the server has set it, and hears it in the next block. Its
     /// `ValuesTaken` waits for no block to take the value, only for a block or flush to have
