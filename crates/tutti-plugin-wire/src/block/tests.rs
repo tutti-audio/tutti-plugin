@@ -178,6 +178,7 @@ fn a_reply_s_head_reads_back_as_written() {
             failure: Some(failure),
             status: None,
             settled: true,
+            mark: 0,
             counts,
             lost: Losses::evicted(8),
         };
@@ -205,6 +206,7 @@ fn a_status_reads_back_and_an_unknown_one_is_refused() {
             failure: None,
             status,
             settled: true,
+            mark: 0,
             counts: ProcessorCounts::default(),
             lost: Losses::ZERO,
         };
@@ -266,6 +268,7 @@ fn no_bytes_panic_a_read() {
         failure: None,
         status: Some(ProcessStatus::Sleep),
         settled: false,
+        mark: 0,
         counts: ProcessorCounts::default(),
         lost: Losses::ZERO,
     }

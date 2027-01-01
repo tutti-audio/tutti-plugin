@@ -80,7 +80,7 @@ pub mod block;
 pub mod table;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 22;
+pub const PROTOCOL: u32 = 23;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -15,6 +15,9 @@ pub struct Head {
     pub status: Option<ProcessStatus>,
     /// Whether no value given to the processor still waits for the plugin.
     pub settled: bool,
+    /// The plugin had every value given up to this mark when it ran the request, or 0 where that
+    /// cannot be said.
+    pub mark: u64,
     /// The server's processor's counts, cumulative.
     pub counts: ProcessorCounts,
     /// What the server's `Output` has lost, cumulative.
@@ -58,6 +61,7 @@ impl Head {
             Some(_) => 1,
         });
         put.u8(u8::from(self.settled));
+        put.u64(self.mark);
         let counts = &self.counts;
         for losses in [
             counts.blocks_lost,
@@ -95,6 +99,7 @@ impl Head {
             _ => return None,
         };
         let settled = get.u8()? != 0;
+        let mark = get.u64()?;
         let mut counts = ProcessorCounts::default();
         counts.blocks_lost = get.losses()?;
         counts.output_lost = get.losses()?;
@@ -109,6 +114,7 @@ impl Head {
             failure,
             status,
             settled,
+            mark,
             counts,
             lost,
         })
