@@ -466,6 +466,24 @@ pub(crate) fn a_plugin_comes_and_goes_with_a_fade() {
     let mut load = || in_server(&server, &files, Format::Clap);
     let mut processor = levelled(&mut slot, &mut load);
     let full = plays_at(&mut processor, layout);
+
+    // Another in its place plays nothing with no input: what the last one played fades into it.
+    let call = slot.replace(load(), setup.clone()).expect("asked");
+    slot.wait(call).expect("replaced");
+    let (away, first) = sound(&mut processor, layout);
+    assert_eq!(away, None);
+    assert!(first[0].abs() > full.abs() / 2.0, "a jump: {first:?}");
+    assert!(first[FRAMES - 1].abs() < full.abs() / 2.0, "{first:?}");
+    let call = slot
+        .restore(&SavedSlot {
+            state: Some(level()),
+            ..SavedSlot::default()
+        })
+        .expect("asked");
+    slot.wait(call).expect("restored");
+    go_on(&mut slot);
+    plays_at(&mut processor, layout);
+
     let mut newer = slot.processor();
     let (_, first) = sound(&mut newer, layout);
     assert!(first[0].abs() < full.abs() / 2.0, "no fade in: {first:?}");

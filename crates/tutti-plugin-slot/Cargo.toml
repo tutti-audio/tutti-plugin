@@ -49,5 +49,9 @@ tutti-dsp-splice.workspace = true
 tutti-rt-notify.workspace = true
 serde = { workspace = true, optional = true }
 
+# The orderings between a block and the control side, which CI checks over loom's atomics.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
 [dev-dependencies]
 serde_json.workspace = true

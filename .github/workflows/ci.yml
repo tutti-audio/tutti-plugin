@@ -123,6 +123,11 @@ jobs:
         if: runner.os == 'Linux'
         env:
           RUSTFLAGS: --cfg loom
+      # The orderings between a slot's blocks and its control side, likewise.
+      - run: cargo test -p tutti-plugin-slot --lib --release --locked loom_tests
+        if: runner.os == 'Linux'
+        env:
+          RUSTFLAGS: --cfg loom
       # nextest does not run doctests.
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo test --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc --locked

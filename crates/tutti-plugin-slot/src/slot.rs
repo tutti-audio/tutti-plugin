@@ -373,12 +373,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }))
     }
 
-    /// The knob that bypasses the plugin goes with it, so what it says is kept.
-    fn keep_bypass(&mut self, control: &P::Control) {
-        let knob = P::bypass_param(control).and_then(|id| self.params.param(id));
-        if self.settings.bypass.is_none() && knob.is_some_and(|knob| knob.load().get() >= 0.5) {
-            self.settings.bypass = Some(true);
-        }
+    /// What the knob that bypasses the plugin of `control` says, where it has one. It goes with
+    /// the slot to another plugin.
+    fn bypass_knob(&self, control: &P::Control) -> Option<bool> {
+        let knob = P::bypass_param(control).and_then(|id| self.params.param(id))?;
+        Some(knob.load().get() >= 0.5)
     }
 
     /// Starts the move to `new`, with no move running.
@@ -1458,7 +1457,16 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         drop(knobs);
         // Where the bypass is a parameter, it goes as a value, and the reading brings the knob it.
         let bypass_param = P::bypass_param(&control);
-        if let (Some(id), Some(is_bypassed)) = (bypass_param, self.settings.bypass) {
+        let carried = match &from {
+            From::New {
+                replacement: Some(_),
+                old: Some(old),
+                ..
+            } => self.bypass_knob(&old.control).filter(|&is_bypassed| is_bypassed),
+            _ => None,
+        };
+        let bypass = self.settings.bypass.or(carried);
+        if let (Some(id), Some(is_bypassed)) = (bypass_param, bypass) {
             over.push((id, bypass_value(is_bypassed)));
         }
         for (id, value) in over {
@@ -1469,7 +1477,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
         let mut live = Live::new(control, now, VecDeque::new());
         if bypass_param.is_none() {
+            let kept = std::mem::replace(&mut self.settings.bypass, bypass);
             self.tell(&mut live, Some(Setting::Bypass));
+            self.settings.bypass = kept;
         }
         self.tell(&mut live, Some(Setting::Track));
         match live.read_values(now) {
@@ -1512,6 +1522,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         } = arrival;
         let mut answer = Ok(Answer::Done);
         let mut is_replacement = false;
+        let mut carried = None;
         let mut old = None;
         match from {
             From::New {
@@ -1522,8 +1533,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 old = last;
                 self.plugin = Some(id);
                 if let Some(setup) = replacement {
-                    if let Some(old) = &old {
-                        self.keep_bypass(&old.control);
+                    // Looked at again: it can have been turned since the new one was told.
+                    if self.settings.bypass.is_none() {
+                        carried = old.as_ref().and_then(|old| self.bypass_knob(&old.control));
                     }
                     self.setup = setup;
                     is_replacement = true;
@@ -1557,6 +1569,19 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             self.make_knobs(&mut knobs, &values);
         }
         drop(knobs);
+        if let Some(is_bypassed) = carried {
+            match P::bypass_param(&live.control).and_then(|id| self.params.param(id)) {
+                // A turn of the new one's knob, which the next block gives it.
+                Some(knob) if (knob.load().get() >= 0.5) != is_bypassed => {
+                    knob.store(bypass_value(is_bypassed));
+                }
+                Some(_) => {}
+                None => {
+                    self.settings.bypass = Some(is_bypassed);
+                    self.tell(&mut live, Some(Setting::Bypass));
+                }
+            }
+        }
         let activation = P::activation(&live.control).clone();
         let last = self.activation.as_ref();
         let has_other_shape = last.is_none_or(|old| {
