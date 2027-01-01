@@ -75,7 +75,8 @@ impl Plugin {
     /// [`State::pending`] are kept in their place, and the next activation gives them to the
     /// plugin. [`value`](Self::value) answers them meanwhile. An edit the plugin makes while it
     /// loads the state is reported by the next take and replaced by the pending value of that
-    /// parameter, if there is one.
+    /// parameter, if there is one. If the plugin reports after the load that it changed its values,
+    /// its own are the newer, and the pending ones are dropped.
     ///
     /// The values of [`State::pending`] for a parameter the plugin does not have, or one that
     /// only reads, are not kept: they are returned, each with the error
