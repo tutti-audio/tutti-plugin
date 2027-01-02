@@ -535,6 +535,13 @@ fn with_a_killed_unit(while_playing: bool) {
         told.contains(&reload)
     });
     println!("told after {:?}", killed.elapsed());
+    // A block that fails says it at once; with none, the system does, some ten seconds after.
+    if while_playing {
+        assert!(
+            killed.elapsed() < Duration::from_secs(5),
+            "the block said it"
+        );
+    }
     let closed = told.iter().position(|n| *n == Notice::EditorClosed);
     let asked = told.iter().position(|n| *n == reload);
     assert!(
