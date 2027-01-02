@@ -2,6 +2,7 @@
 //! parameters' names, when a node is out of date, the bypass and the track in what is saved, and
 //! answers with no audio running.
 
+#[cfg(target_os = "linux")]
 use std::path::Path;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
