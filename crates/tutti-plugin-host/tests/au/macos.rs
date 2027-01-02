@@ -49,6 +49,9 @@ trials!(
     a_value_set_after_a_restore_outlasts_the_units_report_of_it,
     a_restored_pending_value_outlasts_the_units_report_of_the_state,
     a_pushed_value_is_no_gesture,
+    a_probe_of_a_value_after_a_block,
+    a_probe_of_the_same_through_the_host,
+    a_probe_of_when_a_load_is_told,
     a_unit_that_moves_itself_back_to_a_pushed_value_says_so,
 );
 
@@ -743,4 +746,176 @@ fn a_unit_that_moves_itself_back_to_a_pushed_value_says_so() {
     });
     assert!(is_told, "{pushed:?} of {id:?}: {notices:?}");
     controller.close(processor).expect("closed");
+}
+
+// Probes: they print, and are not to be merged.
+
+use tutti_plugin_host::tutti_au;
+
+/// An effect of Apple's as `tutti-au` loads it, where the running trial asks for its units.
+fn unit_of(subtype: [u8; 4]) -> tutti_au::Plugin<tutti_au::Inactive> {
+    let component = tutti_au::Component::find(tutti_au::ComponentId {
+        kind: tutti_au::component_type::EFFECT,
+        subtype: tutti_au::FourCc::new(subtype),
+        manufacturer: tutti_au::FourCc::new(*b"appl"),
+    })
+    .expect("the system's unit");
+    let process = match PROCESS.get() {
+        AudioUnitProcess::Separate => tutti_au::AudioUnitProcess::Separate,
+        _ => tutti_au::AudioUnitProcess::SystemDefault,
+    };
+    let mut instantiation = component.instantiate_in(&tutti_au::Host::new(main_thread()), process);
+    let mut answer = None;
+    turn_until("no unit", || {
+        answer = instantiation.try_take();
+        answer.is_some()
+    });
+    let plugin = answer.expect("an answer").expect("it loads");
+    for mut bus in plugin.input_buses().iter() {
+        bus.set_enabled(true);
+    }
+    plugin
+}
+
+fn mix_of<S: tutti_au::State>(unit: &tutti_au::Plugin<S>) -> tutti_au::Parameter {
+    unit.parameters()
+        .into_iter()
+        .find(|parameter| parameter.key_path() == "global.0")
+        .expect("the mix")
+}
+
+/// What `read` answers at once and after turns of the run loop.
+fn over_time(mut read: impl FnMut() -> f64) -> String {
+    let mut seen = vec![format!("at once {}", read())];
+    for milliseconds in [0, 1, 10, 100, 500] {
+        turn_for(Duration::from_millis(milliseconds));
+        seen.push(format!("after {milliseconds} ms {}", read()));
+    }
+    seen.join(", ")
+}
+
+/// A block that brings 75 to `tutti-au`'s processor, with and without a read of the value before it.
+fn a_probe_of_a_value_after_a_block() {
+    let process = PROCESS.get();
+    for (is_read_first, frames, offset) in [
+        (false, 512, 10),
+        (true, 512, 10),
+        (false, 256, 0),
+        (true, 256, 0),
+    ] {
+        let unit = unit_of(*b"dely");
+        let mix = mix_of(&unit);
+        let rate = tutti_au::tutti_units::SampleRate::new(48_000.0).expect("a rate");
+        let largest = MaxBlock::new(Samples::new(512)).expect("a block");
+        let (unit, mut processor) = unit.activate(rate, largest).expect("it activates");
+        let first = is_read_first.then(|| mix.value());
+        let events = [Timed::new(
+            Samples::new(offset),
+            tutti_au::Event::from(tutti_au::ParameterEvent {
+                address: mix.address(),
+                value: 75.0,
+                ramp: Samples::ZERO,
+            }),
+        )];
+        let input = [0.25; 2 * 512];
+        let mut out = [0.0; 2 * 512];
+        let inputs = [Planes::new(&input[..2 * frames], ChannelCount::STEREO).expect("planes")];
+        let mut outputs = [tutti_au::AudioBufferMut::from(
+            PlanesMut::new(&mut out[..2 * frames], ChannelCount::STEREO).expect("planes"),
+        )];
+        let block =
+            tutti_au::Process::new(Samples::new(frames), tutti_au::tutti_units::Frame::new(0))
+                .audio_inputs(&inputs)
+                .audio_outputs(&mut outputs)
+                .in_events(
+                    tutti_events::Events::new(&events, Samples::new(frames)).expect("of the block"),
+                );
+        processor.process(block).expect("it renders");
+        let seen = over_time(|| f64::from(mix.value()));
+        let listed_anew = mix_of(&unit).value();
+        println!(
+            "{process:?}, read first {first:?}, {frames} frames, offset {offset}: {seen}; listed anew \
+             {listed_anew}; edits {:?}",
+            unit.take_edits()
+        );
+        let state = unit.full_state().expect("a state");
+        println!(
+            "  after a state was asked: {}, the state has {} bytes",
+            mix.value(),
+            state.len()
+        );
+    }
+}
+
+/// The steps of the trial that reads 0.5 for 0.75, with what the unit reads beside the host.
+fn a_probe_of_the_same_through_the_host() {
+    let process = PROCESS.get();
+    for is_read_first in [true, false] {
+        let mut plugin = load(DELAY);
+        let mix = param(&mut plugin, MIX).id();
+        let (mut controller, mut processor) = activate(plugin);
+        let unit = controller.as_au_mut().expect("an Audio Unit");
+        let beside = mix_of(unit);
+        processor.set_value(change(mix, 0.75)).expect("room");
+        if is_read_first {
+            println!("{process:?} before the block: {:?}", controller.value(mix));
+        }
+        block(&mut processor, Some(0.0));
+        let pending = processor.has_pending_values();
+        let host = over_time(|| controller.value(mix).expect("a value").get());
+        println!(
+            "{process:?}, read first {is_read_first}: pending {pending}; the host {host}; the unit {}; \
+             {:?}",
+            beside.value(),
+            controller.counts()
+        );
+        block(&mut processor, Some(0.0));
+        println!(
+            "  after another block: the host {:?}, the unit {}",
+            controller.value(mix),
+            beside.value()
+        );
+        controller.close(processor).expect("closed");
+    }
+}
+
+/// Whether a state's and a preset's notices and edits are there when the call returns.
+fn a_probe_of_when_a_load_is_told() {
+    let process = PROCESS.get();
+    let mut unit = unit_of(*b"dely");
+    let mix = mix_of(&unit);
+    mix.set_value(10.0);
+    let state = unit.full_state().expect("a state");
+    mix.set_value(90.0);
+    turn_for(Duration::from_millis(500));
+    let _ = (unit.take_notices(), unit.take_edits());
+    unit.set_full_state(&state).expect("it loads");
+    println!(
+        "{process:?} a state, at once: {:?}, {} edits",
+        unit.take_notices(),
+        unit.take_edits().len()
+    );
+    turn_for(Duration::from_millis(500));
+    println!(
+        "  after 500 ms: {:?}, {} edits",
+        unit.take_notices(),
+        unit.take_edits().len()
+    );
+    let mut unit = unit_of(*b"mrev");
+    turn_for(Duration::from_millis(500));
+    let _ = (unit.take_notices(), unit.take_edits());
+    if let Some(preset) = unit.factory_presets().pop() {
+        unit.set_current_preset(&preset).expect("its own preset");
+        println!(
+            "{process:?} a preset, at once: {:?}, {} edits",
+            unit.take_notices(),
+            unit.take_edits().len()
+        );
+        turn_for(Duration::from_millis(500));
+        println!(
+            "  after 500 ms: {:?}, {} edits",
+            unit.take_notices(),
+            unit.take_edits().len()
+        );
+    }
 }
