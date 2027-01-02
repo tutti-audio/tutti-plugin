@@ -175,6 +175,10 @@ pub struct Processor<F: Float> {
     reset: bool,
     /// It asked for its notes to be ended.
     end_notes: bool,
+    /// Whoever pushes keeps the events of a block that is not sent, and pushes them again.
+    keeps_events: bool,
+    /// A block failed after its deadline, and nobody has been told.
+    has_failed_late: bool,
     pending_block: Option<PendingBlock>,
     late_output: LateOutput,
     counts: BlockCounts,
@@ -213,6 +217,8 @@ impl<F: Float> Processor<F> {
             reports,
             reset: false,
             end_notes: false,
+            keeps_events: false,
+            has_failed_late: false,
             pending_block: None,
             late_output: LateOutput {
                 out: Output::new(&late_output_capacity(&shape)),
@@ -395,6 +401,32 @@ impl<F: Float> Processor<F> {
         self.end_notes = true;
     }
 
+    /// For a plugin slot, which keeps the events of a block that is not sent.
+    #[doc(hidden)]
+    pub fn keep_events(&mut self) {
+        self.keeps_events = true;
+    }
+
+    /// For a plugin slot: counts events that it kept and will not push again.
+    #[doc(hidden)]
+    pub fn count_lost_events(&mut self, events: Losses) {
+        self.counts.client.input_events_lost += events;
+    }
+
+    /// For a plugin slot: takes the answer of a late block if it has arrived, and returns whether
+    /// a block failed late since the last call.
+    #[doc(hidden)]
+    pub fn take_late_failure(&mut self) -> bool {
+        if self
+            .pending_block
+            .as_ref()
+            .is_some_and(|p| p.is_past_deadline)
+        {
+            let _ = self.read_late_answer(Call::Process);
+        }
+        std::mem::take(&mut self.has_failed_late)
+    }
+
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays, before its
     /// next block. All notes get a note-off.
     ///
@@ -445,9 +477,10 @@ impl<F: Float> Processor<F> {
             };
             self.send_request(header, block.audio_in)
         });
-        if sent.is_err() {
-            self.count_refused_block();
+        if let Err(error) = &sent {
+            self.count_refused_block(error.kind());
         }
+        self.keeps_events = false;
         self.input.clear();
         sent
     }
@@ -531,7 +564,8 @@ impl<F: Float> Processor<F> {
     ///   block's own. What late blocks made has the room of one block
     ///   ([`Capacity::out_events`](crate::Capacity::out_events) and the like); the rest is counted
     ///   in [`Output::losses`]. Until the plugin is done, [`send`](Self::send) fails with
-    ///   [`ErrorKind::Busy`].
+    ///   [`ErrorKind::Busy`]. If it then fails the block, you get no error for it: the plugin is
+    ///   [reset](Self::reset) before its next block, and all notes get a note-off.
     ///
     ///   An [offline](crate::ProcessMode::Offline) block or flush also fails with this kind when
     ///   the plugin has not taken a value you set before it, after 5 seconds of waiting. Give a
@@ -671,7 +705,8 @@ impl<F: Float> Processor<F> {
         } = block;
         let views = audio_out.iter().map(|view| view.as_planes());
         if !has_port_shape(views, &self.shape.outputs, frames.get()) {
-            self.count_refused_block();
+            self.count_refused_block(ErrorKind::InvalidInput);
+            self.keeps_events = false;
             self.input.clear();
             return Err(ProcessError::new(
                 ErrorKind::InvalidInput,
@@ -688,9 +723,17 @@ impl<F: Float> Processor<F> {
     }
 
     /// Counts a block that is not sent, with what was pushed for it.
-    fn count_refused_block(&mut self) {
+    fn count_refused_block(&mut self, kind: ErrorKind) {
         self.counts.client.blocks_lost += Losses::refused(1);
-        self.counts.client.input_events_lost += lost(self.input.events());
+        // Events that are pushed again are not lost.
+        let is_kept = self.keeps_events
+            && matches!(
+                kind,
+                ErrorKind::Busy | ErrorKind::InvalidInput | ErrorKind::WrongThread
+            );
+        if !is_kept {
+            self.counts.client.input_events_lost += lost(self.input.events());
+        }
         self.counts.client.input_params_lost += lost(self.input.param_values());
     }
 
@@ -793,8 +836,14 @@ impl<F: Float> Processor<F> {
         let pushed_at = pending_block.pushed_at;
         self.take_pending_block();
         // One that cannot be read says nothing.
-        if let Some((Some(_), ..)) = self.read_reply(len, None) {
+        if let Some((Some(error), ..)) = self.read_reply(len, None) {
             self.values.take_back_pushed(pushed_at);
+            // The block may have played in part, so nobody knows what sounds: as a caller resets
+            // after a failure in time, the plugin is reset before its next block.
+            if !matches!(error.kind(), ErrorKind::InvalidInput | ErrorKind::Busy) {
+                self.reset = true;
+                self.has_failed_late = true;
+            }
         }
         Ok(())
     }

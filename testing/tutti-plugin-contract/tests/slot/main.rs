@@ -1047,6 +1047,7 @@ fn main() {
     over_hostings!(events_that_are_not_taken_are_merged);
     over_hostings!(events_of_a_busy_gap_reach_the_plugin);
     over_hostings!(blocks_that_never_fit_end_at_full);
+    over_hostings!(one_frame_goes_as_pushed);
     trial(
         "clap::end_notes_lifts_the_pedals",
         Box::new(|| {
@@ -1072,6 +1073,10 @@ fn main() {
         trial(
             &format!("{format}::server::late_blocks_do_not_end_the_notes"),
             Box::new(move || turns::late_blocks_do_not_end_the_notes(format)),
+        );
+        trial(
+            &format!("{format}::server::a_late_block_that_fails_resets"),
+            Box::new(move || turns::a_late_block_that_fails_resets(format)),
         );
     }
     for format in [Format::Clap, Format::Vst3] {

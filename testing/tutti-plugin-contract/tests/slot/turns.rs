@@ -14,7 +14,7 @@ use tutti_param::Controls;
 use tutti_plugin_slot::{Gap, SlotBlock};
 use tutti_plugin_types::{ErrorKind, Event, Notice, ProcessStatus, PushErrorKind};
 use tutti_shared_plugin::transcript::Kind;
-use tutti_units::{Samples, Tail, Velocity};
+use tutti_units::{Losses, Samples, Tail, Velocity};
 
 use super::*;
 
@@ -1565,6 +1565,8 @@ pub(crate) fn late_blocks_do_not_end_the_notes(format: Format) {
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(plays_at(&mut processor, layout), then);
         assert_eq!(notes_epoch(&mut processor, layout), epoch);
+        // All of it arrived, however often it was refused on the way.
+        assert_eq!(lost_events(&mut processor, layout), Losses::ZERO);
     }
 
     // What a late block had was sent: it is not given again.
@@ -1691,6 +1693,8 @@ pub(crate) fn blocks_that_never_fit_end_at_full<P: Instance>(
         });
     }
     assert_eq!(taken, [40, 41, 42, 43]);
+    // The sixteen that found no room, and none of those that were kept.
+    assert_eq!(lost_events(&mut processor, layout), Losses::refused(16));
     assert_eq!(plays_at(&mut processor, layout), 43.0);
 }
 
@@ -1712,4 +1716,97 @@ pub(crate) fn end_notes_lifts_the_pedals<P: Instance>(
     block_with(&mut processor, layout, |block| block.end_notes());
     sound(&mut processor, layout);
     assert_eq!(control_changes(&mut slot), [(64, 127), (64, 0)]);
+}
+
+/// Events of one frame reach the plugin as they were pushed, in a gap or in a block.
+pub(crate) fn one_frame_goes_as_pushed<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    playing_notes(&mut slot, &mut load, setup);
+    let mut processor = slot.processor();
+    let mut newer = slot.processor();
+    // Struck, released and struck again, all while the plugin is busy.
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            let held = processor.try_begin().expect("a plugin");
+            let mut gap = newer.try_begin().expect_err("the plugin is taken");
+            for on in [true, false, true] {
+                gap.push_event(note(40, on)).expect("room");
+            }
+            drop(gap);
+            drop(held);
+        });
+        audio.join().expect("a block");
+    });
+    assert_eq!(plays_at(&mut newer, layout), 40.0);
+    // `end_notes` is before all that the block pushes.
+    block_with(&mut newer, layout, |block| {
+        block.end_notes();
+        block.push_event(note(40, false)).expect("room");
+        block.push_event(note(40, true)).expect("room");
+    });
+    assert_eq!(plays_at(&mut newer, layout), 40.0);
+}
+
+/// A block that fails after its deadline ends the notes as one that fails in time does.
+#[cfg(target_os = "linux")]
+pub(crate) fn a_late_block_that_fails_resets(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let layout = &setup.layout;
+    let held = HeldServer::new();
+    let server = &held.server;
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    playing_notes(&mut slot, &mut || in_server(server, &files, format), &setup);
+    let mut processor = slot.processor();
+    block_with(&mut processor, layout, |block| {
+        block.push_event(note(60, true)).expect("room");
+    });
+    assert_eq!(plays_at(&mut processor, layout), 60.0);
+    let epoch = notes_epoch(&mut processor, layout);
+    let script = |slot: &mut PluginSlot<Served>, word| {
+        let state = State::new(transcript::encode(&Saved {
+            word,
+            values: [0.5, 0.0, 0.0, 0.0, 0.0, 0.5],
+            ..Saved::default()
+        }));
+        let saved = SavedSlot {
+            state: Some(state),
+            ..SavedSlot::default()
+        };
+        let call = slot.restore(&saved).expect("asked");
+        slot.wait(call).expect("restored");
+    };
+    script(
+        &mut slot,
+        spec::script::NOTES | spec::script::REFUSE_PROCESS,
+    );
+    held.stop();
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            let playing = processor.try_begin().expect("a plugin");
+            output(layout, |block, out| {
+                let deadline = Instant::now() + Duration::from_millis(30);
+                let late = playing.process_deadline(block, deadline, out);
+                assert_eq!(late.expect_err("stopped").kind(), ErrorKind::TimedOut);
+            });
+        });
+        audio.join().expect("a block");
+    });
+    held.go_on();
+    std::thread::sleep(Duration::from_millis(200));
+    script(&mut slot, spec::script::NOTES);
+    assert_ne!(notes_epoch(&mut processor, layout), epoch);
+    assert_eq!(plays_at(&mut processor, layout), 0.0);
+}
+
+fn lost_events<P: Instance>(processor: &mut SlotProcessor<P, f32>, layout: &Layout) -> Losses {
+    let mut lost = None;
+    block_with(processor, layout, |block| {
+        lost = Some(block.counts().input_events_lost);
+    });
+    lost.expect("a block")
 }

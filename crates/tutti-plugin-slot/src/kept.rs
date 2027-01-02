@@ -2,7 +2,7 @@
 
 use tutti_events::Timed;
 use tutti_plugin_types::{Capacity, Event, MAX_SYSEX_BYTES, PushError, PushErrorKind};
-use tutti_units::Samples;
+use tutti_units::{Losses, Samples};
 
 use crate::processor::Epoch;
 
@@ -25,6 +25,8 @@ pub(crate) struct Kept {
     reserved: usize,
     /// The notes epoch the events are for.
     epoch: Epoch,
+    /// Those that will not be pushed again, and have not been counted.
+    dropped: u64,
 }
 
 impl Kept {
@@ -40,6 +42,7 @@ impl Kept {
             most,
             reserved,
             epoch,
+            dropped: 0,
         }
     }
 
@@ -47,6 +50,7 @@ impl Kept {
         self.events.len()
     }
 
+    /// Forgets them all: the plugin was given them.
     pub(crate) fn clear(&mut self) {
         self.events.clear();
         self.bytes.clear();
@@ -67,8 +71,20 @@ impl Kept {
     /// Drops what was kept for notes that are over since: another instance, a restart, a reset.
     pub(crate) fn follow(&mut self, epoch: Epoch) {
         if std::mem::replace(&mut self.epoch, epoch) != epoch {
-            self.clear();
+            self.drop_all();
         }
+    }
+
+    /// Forgets them all, which the plugin never gets.
+    pub(crate) fn drop_all(&mut self) {
+        self.dropped = self
+            .dropped
+            .saturating_add(u64::try_from(self.events.len()).unwrap_or(u64::MAX));
+        self.clear();
+    }
+
+    pub(crate) fn take_dropped(&mut self) -> Losses {
+        Losses::refused(std::mem::take(&mut self.dropped))
     }
 
     /// Keeps an event no block has taken, with the room a block has for events.
@@ -117,17 +133,19 @@ impl Kept {
         Ok(())
     }
 
-    /// Each, in the order they were pushed, at the first frame.
-    pub(crate) fn events(&self) -> impl Iterator<Item = Timed<Event<'_>>> {
-        self.events.iter().map(|stored| {
+    /// Pushes each to `push`, in the order they were pushed, at the first frame. One that is
+    /// refused is forgotten: whoever refuses it counts it.
+    pub(crate) fn replay(&mut self, mut push: impl FnMut(Timed<Event<'_>>) -> bool) {
+        let bytes = &self.bytes;
+        self.events.retain(|stored| {
             let event = match *stored {
                 Stored::Event(event) => event,
                 Stored::SysEx { port, start, len } => Event::SysEx {
                     port,
-                    data: &self.bytes[start..start + len],
+                    data: &bytes[start..start + len],
                 },
             };
-            Timed::new(Samples::ZERO, event)
-        })
+            push(Timed::new(Samples::ZERO, event))
+        });
     }
 }

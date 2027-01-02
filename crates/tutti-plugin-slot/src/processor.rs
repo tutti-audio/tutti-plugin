@@ -9,9 +9,9 @@ use tutti_buffers::{Float, MaxBlock, PlanesMut};
 use tutti_events::Timed;
 use tutti_plugin_types::{
     Accepts, Capacity, ErrorKind, Event, Output, ParamChange, ParamModulation, Process,
-    ProcessError, ProcessStatus, PushError, PushErrorKind,
+    ProcessError, ProcessStatus, ProcessorCounts, PushError, PushErrorKind,
 };
-use tutti_units::{Samples, Tail};
+use tutti_units::{Losses, Samples, Tail};
 
 use crate::Instance;
 use crate::fade::Joint;
@@ -188,9 +188,14 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             .as_mut()
             .filter(|_| slot.is_there.load(Ordering::Relaxed))
         else {
-            kept.clear();
+            kept.drop_all();
             return Err(silent_gap(slot, joint, Away::Empty));
         };
+        // A block that failed after its deadline ends the notes as one that failed in time.
+        if P::take_late_failure::<F>(&mut now.processor) {
+            P::reset::<F>(&mut now.processor);
+            slot.begin_epochs();
+        }
         let has_changed = instance
             .replace(now_instance)
             .is_some_and(|before| before != now_instance);
@@ -207,14 +212,17 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         // before the knobs are pushed, which clearing would undo. One the plugin does not take is
         // counted by its hosting.
         kept.follow(Epoch(slot.notes_epoch.load(Ordering::Relaxed)));
-        let carried = kept.len();
-        if carried > 0 {
-            // The hosting may still have what a refused block left.
+        // The hosting may still have what a refused block left.
+        if kept.len() > 0 {
             P::clear_input::<F>(&mut now.processor);
-            for event in kept.events() {
-                let _ = P::push_event::<F>(&mut now.processor, event);
-            }
+            kept.replay(|event| P::push_event::<F>(&mut now.processor, event).is_ok());
         }
+        let carried = kept.len();
+        let dropped = kept.take_dropped();
+        if dropped != Losses::ZERO {
+            P::count_lost_events::<F>(&mut now.processor, dropped);
+        }
+        P::keep_events::<F>(&mut now.processor);
         // From here a value can be out of its cell and not in the plugin, until a block has played.
         *seen = None;
         slot.flags.begin_block();
@@ -345,12 +353,12 @@ impl<'a, F: Float> Gap<'a, F> {
 
     /// Keeps an event for the next block, when the plugin is only [busy](Away::Busy): it goes
     /// first in that block, after those kept before it. Its offset is not kept: all of them are
-    /// at the block's first frame. They are dropped if the notes end before, as when another
+    /// at the block's first frame, and are ordered there as [`SlotBlock::push_event`] says. They are dropped if the notes end before, as when another
     /// instance takes the place or a restore ends them: see
     /// [`notes_epoch`](SlotBlock::notes_epoch).
     ///
     /// Whether the plugin takes it at all is seen when it is given, and one it does not take is
-    /// then counted with the events its processor lost.
+    /// then counted in [`SlotBlock::counts`], as are those that are dropped.
     ///
     /// # Errors
     ///
@@ -471,11 +479,25 @@ impl<P: Instance, F: Float> Drop for SlotBlock<'_, P, F> {
     reason = "a block is only made on a plugin, and the guard keeps it there"
 )]
 impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
+    fn place_processor(&self) -> &PlayingProcessor<P::Processor<F>> {
+        self.place
+            .as_ref()
+            .and_then(|place| place.playing.as_ref())
+            .expect("a block is begun on a plugin")
+    }
+
     fn playing(&mut self) -> &mut PlayingProcessor<P::Processor<F>> {
         self.place
             .as_mut()
             .and_then(|place| place.playing.as_mut())
             .expect("a block is begun on a plugin")
+    }
+
+    /// What this instance's processor has lost, refused or given otherwise than pushed, in all. An
+    /// event that is kept for a later block is not lost.
+    #[must_use]
+    pub fn counts(&self) -> ProcessorCounts {
+        P::counts::<F>(&self.place_processor().processor)
     }
 
     /// Differs once the plugin's notes have been ended behind your back: another instance, a
@@ -527,14 +549,24 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
     /// Ends every note that is sounding at the start of this block, and lifts the sustain,
     /// sostenuto and soft pedals pushed to the plugin, so that the instrument comes to rest. It
     /// leaves the sound the plugin still has: releases and tails go on. A VST 3 plugin has a
-    /// pedal as the parameter it maps it to; one pressed in its own window is not known. For whoever drives a plugin and no longer knows
-    /// which notes were started on it. A block dropped unplayed leaves the note-offs to the next
-    /// one.
+    /// pedal as the parameter it maps it to; one pressed in its own window is not known. Where
+    /// that parameter is also a knob, the plugin has it at 0 after this, as after a release you
+    /// push, and the knob keeps its value: it is not given again until it is turned, or to
+    /// another instance.
+    ///
+    /// For whoever drives a plugin and no longer knows which notes were started on it. All of
+    /// this comes before what the block pushes, wherever in your code you call it. A block
+    /// dropped unplayed leaves the note-offs to the next one.
     pub fn end_notes(&mut self) {
         P::end_notes::<F>(&mut self.playing().processor);
     }
 
     /// Pushes an event for the next [`process_deadline`](Self::process_deadline).
+    ///
+    /// Events of one frame go in the order pushed, but a key struck again is released first, and
+    /// a note starts with the controllers of its frame. A VST 3 plugin has a mapped controller,
+    /// a pedal among them, as a parameter: see its processor's `push_event` for what that cannot
+    /// order.
     ///
     /// # Errors
     ///
@@ -586,7 +618,8 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
     /// cannot be cut short, so `deadline` does nothing for one.
     ///
     /// A block that fails or is late is filled as [`Gap::fill`] does. The events of a late one
-    /// were sent, and are not given again; its notes go on. Notes go on too when the plugin was
+    /// were sent, and are not given again; its notes go on. Should it fail after all, the plugin
+    /// is reset at the next block that finds it out, whose epochs differ. Notes go on too when the plugin was
     /// given nothing, as while it has not finished a late block ([`Busy`](ErrorKind::Busy)) or
     /// for a block that does not fit. The events pushed then go first in the next block, in order
     /// and all at its first frame, unless the notes end before

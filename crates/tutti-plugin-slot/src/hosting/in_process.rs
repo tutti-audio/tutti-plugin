@@ -6,13 +6,14 @@ use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_host::{Controller, Plugin, Processor};
+use tutti_plugin_types::ProcessorCounts;
 use tutti_plugin_types::{
     Accepts, Activation, Error, Event, Failed, Host, Output, ParamChange, ParamId, ParamModulation,
     PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply, Report, Setup, State,
     StatePurpose, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Notifiers;
-use tutti_units::Normalized;
+use tutti_units::{Losses, Normalized};
 
 use super::{Activated, Deactivation, Instance, sealed};
 use crate::{PluginSlot, SavedSlot};
@@ -128,6 +129,23 @@ impl Instance for Plugin {
 
     fn has_pending_values<F: Float>(processor: &mut Processor<F>) -> bool {
         processor.has_pending_values()
+    }
+
+    fn keep_events<F: Float>(processor: &mut Processor<F>) {
+        processor.keep_events();
+    }
+
+    fn count_lost_events<F: Float>(processor: &mut Processor<F>, events: Losses) {
+        processor.count_lost_events(events);
+    }
+
+    fn take_late_failure<F: Float>(_: &mut Processor<F>) -> bool {
+        // A block in this process ends in its call.
+        false
+    }
+
+    fn counts<F: Float>(processor: &Processor<F>) -> ProcessorCounts {
+        processor.counts()
     }
 
     fn end_notes<F: Float>(processor: &mut Processor<F>) {
