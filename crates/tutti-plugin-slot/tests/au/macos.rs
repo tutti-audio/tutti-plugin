@@ -9,10 +9,14 @@ use std::time::{Duration, Instant};
 
 use libtest_mimic::Trial;
 use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+use tutti_events::Timed;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_host::{MainThreadMarker, Plugin};
-use tutti_plugin_slot::{PluginSlot, SlotProcessor};
-use tutti_plugin_types::{Capacity, Host, Layout, Output, ParamId, PresetLocation, Process, Setup};
+use tutti_plugin_slot::{PluginSlot, SlotBlock, SlotProcessor};
+use tutti_plugin_types::{
+    Capacity, Host, Layout, Output, ParamChange, ParamId, ParamRange, PresetLocation, Process,
+    Setup,
+};
 use tutti_rt_notify::Notifiers;
 use tutti_units::{Normalized, SampleRate, Samples};
 
@@ -40,6 +44,7 @@ pub(crate) fn trials() -> Vec<Trial> {
         a_configure_keeps_the_knobs,
         a_dropped_block_loses_no_value,
         a_removed_unit_leaves_the_knobs,
+        a_value_written_after_a_rate_change_is_in_the_range_the_unit_says_then,
         random_lives,
     ]
 }
@@ -126,7 +131,11 @@ impl Rig {
 
     /// One block of silence on an audio thread, `during` it if it has the plugin. Returns the
     /// loudest sample, or nothing for a gap.
-    fn block_with(&mut self, is_played: bool, during: impl FnOnce() + Send) -> Option<f32> {
+    fn block_with(
+        &mut self,
+        is_played: bool,
+        during: impl FnOnce(&mut SlotBlock<'_, Plugin>) + Send,
+    ) -> Option<f32> {
         let layout = self.setup.layout.clone();
         let processor = &mut self.processor;
         std::thread::scope(|scope| {
@@ -146,8 +155,8 @@ impl Rig {
                 let mut outputs = [PlanesMut::new(&mut audio, channels).expect("planes")];
                 let mut out = Output::new(&Capacity::default());
                 match processor.try_begin() {
-                    Ok(playing) => {
-                        during();
+                    Ok(mut playing) => {
+                        during(&mut playing);
                         if is_played {
                             let block = Process::new(Samples::new(FRAMES))
                                 .audio_in(&inputs)
@@ -169,7 +178,7 @@ impl Rig {
     }
 
     fn block(&mut self) -> Option<f32> {
-        self.block_with(true, || {})
+        self.block_with(true, |_| {})
     }
 
     /// Lets both sides do all they have to do.
@@ -195,6 +204,26 @@ impl Rig {
     fn in_the_unit(&mut self, id: ParamId) -> Option<f64> {
         let controller = self.slot.instance_mut()?;
         Some(controller.value(id).expect("a value").get())
+    }
+
+    /// The range the unit says now.
+    fn range(&mut self, id: ParamId) -> ParamRange {
+        let controller = self.slot.instance_mut().expect("a unit");
+        controller
+            .params()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|p| p.id() == id)
+            .expect("the parameter")
+            .range()
+    }
+
+    /// The unit's value, in its own units.
+    fn plain(&mut self, id: ParamId) -> f64 {
+        let controller = self.slot.instance_mut().expect("a unit");
+        let value = controller.value(id).expect("a value");
+        controller.to_plain(id, value).expect("a plain value")
     }
 
     /// The range and the flags the unit has now, and what the knob and the unit are in it.
@@ -292,7 +321,7 @@ fn a_knob_turned_between_and_during_blocks_reaches_the_unit() {
     rig.assert_mix(0.25);
     let knob = rig.slot.params().param(rig.mix).expect("the mix's knob");
     rig.did("turn the mix to 0.75 during a block");
-    rig.block_with(true, || knob.store(value(0.75)));
+    rig.block_with(true, |_| knob.store(value(0.75)));
     rig.settle();
     rig.assert_mix(0.75);
     // With no block at all, the control side gives it.
@@ -415,7 +444,7 @@ fn a_dropped_block_loses_no_value() {
     let mut rig = Rig::new();
     rig.turn(0.65);
     rig.did("a block is begun and dropped");
-    rig.block_with(false, || {});
+    rig.block_with(false, |_| {});
     rig.settle();
     rig.assert_mix(0.65);
 }
@@ -465,7 +494,7 @@ fn random_lives() {
                     expected = (random.below(100) as f64) / 100.0;
                     rig.did(format!("turn the mix to {expected} during a block"));
                     let knob = rig.slot.params().param(rig.mix).expect("the mix's knob");
-                    rig.block_with(true, || knob.store(value(expected)));
+                    rig.block_with(true, |_| knob.store(value(expected)));
                 }
                 2 => {
                     rig.did("a block");
@@ -473,7 +502,7 @@ fn random_lives() {
                 }
                 3 => {
                     rig.did("a block is begun and dropped");
-                    rig.block_with(false, || {});
+                    rig.block_with(false, |_| {});
                 }
                 4 => rig.configure(),
                 5 => {
@@ -501,4 +530,72 @@ fn random_lives() {
         rig.settle();
         rig.assert_mix(expected);
     }
+}
+
+/// The highest cutoff of the low-pass is a part of the sample rate, so it moves with it. A value
+/// written after that, in each of the three ways there are, is one of the range the unit says then.
+fn a_value_written_after_a_rate_change_is_in_the_range_the_unit_says_then() {
+    let cutoff = load(LOW_PASS)
+        .params()
+        .expect("parameters")
+        .into_iter()
+        .flatten()
+        .find(|p| p.range().end() > 1000.0)
+        .expect("the cutoff")
+        .id();
+    let mut rig = Rig::new();
+    rig.replace(LOW_PASS);
+    rig.settle();
+    let at_48k = rig.range(cutoff);
+    rig.setup.sample_rate = SampleRate::HZ_96000;
+    rig.configure();
+    rig.settle();
+    let at_96k = rig.range(cutoff);
+    assert!(
+        at_96k.end() > at_48k.end(),
+        "the range moves: {at_48k:?}, then {at_96k:?}\n{}",
+        rig.log
+    );
+
+    // Each stays under the old maximum, so that a host that has the old range still reads what
+    // the unit has.
+    let mut found = Vec::new();
+
+    rig.did("turn the slot's knob");
+    let knob = rig.slot.params().param(cutoff).expect("a knob");
+    knob.store(value(0.3));
+    rig.settle();
+    found.push(("the knob", 0.3, rig.plain(cutoff)));
+
+    rig.did("push a change in a block");
+    rig.block_with(true, |block| {
+        let change = ParamChange {
+            id: cutoff,
+            value: value(0.4),
+        };
+        block
+            .push_param(Timed::new(Samples::ZERO, change))
+            .expect("room");
+    });
+    rig.settle();
+    found.push(("a pushed change", 0.4, rig.plain(cutoff)));
+
+    rig.did("set at the controller");
+    let controller = rig.slot.instance_mut().expect("a unit");
+    controller.set(cutoff, value(0.2)).expect("set");
+    rig.settle();
+    found.push(("set", 0.2, rig.plain(cutoff)));
+
+    let range = rig.range(cutoff);
+    let wrong: Vec<_> = found
+        .iter()
+        .map(|&(way, to, plain)| (way, to, plain, range.unnormalize(value(to))))
+        .filter(|&(_, _, plain, wanted)| (plain - wanted).abs() > 1.0)
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "(way, written, the unit's plain value, wanted): {wrong:?}\nthe range now {range:?}, \
+         at 48 kHz {at_48k:?}\n{}",
+        rig.log
+    );
 }
