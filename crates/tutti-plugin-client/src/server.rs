@@ -239,6 +239,10 @@ impl Server {
     /// The process is made on a thread of its own, so this returns at once, however long the
     /// system takes to make it.
     ///
+    /// So the process gets the environment and the working directory as they are when it is made,
+    /// which may be after this returns: do not change either for one server. A relative path of
+    /// `program` is the exception, and is followed from the directory of the call.
+    ///
     /// `program` is the program to run as the server. With the `tutti-plugin` crate, pass its
     /// `ChildProgram`, which uses your own app. The server is killed past the limits of
     /// `timeouts`, from its start on. It has 30 seconds to be ready, unless `timeouts` says
@@ -256,7 +260,15 @@ impl Server {
     ///   is not a server.
     /// - [`ErrorKind::Io`]: the system could not start the process.
     pub fn spawn(program: impl AsRef<Path>, timeouts: Timeouts) -> Reply<Server> {
-        let program = program.as_ref().to_owned();
+        let mut program = program.as_ref().to_owned();
+        // A path with a folder in it is followed from where the app stands now, not from where it
+        // stands when the thread gets to it. A bare name is searched for, as `Command` does.
+        if program.is_relative()
+            && program.components().count() > 1
+            && let Ok(full) = std::path::absolute(&program)
+        {
+            program = full;
+        }
         started_on_own_thread(move || once_greeted(Connection::spawn(&program, timeouts), "spawn"))
     }
 

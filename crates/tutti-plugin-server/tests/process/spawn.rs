@@ -212,7 +212,10 @@ fn a_server_ends_if_its_reply_is_dropped_while_it_is_made() {
 #[test]
 fn a_load_dropped_while_the_plugin_loads_ends_its_server() {
     let plugin_files = PluginFiles::new();
-    let path = copy(&plugin_files, SERVER.as_ref(), "server");
+    // A link, not a copy: a copy is open for writing in the children that other trials start at
+    // that moment, until they run their own programs, and no one can run it until then.
+    let path = plugin_files.path("server");
+    std::os::unix::fs::symlink(SERVER, &path).expect("a link");
     let fault = plugin_files.fault(Format::Clap, "hangs", "hang");
     let mut loading = load(
         &path,
