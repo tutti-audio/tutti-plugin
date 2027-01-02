@@ -15,7 +15,6 @@ mod run_loop;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use tutti_ipc_channel::OwnedHandle;
@@ -258,21 +257,7 @@ impl Plugins {
             self.advance_activation(id);
         }
         for plugin in std::mem::take(&mut self.editors_to_close) {
-            let Some(slot) = self
-                .plugins
-                .get(&plugin)
-                .map(|instance| Rc::clone(&instance.window))
-            else {
-                continue;
-            };
-            self.close_editor(plugin);
-            let mut notices = vec![Notice::EditorClosed];
-            notices.extend(slot.reload_after_close.take().map(Notice::Restart));
-            self.send_message(&Message::Notices {
-                plugin,
-                notices,
-                turns: Vec::new(),
-            });
+            self.close_ended_editor(plugin);
         }
     }
 
