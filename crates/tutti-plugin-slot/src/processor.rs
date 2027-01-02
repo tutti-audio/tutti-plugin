@@ -441,6 +441,9 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
 
     /// The plugin's tail, as its last activation or
     /// [`Notice::TailChanged`](tutti_plugin_types::Notice::TailChanged) had it.
+    ///
+    /// An instrument may report a tail of 0 and still have a release: before you leave the plugin
+    /// out, look at whether a note sounds and whether its output is quiet too.
     #[must_use]
     pub fn tail(&self) -> Tail {
         self.slot.tail()

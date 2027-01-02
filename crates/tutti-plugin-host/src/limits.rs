@@ -81,7 +81,8 @@
 //! - The transport has no chord, no video frame rate and no MIDI clock.
 //! - No block is a prefetch block.
 //! - A plugin does not say whether it needs more blocks: the
-//!   [`ProcessStatus`](crate::ProcessStatus) of a block is always `Continue`.
+//!   [`ProcessStatus`](crate::ProcessStatus) of a block follows its tail, `Tail`, or `Continue`
+//!   for an endless or unknown one. An instrument may report no tail and still have a release.
 //!
 //! Audio Units:
 //!
@@ -97,7 +98,8 @@
 //!   its packets, which have six bytes.
 //! - The parameter values a unit changes itself are in the notices, as
 //!   [`Notice::Edit`](crate::Notice::Edit), and not in the block's output.
-//! - A block always answers [`ProcessStatus::Continue`](crate::ProcessStatus::Continue).
+//! - A unit does not say whether it needs more blocks: the
+//!   [`ProcessStatus`](crate::ProcessStatus) of a block follows its tail, as for VST 3.
 //! - The system closes a version 2 unit a quarter of a second after you close it, while the main
 //!   thread's run loop turns. One that still waits when your app ends is never closed.
 //! - ARA is for version 2 units. One of version 3, or one the system runs in a process of its own,

@@ -167,9 +167,12 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 ///
 /// # Format details
 ///
-/// These are CLAP's four answers. A VST 3 plugin has none, so its answer is always
-/// [`Continue`](Self::Continue): to leave one out, look at its tail and at whether its input is
-/// silent.
+/// These are CLAP's four answers, which a CLAP plugin gives itself. VST 3 plugins and Audio Units
+/// give none, so the hosting answers by their formats' rules, from the tail they report:
+/// [`Tail`](Self::Tail) for a tail that ends, and [`Continue`](Self::Continue) for an endless one
+/// or one the plugin has not said. An instrument may report a tail of 0 and still have a release,
+/// so before you leave a plugin out, look at whether a note sounds and whether its output is quiet,
+/// not at its tail alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
