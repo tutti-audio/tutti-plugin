@@ -40,6 +40,7 @@ use tutti_units::{Normalized, SampleRate, Samples};
 mod app;
 
 /// What a block does to the slot, and the slot does between blocks.
+mod ara;
 mod turns;
 
 /// Only a hang runs this out.
@@ -1030,6 +1031,16 @@ fn main() {
                 );
             }
         };
+    }
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::ara::a_bound_plugin_stays_in_its_slot"),
+            Box::new(move || ara::a_bound_plugin_stays_in_its_slot(format)),
+        );
+        trial(
+            &format!("{format}::server::ara::a_bound_plugin_stays_in_its_slot"),
+            Box::new(move || ara::a_bound_plugin_stays_in_its_slot_in_a_server(format)),
+        );
     }
     over_hostings!(a_knob_turned_while_a_block_runs_wins);
     over_hostings!(a_later_turn_wins_over_a_set_not_yet_answered);
