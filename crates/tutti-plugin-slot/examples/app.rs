@@ -28,7 +28,7 @@ pub fn play(
 ) {
     match processor.try_begin() {
         // A block that fails or is late is filled by the slot, and an event says what ended.
-        Ok(mut playing) => drop(playing.process_deadline(block, deadline, out)),
+        Ok(playing) => drop(playing.process_deadline(block, deadline, out)),
         Err(gap) => drop(gap.fill(block.audio_out)),
     }
 }

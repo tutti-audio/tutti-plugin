@@ -206,6 +206,14 @@ impl Knobs {
         }
     }
 
+    /// Marks the knobs in `places`, which [`forget_writes_of`](Self::forget_writes_of) gave, as
+    /// turned again.
+    pub(crate) fn turn_again_at(&mut self, places: &[usize]) {
+        for &at in places {
+            self.writes.resend(at);
+        }
+    }
+
     /// Marks the knobs of `ids` as turned again.
     pub(crate) fn turn_again_all(&mut self, ids: &[(ParamId, Normalized)]) {
         for &(id, _) in ids {
@@ -237,7 +245,9 @@ impl Knobs {
     }
 
     /// Forgets that a knob was turned where the instance has its value already, as `had` says.
-    pub(crate) fn forget_writes_of(&mut self, had: &[(ParamId, Normalized)]) {
+    /// Returns which those were, for [`turn_again_at`](Self::turn_again_at) if the instance does
+    /// not come to play yet.
+    pub(crate) fn forget_writes_of(&mut self, had: &[(ParamId, Normalized)]) -> Vec<usize> {
         // A take like any other: what was set since the last state stays newer than it.
         self.takes += 1;
         let mut has = vec![None; self.ids.len()];
@@ -252,13 +262,16 @@ impl Knobs {
             taken_at,
             ..
         } = self;
+        let mut forgotten = Vec::new();
         writes.drain(|at, value| {
             let is_had = has[at] == Some(value);
             if is_had {
                 taken_at[at] = *takes;
+                forgotten.push(at);
             }
             is_had
         });
+        forgotten
     }
 
     /// Whether a knob was turned and its value not yet taken.

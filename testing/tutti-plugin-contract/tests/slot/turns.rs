@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 
 use tutti_plugin_slot::SlotBlock;
+use tutti_plugin_types::ErrorKind;
 
 use super::*;
 
@@ -54,7 +55,7 @@ fn output(layout: &Layout, run: impl FnOnce(Process<'_, '_, '_, f32>, &mut Outpu
     audio[0].0[..FRAMES].to_vec()
 }
 
-fn run_block<P: Instance>(mut playing: SlotBlock<'_, P, f32>, layout: &Layout) -> Vec<f32> {
+fn run_block<P: Instance>(playing: SlotBlock<'_, P, f32>, layout: &Layout) -> Vec<f32> {
     output(layout, |block, out| {
         playing
             .process_deadline(block, Instant::now() + LIMIT, out)
@@ -784,4 +785,33 @@ pub(crate) fn the_crate_example_survives_a_crash() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(newest.is_some());
+}
+
+/// A block the plugin cannot play costs that block alone, and the knob it took goes with the next.
+pub(crate) fn a_refused_block_is_followed_by_good_ones<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let mut processor = levelled(&mut slot, &mut load);
+    plays_at(&mut processor, layout);
+    knob(&slot, spec::id::GAIN, 0.25);
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            let playing = processor.try_begin().expect("a plugin");
+            output(layout, |mut block, out| {
+                // The inputs of a good block, and no view for the plugin's outputs.
+                block.audio_out = &mut [];
+                let refused = playing.process_deadline(block, Instant::now() + LIMIT, out);
+                assert_eq!(
+                    refused.expect_err("no outputs").kind(),
+                    ErrorKind::InvalidInput
+                );
+            });
+        });
+        audio.join().expect("a block");
+    });
+    let heard = plays_at(&mut processor, layout);
+    assert!(is_level(heard, 0.25), "the plugin plays {heard} dB");
 }

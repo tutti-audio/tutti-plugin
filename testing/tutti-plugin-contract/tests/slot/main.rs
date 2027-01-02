@@ -20,6 +20,7 @@ use tutti_plugin_host as host;
 use tutti_plugin_slot::{
     Away, InstallError, Instance, PluginSlot, SavedParam, SavedSlot, SlotEvent, SlotProcessor,
 };
+use tutti_plugin_types::StatePurpose;
 use tutti_plugin_types::{
     Capacity, EditKind, ErrorKind, Host, Layout, Notice, Output, ParamChange, ParamId,
     PluginSource, Process, Setup, State, TryWaitError,
@@ -153,7 +154,7 @@ fn played<P: Instance>(processor: &mut SlotProcessor<P, f32>, layout: &Layout) -
         .collect();
     let mut out = Output::new(&Capacity::default());
     match processor.try_begin() {
-        Ok(mut playing) => {
+        Ok(playing) => {
             let block = Process::new(Samples::new(FRAMES))
                 .audio_in(&inputs)
                 .audio_out(&mut outputs);
@@ -474,14 +475,13 @@ fn heard<P: Instance>(processor: &mut SlotProcessor<P, f32>, layout: &Layout) ->
         .map(|(samples, channels)| PlanesMut::new(samples, *channels).expect("planes"))
         .collect();
     let mut out = Output::new(&Capacity::default());
-    let mut playing = processor.try_begin().expect("a plugin");
+    let playing = processor.try_begin().expect("a plugin");
     let block = Process::new(Samples::new(FRAMES))
         .audio_in(&inputs)
         .audio_out(&mut outputs);
     playing
         .process_deadline(block, Instant::now() + LIMIT, &mut out)
         .expect("a block");
-    drop(playing);
     audio[0].0[..FRAMES].to_vec()
 }
 
@@ -657,6 +657,41 @@ fn a_replacement_that_fails_keeps_the_old_one() {
     assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.25);
 }
 
+/// The fault plugin has no bypass parameter: the slot asks it for the bypass instead of turning a
+/// knob, as it takes the place of one that has the knob.
+fn a_replacement_with_no_bypass_knob_is_taken() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    let mut first = in_server(&server, &files, Format::Clap);
+    // With this in its state at its activation, the test plugin's `Mode` is its bypass.
+    let flagged = f64::from(spec::trigger::EXTRA_FLAGS) / 255.0;
+    let state = State::new(transcript::encode(&Saved {
+        values: [0.5, 0.0, 0.0, 0.0, flagged, 0.5],
+        ..Saved::default()
+    }));
+    first
+        .0
+        .restore(&state, StatePurpose::Project)
+        .wait()
+        .expect("restored");
+    install(&mut slot, first);
+    // A mode in which it makes an instance: it waits for a file that is there already.
+    let there = files.file(Format::Clap);
+    let fault = PluginFiles::fault(&format!("wait-in-process({})", there.display()));
+    let id = PluginId::Clap(ClapId::new("tutti.fault".to_owned()).expect("an id"));
+    let source = PluginSource::new(fault.file(Format::Clap)).with_id(id);
+    let mut other = server
+        .load(source, &test_host())
+        .wait()
+        .expect("the fault plugin loads");
+    let mut theirs = setup.clone();
+    theirs.layout = Layout::default_for(&other.0.ports().wait().expect("ports"));
+    let call = slot.replace(other, theirs).expect("asked");
+    slot.wait(call).expect("replaced");
+}
+
 fn a_driven_knob_stays_as_the_app_set_it() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
@@ -820,6 +855,7 @@ fn main() {
     over_hostings!(a_dropped_block_leaves_nothing_for_the_next);
     over_hostings!(a_restore_goes_over_what_a_block_has);
     over_hostings!(a_removed_plugin_leaves_its_knobs);
+    over_hostings!(a_refused_block_is_followed_by_good_ones);
     over_hostings!(a_block_does_not_stop_the_control_side);
     over_hostings!(the_old_plugin_plays_until_the_new_one_is_ready);
     trial(
@@ -852,6 +888,10 @@ fn main() {
     trial(
         "server::a_replacement_that_fails_keeps_the_old_one",
         Box::new(a_replacement_that_fails_keeps_the_old_one),
+    );
+    trial(
+        "server::a_replacement_with_no_bypass_knob_is_taken",
+        Box::new(a_replacement_with_no_bypass_knob_is_taken),
     );
     trial(
         "server::a_driven_knob_stays_as_the_app_set_it",

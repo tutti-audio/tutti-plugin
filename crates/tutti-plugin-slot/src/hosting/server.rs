@@ -9,9 +9,9 @@ use tutti_plugin_client::futures_core::Stream;
 use tutti_plugin_client::{Activate, Controller, Deactivate, Plugin, Processor, Reports};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Accepts, Activation, Error, ErrorKind, Event, Failed, Output, ParamChange, ParamId,
-    ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
-    Report, Setup, State, StatePurpose, TrackInfo, ValueMark,
+    Accepts, Activation, Error, Event, Failed, Output, ParamChange, ParamId, ParamModulation,
+    PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply, Report, Setup, State,
+    StatePurpose, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Notifiers;
 use tutti_units::Normalized;
@@ -211,22 +211,7 @@ impl Instance for (Plugin, Reports) {
         deadline: Instant,
         out: &mut Output,
     ) -> Result<ProcessStatus, ProcessError> {
-        let Process {
-            frames,
-            steady_time,
-            transport,
-            audio_in,
-            audio_out,
-            ..
-        } = block;
-        let mut sent = Process::new(frames);
-        sent.steady_time = steady_time;
-        sent.transport = transport;
-        sent.audio_in = audio_in;
-        processor.send(sent)?;
-        processor
-            .recv_deadline(deadline, audio_out, out)?
-            .ok_or_else(|| ProcessError::new(ErrorKind::Malformed, "the answer has no status"))
+        processor.process_deadline(block, deadline, out)
     }
 
     fn has_news<F: Float>(_: &mut Processor<F>) -> bool {

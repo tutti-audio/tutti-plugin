@@ -298,7 +298,25 @@ impl<'a, F: Float> Gap<'a, F> {
     }
 }
 
-/// The plugin, for one block. Dropping it gives it back.
+/// The plugin, for one block. [`process_deadline`](Self::process_deadline) plays it and takes it,
+/// so it plays once:
+///
+/// ```compile_fail,E0382
+/// # use std::time::Instant;
+/// # use tutti_plugin_slot::{Instance, SlotBlock};
+/// # use tutti_plugin_types::{Output, Process};
+/// fn twice<P: Instance>(
+///     mut block: SlotBlock<'_, P>,
+///     first: Process<'_, '_, '_, f32>,
+///     second: Process<'_, '_, '_, f32>,
+///     out: &mut Output,
+/// ) {
+///     let _ = block.process_deadline(first, Instant::now(), out);
+///     let _ = block.process_deadline(second, Instant::now(), out);
+/// }
+/// ```
+///
+/// Dropping it gives it back.
 ///
 /// What is pushed to it belongs to this block: if it is dropped without
 /// [`process_deadline`](Self::process_deadline), that is forgotten, and the knob values it took
@@ -435,20 +453,22 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         P::push_modulation::<F>(&mut self.playing().processor, modulation)
     }
 
-    /// Plays the block. The slot counts the instance's `steady_time` itself.
+    /// Plays the block and gives the plugin back. The slot counts the instance's `steady_time`
+    /// itself.
     ///
     /// A plugin in a server that has not answered by `deadline` is late. A block in this process
     /// cannot be cut short, so `deadline` does nothing for one.
     ///
     /// A block that fails or is late is filled as [`Gap::fill`] does. A late one has what was
-    /// pushed, and its notes go on. A refused one did not play, so the plugin is reset and the
-    /// epochs differ.
+    /// pushed, and its notes go on. One that fails may have played in part or not at all: the
+    /// plugin is reset, the next block's epochs differ, and the knob values it took go with a
+    /// later one.
     ///
     /// # Errors
     ///
     /// Those of the hosting's own block.
     pub fn process_deadline(
-        &mut self,
+        mut self,
         block: Process<'_, '_, '_, F>,
         deadline: Instant,
         out: &mut Output,
