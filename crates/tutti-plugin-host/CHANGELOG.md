@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `tutti-plugin-client`, on macOS: the window of `Editor::open_window` stays above the app's
+  windows while the app is in front, and is hidden while another app is. Before, it was an ordinary
+  window. An app with no Dock icon sees no change.
 - A block of an Audio Unit scales a value by the range the unit has now. A range that moved, as
   a filter's highest cutoff does with the sample rate, was scaled by the old one for a value
   pushed to a block or set outside one.
