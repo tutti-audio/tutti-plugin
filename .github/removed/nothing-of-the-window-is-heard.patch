@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index 33d5c16..a6fe31a 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -417,7 +417,7 @@ impl State {
+             Owner::Server => served::deliver(self.id, event),
+             #[cfg(feature = "in-app")]
+             Owner::App(happened) => {
+-                happened.tell(self.id, event);
++                let _ = (happened, event);
+                 false
+             }
+         }

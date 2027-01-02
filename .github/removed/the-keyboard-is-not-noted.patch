@@ -1,0 +1,15 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index a4af1a7..9156f0c 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -449,8 +449,8 @@ define_class!(
+                 .is_some_and(|other| ptr::addr_eq(Retained::as_ptr(&other), self));
+             let had = &self.ivars().had_keyboard;
+             let before = had.take();
+-            *had.borrow_mut() =
+-                floating::had_keyboard(before, Weak::from_retained(&window), is_own);
++            let _ = (is_own, window);
++            *had.borrow_mut() = before;
+         }
+     }
+ 

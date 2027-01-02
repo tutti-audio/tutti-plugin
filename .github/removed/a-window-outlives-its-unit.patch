@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/plugins/editor.rs b/crates/tutti-plugin-server/src/plugins/editor.rs
+index 76bf2fe..b7c18c6 100644
+--- a/crates/tutti-plugin-server/src/plugins/editor.rs
++++ b/crates/tutti-plugin-server/src/plugins/editor.rs
+@@ -219,7 +219,7 @@ impl EditorPlace {
+     fn is_in_app(&self) -> bool {
+         match self {
+             #[cfg(target_os = "macos")]
+-            EditorPlace::Window(window) => window.is_in_app(),
++            EditorPlace::Window(window) => window.is_in_app() && false,
+             #[cfg(not(target_os = "macos"))]
+             EditorPlace::Window(_) => false,
+             #[cfg(all(target_os = "macos", feature = "in-app"))]

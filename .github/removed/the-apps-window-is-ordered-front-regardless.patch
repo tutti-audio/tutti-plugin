@@ -1,0 +1,12 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index 33d5c16..21b6cee 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -928,6 +928,7 @@ impl Window {
+             self.window.center();
+         }
+         self.window.makeKeyAndOrderFront(None);
++        self.window.orderFrontRegardless();
+     }
+ }
+ 
