@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/plugins/editor.rs b/crates/tutti-plugin-server/src/plugins/editor.rs
+index 77958da..573158f 100644
+--- a/crates/tutti-plugin-server/src/plugins/editor.rs
++++ b/crates/tutti-plugin-server/src/plugins/editor.rs
+@@ -497,7 +497,7 @@ impl Plugins {
+                     continue;
+                 }
+                 Some(window) => match window.within(|| opening.reply.try_wait()) {
+-                    Err(TryWaitError::Pending) if opening.since.elapsed() < open_limit() => {
++                    Err(TryWaitError::Pending) => {
+                         self.pending_opens.push(opening);
+                         continue;
+                     }

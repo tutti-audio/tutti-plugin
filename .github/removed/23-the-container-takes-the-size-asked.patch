@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/plugins/editor.rs b/crates/tutti-plugin-server/src/plugins/editor.rs
+index 37548c5..d71eadb 100644
+--- a/crates/tutti-plugin-server/src/plugins/editor.rs
++++ b/crates/tutti-plugin-server/src/plugins/editor.rs
+@@ -202,7 +202,7 @@ impl EditorPlace {
+             EditorPlace::View(view) => editor.set_size(size).inspect(|()| {
+                 // What the unit's view took: it may clamp, and one with no size yet is 600 by
+                 // 400 whatever was asked.
+-                if let Ok(taken) = editor.size() {
++                if let Ok(taken) = Ok::<_, tutti_plugin_types::Error>(size) {
+                     view.resize(taken);
+                 }
+             }),
