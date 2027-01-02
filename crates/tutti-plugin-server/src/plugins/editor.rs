@@ -44,6 +44,14 @@ pub(super) struct EditorWindow {
     is_closing_view: Cell<bool>,
 }
 
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+impl EditorWindow {
+    pub(super) fn window_id(&self) -> Option<WindowId> {
+        let window = self.window.try_borrow().ok()?;
+        window.as_ref().map(|window| window.id())
+    }
+}
+
 pub(super) type Slot = Rc<EditorWindow>;
 
 /// Where an editor is opened.
@@ -207,6 +215,15 @@ impl EditorPlace {
         !matches!(self, EditorPlace::Window(_))
     }
 
+    /// Whether it is in a view of the app's whose window is closing and has not been attended to.
+    fn is_closing(&self) -> bool {
+        match self {
+            EditorPlace::Window(_) => false,
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) => view.is_closing(),
+        }
+    }
+
     /// Before the editor in it is closed.
     fn begin_close(&self) {
         match self {
@@ -267,6 +284,13 @@ pub(super) struct PendingOpen {
     id: InstanceId,
     call: u64,
     reply: Reply<()>,
+}
+
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+impl PendingOpen {
+    pub(super) fn describe(&self) -> (u64, InstanceId) {
+        (self.call, self.id)
+    }
 }
 
 /// The most events of the windows taken in one pass.
@@ -410,6 +434,12 @@ impl Plugins {
         for mut opening in std::mem::take(&mut self.pending_opens) {
             let id = opening.id;
             let answer = match self.window(id) {
+                // The unit's view may be there at once, before a close of the window is attended
+                // to: the open is left to that close, which fails it.
+                Some(window) if window.is_closing() || self.editors_to_close.contains(&id) => {
+                    self.pending_opens.push(opening);
+                    continue;
+                }
                 Some(window) => match window.within(|| opening.reply.try_wait()) {
                     Err(TryWaitError::Pending) => {
                         self.pending_opens.push(opening);

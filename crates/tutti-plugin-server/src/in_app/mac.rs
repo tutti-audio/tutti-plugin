@@ -133,6 +133,23 @@ thread_local! {
     static FRONT: OnceCell<&'static MainFront> = const { OnceCell::new() };
 }
 
+/// What the server in the app is doing, in words, for a trial that gives up on it. Empty off the
+/// main thread, and before there was a server.
+#[doc(hidden)]
+pub fn in_app_state() -> String {
+    FRONT.with(|front| {
+        let Some(front) = front.get() else {
+            return String::new();
+        };
+        format!(
+            "server there: {}\n{}\n{}",
+            front.has_server.get(),
+            front.app_loop.describe(),
+            front.turns.describe(Connection::describe),
+        )
+    })
+}
+
 /// A server while it lives.
 pub(super) struct Guard {
     front: &'static MainFront,

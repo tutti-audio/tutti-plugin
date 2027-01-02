@@ -50,6 +50,12 @@ pub(crate) struct AppLoop {
     /// How many runs of the loop are on the stack, of those begun since this was added.
     runs: Cell<usize>,
     fired: OnceCell<&'static dyn Fired>,
+    /// How often it called for a wake and for its timer, when last, and in how many seconds it was
+    /// to call again, for [`describe`](AppLoop::describe).
+    wake_calls: Cell<u64>,
+    timer_calls: Cell<u64>,
+    last_call: Cell<Option<Instant>>,
+    next_call_in: Cell<f64>,
 }
 
 impl AppLoop {
@@ -68,6 +74,10 @@ impl AppLoop {
             timer: Cell::new(ptr::null_mut()),
             runs: Cell::new(0),
             fired: OnceCell::new(),
+            wake_calls: Cell::new(0),
+            timer_calls: Cell::new(0),
+            last_call: Cell::new(None),
+            next_call_in: Cell::new(NEVER),
         }));
         Ok((app_loop, waker))
     }
@@ -165,6 +175,24 @@ impl AppLoop {
         Ok(())
     }
 
+    /// What the run loop has done with it, in words.
+    pub(crate) fn describe(&self) -> String {
+        let next = self.next_call_in.get();
+        format!(
+            "app loop: {} runs on the stack; called {} times for a wake and {} for the timer, last \
+             {:?} ago; then asked to be called {}",
+            self.runs.get(),
+            self.wake_calls.get(),
+            self.timer_calls.get(),
+            self.last_call.get().map(|at| at.elapsed()),
+            if next >= NEVER {
+                "on a wake alone".to_owned()
+            } else {
+                format!("in {next:.3} s")
+            },
+        )
+    }
+
     /// Has the loop call at its next turn, from its own thread.
     pub(crate) fn fire_soon(&self) {
         self.set_timer(0.0);
@@ -193,6 +221,8 @@ impl AppLoop {
             Ok(Some(due)) => due.saturating_duration_since(Instant::now()).as_secs_f64(),
             _ => NEVER,
         };
+        self.next_call_in.set(seconds);
+        self.last_call.set(Some(Instant::now()));
         self.set_timer(seconds);
     }
 }
@@ -210,6 +240,7 @@ extern "C" fn ready(file: CFFileDescriptorRef, _: usize, info: *mut c_void) {
     let app_loop = unsafe { app_loop(info) };
     // The wake is taken and asked for again before the call, so that what is left meanwhile wakes again, and a call
     // from inside this one finds the descriptor quiet.
+    app_loop.wake_calls.set(app_loop.wake_calls.get() + 1);
     app_loop.wakes.clear();
     // SAFETY: the descriptor whose callback this is.
     unsafe { CFFileDescriptorEnableCallBacks(file, kCFFileDescriptorReadCallBack) };
@@ -218,7 +249,9 @@ extern "C" fn ready(file: CFFileDescriptorRef, _: usize, info: *mut c_void) {
 
 extern "C" fn due(_: CFRunLoopTimerRef, info: *mut c_void) {
     // SAFETY: the context `start` made.
-    unsafe { app_loop(info) }.call();
+    let app_loop = unsafe { app_loop(info) };
+    app_loop.timer_calls.set(app_loop.timer_calls.get() + 1);
+    app_loop.call();
 }
 
 /// Counts the runs on the stack, and has what a nested call left done once the loop is out of it.

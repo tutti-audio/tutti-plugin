@@ -2,7 +2,8 @@
 //! nothing is heard.
 
 use std::cell::{Cell, RefCell};
-use std::ffi::CStr;
+use std::collections::BTreeSet;
+use std::ffi::{CStr, c_void};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,9 +11,10 @@ use std::time::{Duration, Instant};
 
 use libtest_mimic::Trial;
 use objc2::rc::{Retained, Weak, autoreleasepool};
+use objc2::runtime::AnyObject;
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use tutti_plugin_client::raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
@@ -74,6 +76,7 @@ define_class!(
             if self.ivars().closes_window_on_add.replace(false)
                 && let Some(window) = self.window()
             {
+                println!("closing the window from didAddSubview");
                 window.close();
             }
         }
@@ -566,11 +569,17 @@ fn a_window_closed_while_the_editor_opens_fails_the_open_alone() {
     let (_window, view) = window(false);
     view.ivars().closes_window_on_add.set(true);
     let mut editor = loaded.plugin.editor().expect("an editor");
-    let error = drive(&mut editor.open_in(&*view, 1.0)).expect_err("its window is gone");
-    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
-    turn_for(Duration::from_millis(200));
+    let answer = drive(&mut editor.open_in(&*view, 1.0));
+    turn_for(Duration::from_millis(500));
     let mut told = Vec::new();
     notices(&mut loaded.reports, &mut told);
+    // The window closes before the unit has made its view, so the open fails. One that answers
+    // `Ok` here is wrong unless `EditorClosed` follows; what follows it is said.
+    let error = match answer {
+        Err(error) => error,
+        Ok(size) => panic!("its window is gone, and the open answers {size:?}, then {told:?}"),
+    };
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
     assert!(!told.contains(&Notice::EditorClosed), "{told:?}");
     assert_eq!(view.subviews().count(), 0);
 }
@@ -588,6 +597,22 @@ fn under(view: &NSView) -> Vec<Retained<NSView>> {
         .collect()
 }
 
+/// What the runtime says of who observes `view`.
+fn observers(view: &NSView) -> String {
+    // SAFETY: `observationInfo` gives null or an object of the runtime's, whose description is a
+    // string.
+    unsafe {
+        let info: *mut c_void = msg_send![view, observationInfo];
+        match info.cast::<AnyObject>().as_ref() {
+            Some(info) => {
+                let text: Retained<NSString> = msg_send![info, description];
+                text.to_string()
+            }
+            None => "nobody".to_owned(),
+        }
+    }
+}
+
 /// A unit's view code runs in the unit's process: what is here is the system's.
 fn every_view_of_the_units_is_of_a_class_of_the_systems() {
     application();
@@ -600,7 +625,14 @@ fn every_view_of_the_units_is_of_a_class_of_the_systems() {
         let views = under(&the_container(&view));
         assert!(!views.is_empty());
         for view in views {
-            let class = view.class();
+            let mut class = view.class();
+            // An object somebody observes by key and value is of a subclass that the runtime
+            // makes for that, which is in no image. The class observed is the one above it. Who
+            // observes is printed: tutti-au observes the unit's view controller, not this view.
+            while class.name().to_bytes().starts_with(b"NSKVONotifying_") {
+                println!("{class:?} is observed by: {}", observers(&view));
+                class = class.superclass().expect("the observed class");
+            }
             // SAFETY: a class of the runtime's; the name it gives lives as long as the image.
             let image = unsafe {
                 let name = objc2::ffi::class_getImageName(class);
@@ -634,7 +666,53 @@ fn the_keyboard_goes_back_when_the_editor_closes() {
     );
 }
 
-/// Loads the equalizer with its editor open, and ends the processes that came to host it.
+/// The process of Apple's that hosts the unit loaded since `before` was looked at.
+///
+/// These trials run alone (`.config/nextest.toml`), so that what is new is this trial's. Among
+/// what is new, what the system lists as a service of this program's is taken, where it lists one.
+fn units_process(before: &BTreeSet<u32>) -> Vec<u32> {
+    let new: Vec<u32> = hosting_processes().difference(before).copied().collect();
+    let domain = format!("pid/{}", std::process::id());
+    let services = said_by("launchctl", &["print", &domain]);
+    let ours: Vec<u32> = new
+        .iter()
+        .copied()
+        .filter(|id| {
+            services
+                .lines()
+                .any(|line| line.split_whitespace().any(|word| word == id.to_string()))
+        })
+        .collect();
+    println!("hosting before: {before:?}; new: {new:?}; services of this program: {ours:?}");
+    for id in &new {
+        println!("{}", process(*id));
+    }
+    if ours.is_empty() {
+        println!("launchctl print {domain}:\n{services}");
+        new
+    } else {
+        ours
+    }
+}
+
+fn said_by(program: &str, arguments: &[&str]) -> String {
+    match Command::new(program).args(arguments).output() {
+        Ok(output) => {
+            let said = [output.stdout, output.stderr].concat();
+            String::from_utf8_lossy(&said).into_owned()
+        }
+        Err(error) => format!("{program}: {error}"),
+    }
+}
+
+fn process(id: u32) -> String {
+    said_by(
+        "ps",
+        &["-o", "pid=,ppid=,lstart=,command=", "-p", &id.to_string()],
+    )
+}
+
+/// Loads the equalizer with its editor open, and ends the process that came to host it.
 fn with_a_killed_unit(while_playing: bool) {
     application();
     let server = server();
@@ -646,7 +724,7 @@ fn with_a_killed_unit(while_playing: bool) {
         mut reports,
         ports,
     } = drive(&mut loading).expect("loads");
-    let hosts: Vec<u32> = hosting_processes().difference(&before).copied().collect();
+    let hosts = units_process(&before);
     assert!(
         !hosts.is_empty(),
         "no process of Apple's came to host the unit"
@@ -680,8 +758,14 @@ fn with_a_killed_unit(while_playing: bool) {
     told.clear();
 
     for id in hosts {
-        let status = Command::new("kill").args(["-9", &id.to_string()]).status();
-        assert!(status.is_ok_and(|status| status.success()), "kill {id}");
+        let said = said_by("kill", &["-9", &id.to_string()]);
+        println!("kill -9 {id}: {said}");
+        // One that is gone by itself was not the unit's: the trial goes on, and the log says so.
+        let left = process(id);
+        assert!(
+            said.is_empty() || left.trim().is_empty(),
+            "kill {id}: {said}; {left}"
+        );
     }
     let killed = Instant::now();
     let reload = Notice::Restart(RestartReasons::RELOAD);
@@ -736,6 +820,7 @@ pub(super) fn trials() -> Vec<Trial> {
     macro_rules! trials {
         ($($test:ident),* $(,)?) => {
             vec![$(Trial::test(stringify!($test), || {
+                super::name_trial(stringify!($test));
                 autoreleasepool(|_| $test());
                 Ok(())
             })),*]

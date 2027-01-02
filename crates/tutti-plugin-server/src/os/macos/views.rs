@@ -204,7 +204,10 @@ impl Views {
             NSAutoresizingMaskOptions::ViewMinYMargin
         };
         container.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMaxXMargin | below);
-        // The app's view may run code of its own here; nothing of the server's is borrowed.
+        // Before the container is in it: the app's view runs code of its own as it takes a
+        // subview, and may close its window there.
+        container.follow_window(parent.window().as_deref());
+        // Nothing of the server's is borrowed while it does.
         parent.addSubview(&container);
         container.remember_focus();
         Ok(ContainerView { container, parent })
@@ -248,25 +251,7 @@ define_class!(
         /// Follows the window it is in now, if any. A move to no window closes nothing.
         #[unsafe(method(viewDidMoveToWindow))]
         fn did_move_to_window(&self) {
-            self.forget_window();
-            let Some(window) = self.window() else { return };
-            let center = NSNotificationCenter::defaultCenter();
-            // SAFETY: the methods take the notification, and `ContainerView`'s drop removes the
-            // observer. The names are AppKit's.
-            unsafe {
-                center.addObserver_selector_name_object(
-                    self,
-                    sel!(windowWillClose:),
-                    Some(NSWindowWillCloseNotification),
-                    Some(&window),
-                );
-                center.addObserver_selector_name_object(
-                    self,
-                    sel!(windowDidUpdate:),
-                    Some(NSWindowDidUpdateNotification),
-                    Some(&window),
-                );
-            }
+            self.follow_window(self.window().as_deref());
         }
 
         #[unsafe(method(windowWillClose:))]
@@ -284,6 +269,29 @@ define_class!(
 );
 
 impl Container {
+    /// Hears the close of `window`, and of no other from here on.
+    fn follow_window(&self, window: Option<&NSWindow>) {
+        self.forget_window();
+        let Some(window) = window else { return };
+        let center = NSNotificationCenter::defaultCenter();
+        // SAFETY: the methods take the notification, and `ContainerView`'s drop removes the
+        // observer. The names are AppKit's.
+        unsafe {
+            center.addObserver_selector_name_object(
+                self,
+                sel!(windowWillClose:),
+                Some(NSWindowWillCloseNotification),
+                Some(window),
+            );
+            center.addObserver_selector_name_object(
+                self,
+                sel!(windowDidUpdate:),
+                Some(NSWindowDidUpdateNotification),
+                Some(window),
+            );
+        }
+    }
+
     fn forget_window(&self) {
         let center = NSNotificationCenter::defaultCenter();
         // SAFETY: names of AppKit's; removing what was not added does nothing.
@@ -366,6 +374,12 @@ pub(crate) struct ContainerView {
 }
 
 impl ContainerView {
+    /// Whether its window is closing, and [`Views::poll`] has yet to say so.
+    pub(crate) fn is_closing(&self) -> bool {
+        let ivars = self.container.ivars();
+        ivars.closing.windows.borrow().contains(&ivars.id)
+    }
+
     pub(crate) fn id(&self) -> WindowId {
         self.container.ivars().id
     }
