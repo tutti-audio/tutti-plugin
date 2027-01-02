@@ -69,13 +69,19 @@ pub(crate) fn activate<F: Float>(
 
 /// The most events one block's input list carries: every pushed event, every parameter change,
 /// modulation and value (which share [`Capacity::param_changes`](crate::Capacity::param_changes)),
-/// and a note-off for every note a reset stopped.
+/// the Note Offs that [`Capacity::notes`](crate::Capacity::notes) keeps room for, and a note-off
+/// for every note a reset stopped.
 fn input_events(setup: &Setup) -> usize {
     let capacity = setup.capacity;
-    [capacity.events, capacity.param_changes, capacity.notes]
-        .into_iter()
-        .map(|n| usize::try_from(n.get()).unwrap_or(usize::MAX))
-        .fold(0, usize::saturating_add)
+    [
+        capacity.events,
+        capacity.param_changes,
+        capacity.notes,
+        capacity.notes,
+    ]
+    .into_iter()
+    .map(|n| usize::try_from(n.get()).unwrap_or(usize::MAX))
+    .fold(0, usize::saturating_add)
 }
 
 /// Tells a plugin with `clap.render` how it is processed. The plugin keeps the mode, so every

@@ -101,7 +101,7 @@ pub(super) struct BlockInput {
 impl BlockInput {
     pub(super) fn new(shape: &Shape, accepts: Accepts) -> BlockInput {
         // The exchange was made of these lengths, so they fit memory.
-        let events = shape.events.saturating_mul(24) + MAX_SYSEX_BYTES;
+        let events = shape.events.saturating_add(shape.notes).saturating_mul(24) + MAX_SYSEX_BYTES;
         let param_changes = shape.param_changes.saturating_mul(16);
         BlockInput {
             events: List::new(events),
@@ -133,7 +133,13 @@ impl BlockInput {
             Event::SysEx { data, .. } => data.len(),
             _ => 0,
         };
-        let room = self.events.count < shape.events && bytes <= MAX_SYSEX_BYTES - self.sysex;
+        // A Note Off has places of its own beside the events, as the hosting has.
+        let reserved = match event.value {
+            Event::NoteOff { .. } => shape.notes,
+            _ => 0,
+        };
+        let most = shape.events.saturating_add(reserved);
+        let room = self.events.count < most && bytes <= MAX_SYSEX_BYTES - self.sysex;
         self.accepts.check_event(&event.value)?;
         check_place(event.offset, self.events.last, shape.max_block, room)?;
         let offset = u32::try_from(event.offset.get()).unwrap_or(u32::MAX);

@@ -1045,6 +1045,7 @@ fn main() {
     over_hostings!(a_refused_block_is_followed_by_good_ones);
     over_hostings!(a_new_processor_goes_on_without_a_fade);
     over_hostings!(end_notes_releases_without_a_cut);
+    over_hostings!(a_full_block_has_room_for_a_note_off);
     over_hostings!(a_block_does_not_stop_the_control_side);
     over_hostings!(the_old_plugin_plays_until_the_new_one_is_ready);
     trial(

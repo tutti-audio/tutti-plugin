@@ -315,6 +315,8 @@ pub(crate) struct BlockInput {
     /// The pushed events, in offset order. Never longer than `most_events`.
     pushed: Vec<Timed<BlockEvent>>,
     most_events: usize,
+    /// The places for Note Offs beyond `most_events`.
+    reserved: usize,
     /// The offset of the last event taken, whether it is in `pushed` or in `param_changes`.
     last_event: Option<Samples>,
     pub(crate) params: BlockParams,
@@ -358,12 +360,13 @@ impl BlockInput {
                 params: params.into_vec(),
                 most_params_changed: most_changed,
             },
-            pushed: Vec::with_capacity(events),
+            pushed: Vec::with_capacity(events.saturating_add(notes)),
             most_events: events,
+            reserved: notes,
             last_event: None,
             table: NoteTable::new(notes),
             bytes: Vec::with_capacity(MAX_SYSEX_BYTES),
-            events: Vec::with_capacity(events.saturating_add(notes)),
+            events: Vec::with_capacity(events.saturating_add(notes).saturating_add(notes)),
             counts: InputCounts::default(),
         }
     }
@@ -404,7 +407,13 @@ impl BlockInput {
     /// bytes are appended once it is taken.
     fn check_event(&self, event: &Timed<Event<'_>>) -> Result<Input, PushErrorKind> {
         self.accepts.check_event(&event.value)?;
-        let mut room = self.pushed.len() < self.most_events;
+        // A Note Off has places of its own beside the events, so a note that was given can always
+        // be ended.
+        let reserved = match event.value {
+            Event::NoteOff { .. } => self.reserved,
+            _ => 0,
+        };
+        let mut room = self.pushed.len() < self.most_events.saturating_add(reserved);
         let note = |on, port, channel, key, velocity, id| {
             BlockEvent::Note(Note {
                 on,

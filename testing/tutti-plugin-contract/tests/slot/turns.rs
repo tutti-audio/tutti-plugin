@@ -2,6 +2,7 @@
 //! between two blocks: one knob value reaches the plugin by one way, and no call waits for a
 //! block.
 
+use std::num::NonZeroU32;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 
@@ -902,6 +903,77 @@ pub(crate) fn end_notes_releases_without_a_cut<P: Instance>(
         sound(&mut new, layout);
     }
     assert_eq!(plays_at(&mut new, layout), 0.0);
+}
+
+fn note(key: u8, is_on: bool) -> Timed<Event<'static>> {
+    let (port, channel, id) = (0, 0, None);
+    let key = NoteNumber::new(key).expect("a key");
+    let velocity = Velocity::new(1.0).expect("a velocity");
+    let event = if is_on {
+        Event::NoteOn {
+            port,
+            channel,
+            key,
+            velocity,
+            id,
+        }
+    } else {
+        Event::NoteOff {
+            port,
+            channel,
+            key,
+            velocity,
+            id,
+        }
+    };
+    Timed::new(Samples::ZERO, event)
+}
+
+/// A block that takes no more events still takes a Note Off, so no note hangs.
+pub(crate) fn a_full_block_has_room_for_a_note_off<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let mut small = setup.clone();
+    small.capacity.events = NonZeroU32::new(4).expect("four");
+    small.capacity.notes = NonZeroU32::new(8).expect("eight");
+    install(&mut slot, load());
+    let call = slot.configure(small).expect("asked");
+    slot.wait(call).expect("configured");
+    let instrument = State::new(transcript::encode(&Saved {
+        word: spec::script::NOTES,
+        values: [0.5, 0.0, 0.0, 0.0, 0.0, 0.5],
+        ..Saved::default()
+    }));
+    let call = slot
+        .restore(&SavedSlot {
+            state: Some(instrument),
+            ..SavedSlot::default()
+        })
+        .expect("asked");
+    slot.wait(call).expect("restored");
+    go_on(&mut slot);
+    let mut processor = slot.processor();
+    block_with(&mut processor, layout, |block| {
+        block.push_event(note(60, true)).expect("room");
+    });
+    assert_eq!(plays_at(&mut processor, layout), 60.0);
+    block_with(&mut processor, layout, |block| {
+        for key in 40..44 {
+            block.push_event(note(key, true)).expect("room");
+        }
+        assert!(block.push_event(note(44, true)).is_err(), "full");
+        block.push_event(note(60, false)).expect("room for an off");
+    });
+    assert_eq!(plays_at(&mut processor, layout), 43.0);
+    block_with(&mut processor, layout, |block| {
+        for key in 40..44 {
+            block.push_event(note(key, false)).expect("room");
+        }
+    });
+    assert_eq!(plays_at(&mut processor, layout), 0.0);
 }
 
 /// A block the plugin cannot play costs that block alone, and the knob it took goes with the next.

@@ -96,6 +96,7 @@ fn input_events(setup: &Setup) -> usize {
         room(capacity.events),
         room(capacity.param_changes),
         room(capacity.notes),
+        room(capacity.notes),
         sysex_packets(MAX_SYSEX_BYTES),
     ]
     .into_iter()

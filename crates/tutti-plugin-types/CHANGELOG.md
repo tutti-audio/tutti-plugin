@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `Capacity::notes` is also the number of places a block keeps for Note Offs beyond
+  `Capacity::events`.
 - In the hidden module `turn_table`, `Blocks` knows the newest load asked of the plugin, so that a
   block that begins after it does not give what was pushed before it.
 - The plugin keeps `Deactivated::pending`: the list is to be read, and no longer has to be set
