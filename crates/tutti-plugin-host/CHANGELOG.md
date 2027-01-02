@@ -2,11 +2,14 @@
 
 ## Unreleased
 
-- An open of the editor of an Audio Unit in another process no longer succeeds with an empty view.
-  macOS leaves some requests for a view unanswered, about one in sixteen under load for Apple's
-  delay, and answers the next one at once with a view that has nothing in it: an open after one
-  that failed this way showed a blank window. Such a view is now let go of and the unit asked
-  again, also after a second without an answer, until it gives a real one or you give the open up.
+- An open of the editor of an Audio Unit in another process no longer succeeds with a blank window.
+  macOS leaves some requests for a view unanswered when several processes load plugins at once, and
+  answers what follows with views that show nothing. Those are no longer shown: the unit is asked
+  again, also after a second without an answer, until it gives a view that has something to show or
+  you give the open up.
+- Closing the editor of an Audio Unit in another process hides it. The plugin's editor lives as
+  long as the plugin and the next open shows it again, as large as it was, with nothing asked of the
+  system that could fail.
 - With the server inside your app, an Audio Unit's editor opens inside a view of yours:
   `tutti-plugin-client`'s `Editor::open_in` takes an AppKit view there. Breaking, in
   `tutti-plugin-client`: `Editor::can_open_in` takes `&self`, since the answer depends on the
