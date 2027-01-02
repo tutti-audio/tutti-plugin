@@ -723,7 +723,7 @@ impl Plugins {
                 handles,
                 (&given, room),
                 &signal,
-                self.workgroup,
+                self.workgroup.clone(),
             )
         } else {
             active::activate::<f32>(
@@ -733,7 +733,7 @@ impl Plugins {
                 handles,
                 (&given, room),
                 &signal,
-                self.workgroup,
+                self.workgroup.clone(),
             )
         };
         // What an activation gave is from here on a value set like any other, which a later one

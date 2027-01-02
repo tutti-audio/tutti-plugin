@@ -110,6 +110,7 @@ mod flags;
 mod host;
 pub mod hosting;
 mod instance;
+mod last_chosen;
 mod menu;
 mod note;
 mod note_name;

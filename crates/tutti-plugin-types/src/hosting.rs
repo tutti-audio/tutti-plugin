@@ -26,6 +26,8 @@ use futures_channel::oneshot;
 use crate::reply::{self, AnswerSource};
 use crate::{Error, ErrorKind, Failed, Reply};
 
+pub use crate::last_chosen::LastChosen;
+
 /// The error of a [`Reply`] whose answer can no longer come.
 pub trait NoAnswer {
     /// That error.
