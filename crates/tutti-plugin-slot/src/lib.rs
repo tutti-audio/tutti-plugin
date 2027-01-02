@@ -8,6 +8,112 @@
 #![cfg_attr(feature = "server", doc = include_str!("../examples/app.rs"))]
 #![cfg_attr(feature = "server", doc = "```")]
 #![cfg_attr(not(feature = "server"), doc = "It needs the `server` feature.")]
+//!
+//! # ARA
+//!
+//! With ARA, a plugin such as a pitch editor reads and edits your project's audio. The slot needs
+//! no feature for it: turn on `ara` of the crate you load plugins with, `tutti-plugin-client` or
+//! `tutti-plugin-host`. You describe the song in a *document*, and connect the plugin to it before
+//! the slot has it:
+//!
+//! 1. Load the plugin.
+//! 2. Make a document from the plugin's factory, bind the plugin to it, and give its playback
+//!    renderer the regions it plays, as the docs of `tutti_plugin_client::ara` describe. Bind
+//!    before you ask for the plugin's ports, which the slot's [`Setup`](tutti_plugin_types::Setup)
+//!    is made from.
+//! 3. [`install`](PluginSlot::install) it. Keep the `ExtensionInstance` as long as it plays.
+//!
+#![cfg_attr(feature = "server", doc = "```no_run")]
+#![cfg_attr(feature = "server", doc = "use std::error::Error;")]
+#![cfg_attr(feature = "server", doc = "use std::time::Duration;")]
+#![cfg_attr(feature = "server", doc = "")]
+#![cfg_attr(
+    feature = "server",
+    doc = "use tutti_plugin_client::ara::{DocumentController, ExtensionInstance};"
+)]
+#![cfg_attr(
+    feature = "server",
+    doc = "use tutti_plugin_client::tutti_ara::{PlaybackRegionId, Roles};"
+)]
+#![cfg_attr(
+    feature = "server",
+    doc = "use tutti_plugin_client::{Plugin, Reports, Server};"
+)]
+#![cfg_attr(feature = "server", doc = "use tutti_plugin_slot::PluginSlot;")]
+#![cfg_attr(
+    feature = "server",
+    doc = "use tutti_plugin_slot::tutti_plugin_types::Host;"
+)]
+#![cfg_attr(feature = "server", doc = "")]
+#![cfg_attr(
+    feature = "server",
+    doc = "/// `document` has `region` in it, and is of `server`."
+)]
+#![cfg_attr(feature = "server", doc = "fn play_region(")]
+#![cfg_attr(
+    feature = "server",
+    doc = "    slot: &mut PluginSlot<(Plugin, Reports)>,"
+)]
+#![cfg_attr(feature = "server", doc = "    server: &Server,")]
+#![cfg_attr(feature = "server", doc = "    document: &DocumentController,")]
+#![cfg_attr(feature = "server", doc = "    region: PlaybackRegionId,")]
+#![cfg_attr(
+    feature = "server",
+    doc = ") -> Result<ExtensionInstance, Box<dyn Error>> {"
+)]
+#![cfg_attr(feature = "server", doc = "    let limit = Duration::from_secs(10);")]
+#![cfg_attr(feature = "server", doc = "    let (mut plugin, reports) = server")]
+#![cfg_attr(
+    feature = "server",
+    doc = "        .load(\"PitchEditor.clap\", &Host::new(\"my app\", \"1.0\"))"
+)]
+#![cfg_attr(feature = "server", doc = "        .wait_timeout(limit)?;")]
+#![cfg_attr(
+    feature = "server",
+    doc = "    let renderer = Roles::PLAYBACK_RENDERER;"
+)]
+#![cfg_attr(feature = "server", doc = "    let mut bound = plugin")]
+#![cfg_attr(
+    feature = "server",
+    doc = "        .bind_ara(document, renderer, renderer)"
+)]
+#![cfg_attr(feature = "server", doc = "        .wait_timeout(limit)?;")]
+#![cfg_attr(feature = "server", doc = "    plugin")]
+#![cfg_attr(
+    feature = "server",
+    doc = "        .ara_playback_renderer(&mut bound)?"
+)]
+#![cfg_attr(feature = "server", doc = "        .add_region(region)")]
+#![cfg_attr(feature = "server", doc = "        .wait_timeout(limit)?;")]
+#![cfg_attr(
+    feature = "server",
+    doc = "    let call = slot.install((plugin, reports))?;"
+)]
+#![cfg_attr(feature = "server", doc = "    slot.wait(call)?;")]
+#![cfg_attr(feature = "server", doc = "    Ok(bound)")]
+#![cfg_attr(feature = "server", doc = "}")]
+#![cfg_attr(feature = "server", doc = "```")]
+#![cfg_attr(
+    not(feature = "server"),
+    doc = "The example needs the `server` feature."
+)]
+//!
+//! What this means from then on:
+//!
+//! - The plugin stays bound while it is the same instance: over
+//!   [`configure`](PluginSlot::configure), a restart it asks for,
+//!   [`save`](PluginSlot::save) and a new [`processor`](PluginSlot::processor).
+//! - Which regions it renders cannot be changed any more: the playback renderer needs the plugin
+//!   itself, which the slot now has. What is in the regions you edit in the document as before.
+//! - [`save`](PluginSlot::save) and [`restore`](PluginSlot::restore) are about the plugin's own
+//!   state and the knobs. The document you store with its `DocumentController`, beside your
+//!   project; a restore leaves the plugin bound.
+//! - [`replace`](PluginSlot::replace) and [`remove`](PluginSlot::remove) give the instance up, and
+//!   its binding with it. Bind the next one before you give it to the slot.
+//! - When a server ends, the instance and the document in it are gone. Make the document again
+//!   in a new server, bind a new instance and [`install`](PluginSlot::install) it.
+//! - Before you take the document apart, [`remove`](PluginSlot::remove) the plugin and wait. A
+//!   server lets go of it a moment later: until then the document says it is in use.
 #![forbid(unsafe_code)]
 // With no hosting on, there is nothing to put in a slot.
 #![cfg_attr(
@@ -21,8 +127,8 @@ mod fade;
 mod handover;
 mod hosting;
 mod knobs;
-mod queue;
 mod processor;
+mod queue;
 mod saved;
 mod slot;
 
