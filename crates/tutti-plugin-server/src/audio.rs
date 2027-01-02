@@ -22,6 +22,7 @@ use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_plugin_host::Processor;
 use tutti_plugin_types::MAX_AUDIO_PORTS;
 use tutti_plugin_types::ProcessError;
+use tutti_plugin_types::block_stop::BlockStop;
 use tutti_plugin_types::{Error, ErrorKind, Output, Process, ProcessStatus, Setup};
 use tutti_plugin_types::{ParamChange, ProcessMode, PushErrorKind};
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
@@ -47,6 +48,8 @@ pub(crate) struct AudioSignals {
     on_audio_panic: OnAudioPanic,
     is_raised: AtomicBool,
     is_stopped: AtomicBool,
+    /// Whether the audio thread is in a block, and is to stop after it.
+    pub(crate) stop: BlockStop,
     /// The mark of the last values that have arrived in a request.
     received_mark: AtomicU64,
     /// The mark of the last values the processor has given the plugin, all that wait in it
@@ -68,6 +71,7 @@ impl AudioSignals {
             on_audio_panic,
             is_raised: AtomicBool::new(false),
             is_stopped: AtomicBool::new(false),
+            stop: BlockStop::new(),
             received_mark: AtomicU64::new(0),
             reached_mark: AtomicU64::new(0),
             given_mark: AtomicU64::new(u64::MAX),
@@ -100,6 +104,7 @@ impl AudioSignals {
         let given = if is_asked_first { 0 } else { u64::MAX };
         self.given_mark.store(given, Ordering::Release);
         self.is_stopped.store(false, Ordering::Release);
+        self.stop.reset();
         self.received_mark.store(0, Ordering::Release);
         self.reached_mark.store(0, Ordering::Release);
     }
@@ -322,6 +327,7 @@ fn run_audio_thread<F: SampleWidth>(
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
+        signal.stop.begin_block();
         signal.start_block_time();
         if let Some(membership) = &mut membership {
             membership.update();
@@ -354,6 +360,10 @@ fn run_audio_thread<F: SampleWidth>(
         // one write that never blocks.
         if wake {
             signal.wake_main();
+        }
+        // After the reply, so that a block in progress when the stop was asked is answered.
+        if signal.stop.end_block() {
+            break;
         }
     }
     signal.is_stopped.store(true, Ordering::Release);

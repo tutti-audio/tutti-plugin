@@ -35,7 +35,6 @@ impl ActivationEnd {
 
 pub(super) struct Active {
     /// Ends the audio thread's waits from this side.
-    #[cfg(feature = "in-app")]
     disconnect: tutti_ipc_exchange::DisconnectHandle,
     /// `None` once the app dropped it.
     pub(super) controller: Option<Controller>,
@@ -147,7 +146,6 @@ pub(super) fn activate<F: SampleWidth>(
         .into_iter()
         .map(|id| (id, controller.turn_of_given(id)))
         .collect();
-    #[cfg(feature = "in-app")]
     let disconnect = responder.disconnect_handle();
     let name = format!("tp-audio-{}", id.0);
     let params: Vec<_> = controller
@@ -184,7 +182,6 @@ pub(super) fn activate<F: SampleWidth>(
         edits,
     };
     let active = Active {
-        #[cfg(feature = "in-app")]
         disconnect,
         controller: Some(controller),
         thread: Some(thread),
@@ -259,10 +256,13 @@ impl Active {
         }
     }
 
-    /// Has the audio thread stop, without the client's having dropped its processor.
-    #[cfg(feature = "in-app")]
-    pub(super) fn stop(&self) {
-        self.disconnect.disconnect();
+    /// Has the audio thread stop, without the client's having dropped its processor. A block in
+    /// progress is answered first. A block that arrives as this is called may fail instead, as one
+    /// sent after the server has ended does.
+    pub(super) fn stop(&self, signal: &AudioSignals) {
+        if signal.stop.ask() {
+            self.disconnect.disconnect();
+        }
     }
 
     /// Whether the audio thread may never give the processor back: it is gone without saying it

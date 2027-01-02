@@ -526,9 +526,19 @@ impl Plugins {
             Ask::SetWorkgroup(workgroup) => self.set_workgroup(workgroup.as_deref()),
             Ask::Abandon => {
                 self.active(name, id)?.is_abandoned = true;
-                // Now: the plugin stays until its processor is back, and the app can no longer
-                // ask to close its editor.
+                // Now: the plugin stays until its audio thread has stopped, and the app can no
+                // longer ask to close its editor.
                 self.close_editor(id);
+                // The app may keep its processor. The thread's end wakes this one, which then
+                // drops the controller.
+                if let Some(Instance {
+                    signal,
+                    state: State::Active(active),
+                    ..
+                }) = self.plugins.get(&id)
+                {
+                    active.stop(signal);
+                }
                 Ok(Answer::Done)
             }
             Ask::SetValues { mark, values } => self.set_values(name, id, mark, &values),

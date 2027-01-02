@@ -28,7 +28,7 @@ impl Plugins {
                 continue;
             };
             if let State::Active(active) = &mut instance.state {
-                active.stop();
+                active.stop(&instance.signal);
                 active.join_if_stopped(&instance.signal);
                 // Dropped only once its thread has stopped: a controller's drop waits for a block.
                 if active.processor.is_none() {
