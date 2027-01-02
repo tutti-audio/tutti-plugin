@@ -273,6 +273,10 @@ impl<'a> Editor<'a> {
     ///
     /// This does nothing if the editor is not open.
     ///
+    /// A gesture the editor left open ends with it, whoever closes it: you get a
+    /// [`Notice::Edit`](crate::Notice::Edit) with [`EditKind::End`](crate::EditKind::End) for it.
+    /// One that was open before the editor opened is left.
+    ///
     /// # Errors
     ///
     /// The server has ended, which closed the editor too.

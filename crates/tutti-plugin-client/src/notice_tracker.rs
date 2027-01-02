@@ -28,6 +28,15 @@ impl NoticeTracker {
         }
     }
 
+    /// The plugin's editor has closed, which ended its gestures. A VST 3 plugin's and an Audio
+    /// Unit's ends are among the notices. A CLAP gesture is kept up by the answers to blocks,
+    /// and none may come for a while.
+    pub(crate) fn editor_closed(&self) {
+        if self.format == Format::Clap {
+            self.gestures.clear();
+        }
+    }
+
     fn edit(&self, id: ParamId, kind: EditKind, turn: u64) -> bool {
         match kind {
             EditKind::Begin | EditKind::End => {

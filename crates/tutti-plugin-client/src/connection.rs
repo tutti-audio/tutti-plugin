@@ -1327,6 +1327,9 @@ fn handle_message(shared: &Shared, message: Message) {
         Message::Editor { plugin, open } => {
             if let Some(plugin) = shared.state().plugins.get_mut(&plugin) {
                 plugin.is_editor_open = open;
+                if !open && let Some(tracker) = &plugin.tracker {
+                    tracker.editor_closed();
+                }
             }
         }
     }

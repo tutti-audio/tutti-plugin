@@ -351,6 +351,8 @@ impl Plugins {
             );
             return;
         }
+        // The ends of the gestures the editor left open, before the app is told it is closed.
+        self.send_notices(id);
         self.send_message(&Message::Editor {
             plugin: id,
             open: false,
