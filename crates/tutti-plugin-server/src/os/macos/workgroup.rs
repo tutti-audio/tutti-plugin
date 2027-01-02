@@ -3,8 +3,9 @@
 //!
 //! The main thread sets it and each audio thread follows. A workgroup is opened once for each name
 //! and kept for as long as the process runs, in a list that only grows: an audio thread then never
-//! frees one, nor is in one that is gone, and an app that changes between two devices adds nothing.
-//! A name is never given to a second workgroup.
+//! frees one, nor is in one that is gone. A name is never given to a second workgroup. An app that
+//! keeps the `Workgroup` of each device and sets it again adds nothing; one that asks the device
+//! anew gets a new name each time, and the list grows by one.
 
 use std::io;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -28,7 +29,7 @@ static NONE: Link = Link {
 };
 
 /// The place of the link to `name`, which is opened and added if there is none.
-fn place_of(name: &str) -> io::Result<usize> {
+fn place_of(name: &str) -> io::Result<u32> {
     /// Held while the list is read for adding to it, which no audio thread does.
     static ADDING: Mutex<()> = Mutex::new(());
     let _adding = ADDING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -52,7 +53,7 @@ fn place_of(name: &str) -> io::Result<usize> {
 }
 
 /// The link at `place`. It allocates and waits for nothing.
-fn link_at(place: usize) -> Option<&'static Link> {
+fn link_at(place: u32) -> Option<&'static Link> {
     (0..place).try_fold(&NONE, |link, _| link.next.get().copied())
 }
 
@@ -78,8 +79,8 @@ impl CurrentWorkgroup {
 /// The calling audio thread's place in the app's workgroup. It leaves when this is dropped.
 pub(crate) struct Membership {
     current: CurrentWorkgroup,
-    /// Of the link joined.
-    place: usize,
+    /// The number of the choice last followed.
+    number: u32,
     joined: Option<Joined<'static>>,
 }
 
@@ -88,7 +89,7 @@ impl Membership {
     pub(crate) fn new(current: CurrentWorkgroup) -> Membership {
         let mut membership = Membership {
             current,
-            place: 0,
+            number: 0,
             joined: None,
         };
         membership.update();
@@ -98,12 +99,15 @@ impl Membership {
     /// Moves to the workgroup the app has set since, if it has. It allocates, frees and waits for
     /// nothing.
     pub(crate) fn update(&mut self) {
-        let place = self.current.0.chosen();
-        if place == self.place {
+        // The same workgroup set again is joined again, as by a thread the system refused.
+        let choice = self.current.0.chosen();
+        if choice.number == self.number {
             return;
         }
-        let Some(link) = link_at(place) else { return };
-        self.place = place;
+        let Some(link) = link_at(choice.place) else {
+            return;
+        };
+        self.number = choice.number;
         // A thread is in one workgroup at a time.
         self.joined = None;
         let workgroup = link.workgroup.as_ref();
