@@ -2,6 +2,10 @@
 //! line program, and as an app from a bundle made for the run, so that the system can bring it to
 //! the front. The test of the app fails where the system does not.
 //!
+//! On a machine someone is using, the test of the app takes the keyboard's focus, brings Finder
+//! forward, and fails if they click elsewhere meanwhile. Each run leaves LaunchServices a record of
+//! a bundle whose directory is gone.
+//!
 //! [`mac_app`]: ../helpers/mac_app.rs
 
 use std::fs;

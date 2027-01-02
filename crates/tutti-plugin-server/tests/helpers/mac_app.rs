@@ -126,6 +126,22 @@ mod mac {
         })
     }
 
+    /// Which process is in front, as against this app.
+    fn in_front_is() -> String {
+        autoreleasepool(|_| {
+            let front = NSWorkspace::sharedWorkspace().frontmostApplication();
+            match front.map(|front| front.processIdentifier()) {
+                Some(id) if u32::try_from(id) == Ok(std::process::id()) => {
+                    "in front: the app".to_owned()
+                }
+                Some(id) if parent_of(id.into()) == Some(std::process::id()) => {
+                    format!("in front: the app's child {id}")
+                }
+                other => format!("in front: {other:?}, not the app's"),
+            }
+        })
+    }
+
     /// Turns the loop until `done`, or until [`MOVES`] has passed; what `done` said last.
     fn until(app: Option<&NSApplication>, mut done: impl FnMut() -> bool) -> bool {
         let end = Instant::now() + MOVES;
@@ -254,9 +270,11 @@ mod mac {
         let (_server, mut plugin, width) = opened(server, id, file);
         expect(&app, "opened", width, true, 1, 1);
 
-        // Another server's window is in front of this one's process, which keeps the first shown.
+        // With another server's window open, in front where the system lets that process be, this
+        // one's stays shown. Which process was in front is said, as the system decides it.
         let (second_server, second, _) = opened(server, id, file);
         expect(&app, "a second server", width, true, 2, 2);
+        println!("a second server: {}", in_front_is());
         drop(second);
         drop(second_server);
         open(&[bundle]);

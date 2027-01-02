@@ -8,7 +8,7 @@
 //! scale.
 //!
 //! A window floats above the windows at the normal level while the app is in front, and is ordered
-//! out while it is not, [`floating::place`] decides which. The app is the process that started the
+//! out while it is not. [`floating::place`] decides which. The app is the process that started the
 //! server. Which app comes in front is what `NSWorkspace` posts, which arrives while the main run
 //! loop runs. A panel that does not activate its app is not used: the process of such a window stays
 //! inactive, where a plugin's toolkit may close its menus.
@@ -42,8 +42,8 @@ use objc2_app_kit::{
     NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSInteger, NSNotification, NSObject,
-    NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol,
+    NSPoint, NSRect, NSSize, NSString,
 };
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
@@ -76,8 +76,8 @@ thread_local! {
     static OURS: RefCell<Vec<Weak<KeyWindow>>> = const { RefCell::new(Vec::new()) };
     /// Where the windows were last put.
     static PLACE: Cell<Place> = const { Cell::new(Place::Ordinary) };
-    /// The numbers of a plugin's own windows that were raised above the normal level.
-    static RAISED: RefCell<Vec<NSInteger>> = const { RefCell::new(Vec::new()) };
+    /// A plugin's own windows that were raised above the normal level.
+    static RAISED: RefCell<Vec<Weak<NSWindow>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Takes the application's events and sends them on; true when there was one. Nothing before the
@@ -301,36 +301,43 @@ fn keep_others_above(app: &NSApplication) {
         return;
     }
     served::without(|| {
-        let windows = app.windows();
-        for index in 0..windows.count() {
-            let window = windows.objectAtIndex(index);
-            if window.downcast_ref::<KeyWindow>().is_some() {
-                continue;
-            }
-            let number = window.windowNumber();
-            if floats {
-                if window.isVisible() && window.level() == NSNormalWindowLevel {
+        if floats {
+            let windows = app.windows();
+            for index in 0..windows.count() {
+                let window = windows.objectAtIndex(index);
+                if window.downcast_ref::<KeyWindow>().is_none()
+                    && window.isVisible()
+                    && window.level() == NSNormalWindowLevel
+                {
                     window.setLevel(NSFloatingWindowLevel);
                     window.orderFrontRegardless();
-                    RAISED.with_borrow_mut(|raised| {
-                        if !raised.contains(&number) {
-                            raised.push(number);
-                        }
-                    });
-                }
-            } else if RAISED.with_borrow(|raised| raised.contains(&number)) {
-                let is_floating = window.level() == NSFloatingWindowLevel;
-                let lowering = floating::lower(place, is_floating, window.isVisible());
-                if lowering.sets_level {
-                    window.setLevel(NSNormalWindowLevel);
-                }
-                if lowering.orders_back {
-                    window.orderBack(None);
+                    remember_raised(&window);
                 }
             }
+            return;
         }
-        if !floats {
-            RAISED.with_borrow_mut(Vec::clear);
+        for window in RAISED.take().iter().filter_map(Weak::load) {
+            let is_floating = window.level() == NSFloatingWindowLevel;
+            let lowering = floating::lower(place, is_floating, window.isVisible());
+            if lowering.sets_level {
+                window.setLevel(NSNormalWindowLevel);
+            }
+            if lowering.orders_back {
+                window.orderBack(None);
+            }
+        }
+    });
+}
+
+/// Keeps `window` to be put back, once, without keeping it open.
+fn remember_raised(window: &Retained<NSWindow>) {
+    RAISED.with_borrow_mut(|raised| {
+        let is_kept = raised
+            .iter()
+            .filter_map(Weak::load)
+            .any(|other| ptr::eq(&*other, &**window));
+        if !is_kept {
+            raised.push(Weak::from_retained(window));
         }
     });
 }

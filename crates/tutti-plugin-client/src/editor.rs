@@ -87,6 +87,7 @@ use tutti_plugin_wire::{Ask, Parent};
 /// user clicks it. A hidden window is still open: no notice is sent, and a minimised window stays
 /// minimised. Called while your app is not in front, `open_window` succeeds and the window appears
 /// once your app is. The plugin's own windows are kept above too, with its editor.
+/// A dialog of the plugin's is not hidden; it stays behind the other app.
 ///
 /// This is so only for an app with an icon in the Dock, which the user can always bring to the
 /// front. The window of a command-line program or of a menu bar app is an ordinary one, shown at
