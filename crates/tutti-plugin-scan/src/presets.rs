@@ -172,11 +172,18 @@ pub enum PresetsError {
     /// The plugin is not to blame: the scan was cancelled, or the process that was to ask it did
     /// not start, for example.
     NotScanned(NotScanned),
+    /// A wait was refused, as the thread runs a plugin server of the app's
+    /// ([`Reply`](crate::tutti_plugin_types::Reply#threads-that-never-block)): the list may still come.
+    WouldBlock,
 }
 
 impl tutti_plugin_types::hosting::NoAnswer for PresetsError {
     fn no_answer() -> PresetsError {
         PresetsError::NotScanned(NotScanned(NotRecorded::ResultLost))
+    }
+
+    fn would_block() -> PresetsError {
+        PresetsError::WouldBlock
     }
 }
 
@@ -189,6 +196,10 @@ impl fmt::Display for PresetsError {
             } => write!(f, "{kind}: {message}"),
             PresetsError::Failed { kind, .. } => kind.fmt(f),
             PresetsError::NotScanned(why) => why.fmt(f),
+            PresetsError::WouldBlock => f.write_str(
+                "presets: no wait on the thread that runs the in-app plugin server; await the \
+                 reply or call `try_wait`",
+            ),
         }
     }
 }
@@ -197,7 +208,7 @@ impl Error for PresetsError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             PresetsError::NotScanned(why) => why.source(),
-            PresetsError::Failed { .. } => None,
+            PresetsError::Failed { .. } | PresetsError::WouldBlock => None,
         }
     }
 }

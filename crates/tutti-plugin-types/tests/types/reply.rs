@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tutti_plugin_types::hosting::{self, ReplySender};
 use tutti_plugin_types::{Error, ErrorKind, Reply, TryWaitError, WaitTimeoutError};
@@ -200,6 +200,66 @@ fn a_reply_of_one_thread_stays_as_it_was_on_another() {
         pending.wait().expect_err("at once").kind(),
         ErrorKind::WrongThread
     );
+}
+
+/// On a thread that never blocks, no wait does: of a reply that is sent, of one that is polled, of
+/// one made of another, and of one of this thread.
+#[test]
+fn no_wait_blocks_a_thread_that_never_blocks() {
+    let (reply_sender, mut sent): (_, Reply<u32>) = hosting::channel();
+    let mut inner: Reply<u32> = hosting::from_poll(|_| Poll::Pending);
+    let composed: Reply<u32> = hosting::from_poll(move |cx| Pin::new(&mut inner).poll(cx));
+    let bound: Reply<u32> = hosting::on_this_thread(|_| Poll::Pending);
+    let never = hosting::never_block();
+    let refused = |reply: &mut Reply<u32>| {
+        let started = Instant::now();
+        for answer in [
+            reply.wait_timeout(HANG_GUARD),
+            reply.wait_deadline(Instant::now() + HANG_GUARD),
+        ] {
+            let Err(WaitTimeoutError::Failed(error)) = answer else {
+                panic!("it waited: {answer:?}");
+            };
+            assert_eq!(error.kind(), ErrorKind::WrongThread);
+        }
+        assert!(started.elapsed() < HANG_GUARD / 2);
+        // A wait that takes no time is as it is anywhere.
+        assert!(matches!(
+            reply.wait_timeout(Duration::ZERO),
+            Err(WaitTimeoutError::Timeout)
+        ));
+    };
+    refused(&mut sent);
+    for mut reply in [composed, bound] {
+        refused(&mut reply);
+        assert_eq!(
+            reply.wait().expect_err("at once").kind(),
+            ErrorKind::WrongThread
+        );
+    }
+    // The reply a timed wait was refused is as it was.
+    reply_sender.send(Ok(7));
+    assert_eq!(sent.wait_timeout(HANG_GUARD).expect("there"), 7);
+    // Another thread blocks as before.
+    thread::spawn(|| {
+        let (reply_sender, reply): (_, Reply<u32>) = hosting::channel();
+        let sending = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            reply_sender.send(Ok(8));
+        });
+        assert_eq!(reply.wait().expect("sent"), 8);
+        sending.join().expect("sends");
+    })
+    .join()
+    .expect("no panic");
+    drop(never);
+    let (reply_sender, reply): (_, Reply<u32>) = hosting::channel();
+    let sending = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50));
+        reply_sender.send(Ok(9));
+    });
+    assert_eq!(reply.wait().expect("may block again"), 9);
+    sending.join().expect("sends");
 }
 
 /// The sending end may be held across a `catch_unwind`, and both ends cross threads.

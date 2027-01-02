@@ -103,6 +103,10 @@ pub(super) unsafe fn tell(host: *const clap_host, told: u8) {
                     tell(host, each);
                 }
             }
+            trigger::PORTS_AND_RESTART => {
+                tell(host, trigger::AUDIO_PORTS);
+                tell(host, trigger::RESTART);
+            }
             trigger::TWICE => {
                 for each in [
                     trigger::DIRTY,
