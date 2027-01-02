@@ -71,6 +71,13 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///
     /// The call's own.
     ///
+    /// For a [`load`](Self::load) whose plugin has not come, on a thread that must not block for
+    /// it, [`WrongThread`](ErrorKind::WrongThread), as
+    /// [`Reply::wait`](tutti_plugin_types::Reply::wait) fails there: an Audio Unit
+    /// in this process loads only while the main thread's run loop turns. The call is given up
+    /// with it, which stops the load. Take the slot's events there, or look with
+    /// [`try_wait`](Self::try_wait).
+    ///
     /// # Panics
     ///
     /// For a call of another slot, for one whose answer was taken, and on a thread that has a
@@ -85,7 +92,15 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         if let Some(answer) = self.take_answer(&mut call) {
             return answer;
         }
-        self.wait_until(|slot| slot.take_answer(&mut call))
+        self.wait_until(|slot| {
+            slot.take_answer(&mut call).or_else(|| {
+                let (id, error) = slot.blocked_load()?;
+                (id == call.id).then(|| {
+                    slot.stop_loading();
+                    (call.take)(Err(error))
+                })
+            })
+        })
     }
 
     #[track_caller]
@@ -112,6 +127,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///
     /// [`InvalidInput`](ErrorKind::InvalidInput) while a move runs, on a thread that has a
     /// [`SlotBlock`](crate::SlotBlock) of this slot.
+    ///
+    /// [`WrongThread`](ErrorKind::WrongThread) for a [`load`](Self::load) whose plugin has not
+    /// come, on a thread that must not block for it, as for [`wait`](Self::wait). The load goes
+    /// on.
     pub fn wait_while_moving(&mut self) -> Result<(), Error> {
         if self.is_moving() && self.slot.flags.has_block_here() {
             return Err(Error::new(
@@ -119,8 +138,12 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 "wait_while_moving: this thread has a block of the slot",
             ));
         }
-        self.wait_until(|slot| (!slot.is_moving()).then_some(()));
-        Ok(())
+        self.wait_until(|slot| {
+            if let Some((_, error)) = slot.blocked_load() {
+                return Some(Err(error));
+            }
+            (!slot.is_moving()).then_some(Ok(()))
+        })
     }
 
     fn wait_until<T>(&mut self, mut found: impl FnMut(&mut Self) -> Option<T>) -> T {

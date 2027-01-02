@@ -494,13 +494,20 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///
     /// Unlike other calls, **dropping this one stops the load**, at any point before the new
     /// plugin plays. Once it does, the load is done, and [`Started`](SlotEvent::Started) has
-    /// said so. The slot sees the drop with your next call, and wakes whoever polls
-    /// [`poll_next_event`](Self::poll_next_event).
+    /// said so. A slot with no plugin is then [`Empty`](Status::Empty), also if an earlier load
+    /// had failed, or [`Ended`](Status::Ended) if its plugin had ended. The slot wakes whoever
+    /// polls [`poll_next_event`](Self::poll_next_event), and does the rest in your next call.
+    ///
+    /// The call that finishes a replacement drops the old plugin. If it was the last one of its
+    /// server, that closes the server and waits for its threads.
+    ///
+    /// A move that runs, such as a restart the plugin asked for, goes on, and the plugin that is
+    /// loaded follows it.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Busy`] while a move or another load runs. `loading` is dropped then, which
-    /// gives up on the plugin.
+    /// [`ErrorKind::Busy`] while another load runs. `loading` is dropped then, which gives up on
+    /// the plugin: unlike [`install`](Self::install), this call has nothing to give back.
     ///
     /// The call fails with what `loading` fails with, with
     /// [`ErrorKind::InvalidInput`] for another plugin than the slot's, and as that of
@@ -524,8 +531,12 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// ```
     pub fn load(&mut self, loading: Reply<P::Loaded>) -> Result<Call<()>, Error> {
         self.finish_move();
-        if self.is_moving() {
+        if self.load.is_some() {
             return Err(busy());
+        }
+        // Why an earlier load failed says nothing of this one, also if this one is dropped.
+        if matches!(self.vacancy, Status::Failed(_)) {
+            self.vacancy = Status::Empty;
         }
         let mut call = self.new_call(Answer::done);
         let is_dropped = Arc::new(AtomicBool::new(false));
@@ -545,9 +556,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
 
     /// Whether the plugin plays, loads, or why it does not play.
     ///
-    /// It is what is in the slot now: the call takes the plugin forward first, and sees a server
-    /// that has ended also before its report comes. So after a block that played nothing
-    /// because the server ended, it says [`Ended`](Status::Ended).
+    /// It is what is in the slot now: the call takes the plugin forward first, and sees the server
+    /// of a plugin that plays has ended also before its report comes. So after a block that
+    /// played nothing because that server ended, it says [`Ended`](Status::Ended). While none
+    /// plays and one is on its way, from a load, an install or a restart, the end of its server
+    /// is seen when the move hears of it, and until then this is [`Loading`](Status::Loading).
     ///
     /// # Examples
     ///
@@ -559,8 +572,13 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// }
     /// ```
     pub fn status(&mut self) -> Status {
+        let pushed = self.events.pushed();
         self.go_on();
         self.give_up_ended();
+        // Whoever polls hears of it now: the report that would have woken it is not there yet.
+        if self.events.pushed() > pushed {
+            self.waker.wake_by_ref();
+        }
         match &self.life {
             Life::Live(_) | Life::Moving { old: Some(_), .. } => Status::Playing,
             Life::Moving { old: None, .. } => Status::Loading,
@@ -579,6 +597,23 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                         self.gone(open, None, ended_error(&exit))
                     }
                     None => Life::Live(live),
+                };
+            }
+            Life::Moving {
+                old: Some(live),
+                step: Step::Answering(then),
+                call,
+            } => {
+                self.life = match P::server_exit(&live.control) {
+                    Some(exit) => {
+                        let error = ended_error(&exit);
+                        self.end_before_answer(live, then, call, error).0
+                    }
+                    None => Life::Moving {
+                        old: Some(live),
+                        step: Step::Answering(then),
+                        call,
+                    },
                 };
             }
             Life::Moving {
@@ -641,6 +676,17 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         true
     }
 
+    /// The load that waits for its plugin, and why this thread must not block for it, if it
+    /// must not. It is to be asked right after [`advance`](Self::advance), which has looked.
+    pub(crate) fn blocked_load(&self) -> Option<(CallId, Error)> {
+        let load = self.load.as_ref()?;
+        // A move is waited for first, and the reply is looked at after it.
+        if matches!(self.life, Life::Moving { .. }) {
+            return None;
+        }
+        Some((load.call, load.reply.as_ref()?.blocking_error()?))
+    }
+
     /// The plugin of what was loaded, once it is the slot's and the setup fits it.
     fn take_loaded(&mut self, loaded: P::Loaded) -> Result<P, Error> {
         let (plugin, ports) = P::take_loaded(loaded);
@@ -658,7 +704,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
 
     /// The app has dropped the call of the load. What plays goes on, and what is on its way is
     /// dropped.
-    fn stop_loading(&mut self) {
+    pub(crate) fn stop_loading(&mut self) {
         let Some(load) = self.load.take() else {
             return;
         };
@@ -694,7 +740,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///
     /// # Errors
     ///
-    /// [`Busy`](ErrorKind::Busy) while a move runs.
+    /// [`Busy`](ErrorKind::Busy) while a move runs, a load among them.
     pub fn remove(&mut self) -> Result<Call<()>, Error> {
         self.finish_move();
         if self.is_moving() {
@@ -774,7 +820,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     }
 
     /// Saves the slot: the plugin's state, its knobs and its ports. During a move it is answered
-    /// once the move is over, with what plays then. With no plugin, or one that keeps no state,
+    /// once the move is over, with what plays then. A load that waits for its plugin to come is
+    /// no such move: the one that plays is asked at once. With no plugin, or one that keeps no state,
     /// it answers with what is known.
     ///
     /// # Errors
@@ -1330,7 +1377,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     }
 
     /// The active plugin itself, for what the slot has no door for: its window, its texts. `None`
-    /// with no plugin and during a move.
+    /// with no plugin and during a move. While a load waits for its plugin to come, it is the one
+    /// that plays, which that load is to replace.
     pub fn instance_mut(&mut self) -> Option<&mut P::Controller> {
         match &mut self.life {
             Life::Live(live) => Some(P::controller(&mut live.control)),
@@ -1357,16 +1405,34 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// [`status`](Self::status) also says why.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        matches!(self.life, Life::Empty) && self.load.is_none()
+        match &self.load {
+            Some(load) if load.is_dropped.load(Ordering::Acquire) => match &self.life {
+                Life::Empty => true,
+                // Its own move, which the next call stops.
+                Life::Moving { old: None, call, .. } => *call == Some(load.call),
+                Life::Live(_) | Life::Moving { .. } => false,
+            },
+            Some(_) => false,
+            None => matches!(self.life, Life::Empty),
+        }
     }
 
-    /// Whether a move runs: a [`load`](Self::load), an install, a replace, a remove, a [`configure`](Self::configure), a
-    /// restart that the plugin asked for, or a restore or a preset that waits for a block. The
-    /// calls that would start another are then refused as [`Busy`](ErrorKind::Busy). It says
-    /// nothing of whether a plugin is loaded or the last move worked.
+    /// Whether a move runs: a [`load`](Self::load), an install, a replace, a remove, a
+    /// [`configure`](Self::configure), a restart that the plugin asked for, or a restore or a
+    /// preset that waits for a block. The calls that would start another are then refused as
+    /// [`Busy`](ErrorKind::Busy), but for one case: while a load waits for its plugin to come,
+    /// the one that plays can still be configured, restored and given a preset. It says nothing
+    /// of whether a plugin is loaded or the last move worked.
     #[must_use]
     pub fn is_moving(&self) -> bool {
-        self.load.is_some() || self.is_changing()
+        match &self.load {
+            // Its own move, which the next call stops, is none.
+            Some(load) if load.is_dropped.load(Ordering::Acquire) => {
+                matches!(&self.life, Life::Moving { call, .. } if *call != Some(load.call))
+            }
+            Some(_) => true,
+            None => self.is_changing(),
+        }
     }
 
     /// Whether the life is between two states, where a load that waits for its plugin is not: the
@@ -1392,8 +1458,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// what it asks for, and a CLAP plugin asks only once a block has given it a knob: after a knob
     /// turned right before an export, such a plugin asks in the export's first block.
     ///
-    /// Returns `false` for a plugin that is loading or moving, that failed or ended, and for an
-    /// empty slot.
+    /// Returns `false` while the plugin moves, and where none plays: while the first one loads,
+    /// after one failed or ended, and for an empty slot. A load that waits for its plugin is no
+    /// move of the one that plays, whose kept restart this starts.
     ///
     /// # Examples
     ///
@@ -1436,7 +1503,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// refuses it. An instance that plays is not looked at: it could begin a restart of its own
     /// just now, and refuse the call that `wait_while_moving` was for.
     fn finish_move(&mut self) {
-        if self.is_moving() {
+        if self.load.is_some() || self.is_changing() {
             self.go_on();
         }
     }
@@ -2010,6 +2077,28 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
     }
 
+    /// The instance that was to answer before a move is gone. An install goes on, as what the
+    /// new one gets is known. Every other move is of this instance, and ends with it: no move is
+    /// left that waits for one that is not there.
+    fn end_before_answer(
+        &mut self,
+        mut live: Live<P>,
+        then: AfterAnswer<P>,
+        call: Option<CallId>,
+        error: Error,
+    ) -> (Life<P, F>, bool) {
+        let open = std::mem::take(&mut live.open);
+        match then {
+            AfterAnswer::Install(..) => {
+                self.gone_before_another(open, error);
+                let step = Step::Answering(then);
+                let old = None;
+                (Life::Moving { old, step, call }, true)
+            }
+            _ => (self.gone(open, call, error), false),
+        }
+    }
+
     fn answering(
         &mut self,
         mut old: Option<Live<P>>,
@@ -2023,24 +2112,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         };
         if let Some(live) = &mut old {
             let found = self.look(live, cx);
-            if let Some(error) = found.ended {
-                let open = std::mem::take(&mut live.open);
-                // An install goes on: what the new one gets is known.
-                return match then {
-                    AfterAnswer::Install(..) => {
-                        self.gone_before_another(open, error);
-                        let step = Step::Answering(then);
-                        (
-                            Life::Moving {
-                                old: None,
-                                step,
-                                call,
-                            },
-                            true,
-                        )
-                    }
-                    _ => (self.gone(open, call, error), false),
-                };
+            if let Some(error) = found.ended
+                && let Some(live) = old.take()
+            {
+                return self.end_before_answer(live, then, call, error);
             }
         }
         let is_sending = matches!(then, AfterAnswer::Send { .. });
@@ -2693,3 +2768,28 @@ trait PollIn: std::future::Future + Unpin {
 }
 
 impl<T> PollIn for Reply<T> {}
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use tutti_buffers::MaxBlock;
+    use tutti_plugin_client::{Plugin, Reports};
+    use tutti_plugin_types::{Layout, hosting};
+    use tutti_rt_notify::Notifiers;
+    use tutti_units::{SampleRate, Samples};
+
+    use super::*;
+
+    #[test]
+    fn a_dropped_load_leaves_no_call_behind() {
+        let block = MaxBlock::new(Samples::new(64)).expect("a block");
+        let setup = Setup::new(SampleRate::HZ_48000, block, Layout::default());
+        let (notifiers, _tick) = Notifiers::new();
+        let mut slot = PluginSlot::<(Plugin, Reports)>::new(setup, &notifiers);
+        let (_answer, loading) = hosting::channel();
+        let call = slot.load(loading).expect("asked");
+        assert_eq!(slot.unanswered.len(), 1);
+        drop(call);
+        slot.go_on();
+        assert!(slot.unanswered.is_empty() && slot.load.is_none());
+    }
+}

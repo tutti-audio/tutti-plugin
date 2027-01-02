@@ -338,6 +338,35 @@ impl<T, E> Reply<T, E> {
         }
     }
 
+    /// Returns the error that a wait on this thread fails with while there is no answer, or
+    /// `None` where it may block: see [Replies of one thread](Self#replies-of-one-thread) and
+    /// [Threads that never block](Self#threads-that-never-block).
+    ///
+    /// It is for code that waits for a reply by means of its own, and so has to refuse where
+    /// [`wait`](Self::wait) would.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_types::{ErrorKind, Reply, hosting};
+    ///
+    /// let reply: Reply<u32> = Reply::ready(Ok(1));
+    /// assert!(reply.blocking_error().is_none());
+    /// let _never = hosting::never_block();
+    /// let error = reply.blocking_error().expect("this thread never blocks");
+    /// assert_eq!(error.kind(), ErrorKind::WrongThread);
+    /// ```
+    #[must_use]
+    pub fn blocking_error(&self) -> Option<E> {
+        match &self.thread_binding {
+            Some(binding) if binding.thread == thread::current().id() => {
+                Some((binding.would_block_error)())
+            }
+            Some(binding) => never_blocks().then(|| (binding.would_block_error)()),
+            None => never_blocks().then(|| (self.would_block_error)()),
+        }
+    }
+
     /// Waits for the answer, however long it takes.
     ///
     /// On Windows, do not call this on the thread that runs your windows for a reply of a plugin

@@ -1147,10 +1147,37 @@ fn main() {
     }
     loading_over_hostings!(a_load_plays_with_the_default_layout);
     loading_over_hostings!(a_load_that_fails_is_its_answer);
+    #[cfg(target_os = "macos")]
+    trial(
+        "au::a_wait_for_the_load_of_an_audio_unit_is_refused",
+        Box::new(loading::a_wait_for_the_load_of_an_audio_unit_is_refused),
+    );
     for format in [Format::Clap, Format::Vst3] {
         trial(
             &format!("{format}::server::a_dropped_load_stops"),
             Box::new(move || loading::a_dropped_load_stops(format)),
+        );
+        for (name, then) in [
+            ("configure", loading::WaitingMove::Configure),
+            ("remove", loading::WaitingMove::Remove),
+            ("restore", loading::WaitingMove::Restore),
+        ] {
+            trial(
+                &format!("{format}::server::a_server_that_ends_before_a_{name}_ends_it"),
+                Box::new(move || loading::a_server_that_ends_before_a_move_ends_it(format, then)),
+            );
+        }
+        trial(
+            &format!("{format}::server::a_server_that_ends_before_an_install_leaves_it"),
+            Box::new(move || loading::a_server_that_ends_before_an_install_leaves_it(format)),
+        );
+        trial(
+            &format!("{format}::server::a_wait_that_would_hang_on_a_load_is_refused"),
+            Box::new(move || loading::a_wait_that_would_hang_on_a_load_is_refused(format)),
+        );
+        trial(
+            &format!("{format}::server::a_load_follows_a_move"),
+            Box::new(move || loading::a_load_follows_a_move(format)),
         );
         trial(
             &format!("{format}::server::a_save_during_a_load_is_answered_at_once"),
