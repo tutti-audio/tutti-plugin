@@ -511,8 +511,8 @@ pub(crate) fn a_wait_for_a_load_of_this_thread_is_refused() {
     ));
 }
 
-/// A load bound to this thread that is there at the first look needs no turn of its run loop: it is
-/// waited for with success.
+/// A load bound to this thread that is there as the wait first looks needs no turn of its run loop:
+/// it is waited for with success, also if it was not there as it was handed over.
 pub(crate) fn a_load_of_this_thread_that_is_there_at_once_is_waited_for(format: Format) {
     let files = PluginFiles::new();
     let setup = setup(&files, format);
@@ -522,9 +522,14 @@ pub(crate) fn a_load_of_this_thread_that_is_there_at_once_is_waited_for(format: 
             .wait()
             .expect("loads"),
     );
-    let at_once = hosting::on_this_thread(move |_| match loaded.take() {
-        Some(loaded) => Poll::Ready(Ok(loaded)),
-        None => Poll::Pending,
+    // The slot looks as it takes the reply, which finds nothing; the next look is the wait's.
+    let mut looks = 0;
+    let at_once = hosting::on_this_thread(move |_| {
+        looks += 1;
+        match loaded.take_if(|_| looks > 1) {
+            Some(loaded) => Poll::Ready(Ok(loaded)),
+            None => Poll::Pending,
+        }
     });
     let call = slot.load(at_once).expect("asked");
     slot.wait(call).expect("it is there");
