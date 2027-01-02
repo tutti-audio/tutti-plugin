@@ -21,7 +21,7 @@ pub(crate) struct OpenTrace {
     asked: Instant,
     /// The unit's wakes when it was asked for its view.
     wakes_before: (u64, u64),
-    looks: u32,
+    look_count: u32,
     last_look: Option<Instant>,
     answer: Option<(Instant, &'static str)>,
 }
@@ -31,7 +31,7 @@ impl OpenTrace {
         OpenTrace {
             asked: Instant::now(),
             wakes_before: wakes,
-            looks: 0,
+            look_count: 0,
             last_look: None,
             answer: None,
         }
@@ -47,7 +47,7 @@ impl OpenTrace {
             "view asked {:?} ago, {answer}; looked {} times, last {:?} ago; the unit has woken its \
              host {} times since it was asked, {} of them off the main thread",
             self.asked.elapsed(),
-            self.looks,
+            self.look_count,
             self.last_look.map(|at| at.elapsed()),
             wakes.0 - self.wakes_before.0,
             wakes.1 - self.wakes_before.1,
@@ -246,7 +246,7 @@ impl<S: State> EditorBinding for AuPlugin<S> {
                 completion.register(cx.waker());
                 let answer = request.try_take();
                 if let Some(trace) = trace.borrow_mut().as_mut() {
-                    trace.looks += 1;
+                    trace.look_count += 1;
                     trace.last_look = Some(Instant::now());
                     if let Some(answer) = &answer {
                         let what = match answer {

@@ -844,7 +844,7 @@ fn an_open_the_plugin_does_not_make_in_time_fails_and_can_be_asked_again() {
 }
 
 /// How many opens a trial of many makes: `usual`, or what `TUTTI_IN_APP_OPENS` says.
-fn opens(usual: usize) -> usize {
+fn open_count(usual: usize) -> usize {
     std::env::var("TUTTI_IN_APP_OPENS")
         .ok()
         .and_then(|count| count.parse().ok())
@@ -873,7 +873,7 @@ fn an_editor_opens_again_and_again() {
     application();
     let server = server();
     let mut loaded = load(&server.connector());
-    let count = opens(40);
+    let count = open_count(40);
     let failed: Vec<String> = (0..count)
         .filter_map(|at| {
             let why = open_and_close(&mut loaded).err()?;
@@ -910,7 +910,7 @@ pub(super) fn open_as_child(count: &str) -> ! {
 
 /// Six apps ask Apple for views at the same time.
 fn editors_open_in_processes_at_once() {
-    let count = opens(10).to_string();
+    let count = open_count(10).to_string();
     let apps: Vec<_> = (0..6)
         .map(|_| {
             let mut app = Command::new(std::env::current_exe().expect("this program"));
