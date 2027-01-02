@@ -1144,6 +1144,54 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         matches!(self.life, Life::Moving { .. })
     }
 
+    /// Starts the restart that is kept for the spacing between restarts, if one is, and returns
+    /// whether a restart began. Call it before an export, or anything else that must not begin
+    /// with a plugin about to restart.
+    ///
+    /// A restart that the plugin asks for less than a second after one is done when the second is
+    /// over, which by a clock that runs faster than the sound falls anywhere. After `true`,
+    /// [`is_moving`](Self::is_moving) is `true` until the plugin plays again: wait as for any move.
+    /// It changes nothing for the spacing of the next restart, so a plugin that asks with each
+    /// activation has its next one kept again, and plays on as it is. Call this once, not until
+    /// it returns `false`.
+    ///
+    /// Returns `false` for a plugin that is loading or moving, that failed or ended, and for an
+    /// empty slot.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_slot::{Instance, PluginSlot};
+    ///
+    /// fn before_an_export<P: Instance>(slot: &mut PluginSlot<P>) -> bool {
+    ///     slot.start_kept_restart();
+    ///     !slot.is_moving()
+    /// }
+    /// ```
+    pub fn start_kept_restart(&mut self) -> bool {
+        if self.is_moving() {
+            return false;
+        }
+        // What the plugin has asked for by now, which starts a restart that is due.
+        self.go_on();
+        if let Life::Live(live) = &self.life
+            && live.is_restart_kept
+            && let Life::Live(live) = std::mem::replace(&mut self.life, Life::Empty)
+        {
+            self.life = Life::Moving {
+                old: Some(live),
+                step: Step::Answering(AfterAnswer::Reactivate(None)),
+                call: None,
+            };
+        }
+        let is_started = self.is_moving();
+        if is_started {
+            // The work of it is done at the next poll.
+            self.waker.wake_by_ref();
+        }
+        is_started
+    }
+
     /// A move that could have ended does so before a call, so that only one that still runs
     /// refuses it. An instance that plays is not looked at: it could begin a restart of its own
     /// just now, and refuse the call that `wait_while_moving` was for.

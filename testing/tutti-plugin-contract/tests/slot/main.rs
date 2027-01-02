@@ -1115,6 +1115,21 @@ fn main() {
     session_over_hostings!(restarts_asked_soon_after_one_are_done_once);
     session_over_hostings!(a_restart_asked_as_a_replacement_fails_is_done);
     session_over_hostings!(a_restart_asked_after_a_configure_is_done_at_once);
+    session_over_hostings!(a_kept_restart_is_started_when_asked);
+    // VST 3 in this process only: there the controller has asked as the call returns.
+    trial(
+        "vst3::a_restart_not_yet_looked_at_is_started",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Vst3);
+            let (notifiers, tick) = Notifiers::new();
+            std::thread::spawn(move || tick.expect("a tick").run());
+            let slot = PluginSlot::in_process(setup.clone(), &notifiers, test_host()).0;
+            let load = || in_process(&files, Format::Vst3, &test_host());
+            session::a_restart_not_yet_looked_at_is_started(slot, load, &setup);
+        }),
+    );
+    session_over_hostings!(a_restart_asked_by_a_started_one_is_kept);
     session_over_hostings!(a_save_during_a_move_is_answered_after_it);
     session_over_hostings!(names_are_there_with_the_plugin);
     session_over_hostings!(the_bypass_and_the_track_are_saved);
