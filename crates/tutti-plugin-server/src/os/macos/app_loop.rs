@@ -52,8 +52,8 @@ pub(crate) struct AppLoop {
     fired: OnceCell<&'static dyn Fired>,
     /// How often it called for a wake and for its timer, when last, and in how many seconds it was
     /// to call again, for [`describe`](AppLoop::describe).
-    woken: Cell<u64>,
-    timed: Cell<u64>,
+    wake_calls: Cell<u64>,
+    timer_calls: Cell<u64>,
     last_call: Cell<Option<Instant>>,
     next_call_in: Cell<f64>,
 }
@@ -74,8 +74,8 @@ impl AppLoop {
             timer: Cell::new(ptr::null_mut()),
             runs: Cell::new(0),
             fired: OnceCell::new(),
-            woken: Cell::new(0),
-            timed: Cell::new(0),
+            wake_calls: Cell::new(0),
+            timer_calls: Cell::new(0),
             last_call: Cell::new(None),
             next_call_in: Cell::new(NEVER),
         }));
@@ -182,8 +182,8 @@ impl AppLoop {
             "app loop: {} runs on the stack; called {} times for a wake and {} for the timer, last \
              {:?} ago; then asked to be called {}",
             self.runs.get(),
-            self.woken.get(),
-            self.timed.get(),
+            self.wake_calls.get(),
+            self.timer_calls.get(),
             self.last_call.get().map(|at| at.elapsed()),
             if next >= NEVER {
                 "on a wake alone".to_owned()
@@ -240,7 +240,7 @@ extern "C" fn ready(file: CFFileDescriptorRef, _: usize, info: *mut c_void) {
     let app_loop = unsafe { app_loop(info) };
     // The wake is taken and asked for again before the call, so that what is left meanwhile wakes again, and a call
     // from inside this one finds the descriptor quiet.
-    app_loop.woken.set(app_loop.woken.get() + 1);
+    app_loop.wake_calls.set(app_loop.wake_calls.get() + 1);
     app_loop.wakes.clear();
     // SAFETY: the descriptor whose callback this is.
     unsafe { CFFileDescriptorEnableCallBacks(file, kCFFileDescriptorReadCallBack) };
@@ -250,7 +250,7 @@ extern "C" fn ready(file: CFFileDescriptorRef, _: usize, info: *mut c_void) {
 extern "C" fn due(_: CFRunLoopTimerRef, info: *mut c_void) {
     // SAFETY: the context `start` made.
     let app_loop = unsafe { app_loop(info) };
-    app_loop.timed.set(app_loop.timed.get() + 1);
+    app_loop.timer_calls.set(app_loop.timer_calls.get() + 1);
     app_loop.call();
 }
 
