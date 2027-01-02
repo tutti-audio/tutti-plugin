@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{Error, ErrorKind, Notice, ParamId};
-use tutti_units::Latency;
+use tutti_units::{Latency, Losses};
 
 use crate::SavedSlot;
 
@@ -104,6 +104,13 @@ pub enum SlotEvent {
     /// none coming: [`is_empty`](crate::PluginSlot::is_empty). Otherwise one plays or is on its
     /// way.
     Ended(Error),
+    /// So many events did not fit and were dropped, because they were not taken: gestures and
+    /// groups of edits, requests to clear a parameter, answers' events and ends. Take a gesture
+    /// you saw begin as ended. An answer is still there for [`try_wait`](crate::PluginSlot::try_wait).
+    ///
+    /// Events that say the same are merged while you have not taken them, so this takes
+    /// thousands of them.
+    Lost(Losses),
 }
 
 /// What a call answered.

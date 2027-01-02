@@ -1137,3 +1137,195 @@ pub(crate) fn a_refused_block_is_followed_by_good_ones<P: Instance>(
     let heard = plays_at(&mut processor, layout);
     assert!(is_level(heard, 0.25), "the plugin plays {heard} dB");
 }
+
+/// A knob that no block has played is in what `save` gives, and the next instance has it.
+pub(crate) fn a_knob_no_block_has_played_is_saved<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    install(&mut slot, load());
+    knob(&slot, spec::id::GAIN, 0.125);
+    let call = slot.save().expect("asked");
+    let saved = slot.wait(call).expect("saved");
+
+    // The same in a slot that has nothing else of the first one.
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+    knob(&slot, spec::id::GAIN, 0.75);
+    slot.restore_under_knobs(&SavedSlot::default())
+        .expect("asked");
+    let call = slot.restore(&saved).expect("asked");
+    slot.wait(call).expect("restored");
+    install(&mut slot, load());
+    let mut processor = slot.processor();
+    for _ in 0..4 {
+        sound(&mut processor, &setup.layout);
+    }
+    go_on(&mut slot);
+    let call = slot.save().expect("asked");
+    let after = slot.wait(call).expect("saved");
+    let state = after.state.expect("a state");
+    let values = transcript::parse(&state.component)
+        .expect("the plugin's state")
+        .values;
+    assert_eq!(values[0], 0.125);
+}
+
+/// A value saved as waiting for a parameter the plugin does not have does not fail the install.
+pub(crate) fn a_waiting_value_of_no_parameter_does_not_fail_the_install<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let unknown = SavedSlot {
+        state: Some(level()),
+        params: vec![SavedParam {
+            id: id(999),
+            value: n(0.5),
+            is_newer: true,
+        }],
+        ..SavedSlot::default()
+    };
+    slot.restore_under_knobs(&unknown).expect("asked");
+    install(&mut slot, load());
+    let mut processor = slot.processor();
+    sound(&mut processor, &setup.layout);
+    assert!(!slot.is_empty());
+}
+
+/// A knob turned after the last save is what the next instance gets when the server ends.
+pub(crate) fn a_knob_turned_after_a_save_reaches_the_next_instance(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let layout = &setup.layout;
+    let first = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    let mut processor = levelled(&mut slot, &mut || in_server(&first, &files, format));
+    plays_at(&mut processor, layout);
+    let call = slot.save().expect("asked");
+    slot.wait(call).expect("saved");
+    knob(&slot, spec::id::GAIN, 0.125);
+    first.kill();
+    wait_for_the_end(&mut slot);
+    let second = server();
+    install(&mut slot, in_server(&second, &files, format));
+    go_on(&mut slot);
+    let heard = plays_at(&mut slot.processor(), layout);
+    assert!(is_level(heard, 0.125), "{heard}");
+}
+
+fn wait_for_the_end(slot: &mut PluginSlot<Served>) {
+    let start = Instant::now();
+    while !std::iter::from_fn(|| slot.try_next_event())
+        .any(|event| matches!(event, SlotEvent::Ended(_)))
+    {
+        assert!(start.elapsed() < LIMIT, "the end was not said");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A server that ends while a move or a restart runs leaves no call unanswered.
+pub(crate) fn every_call_is_answered_when_the_server_ends(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    for round in 0..3 {
+        let server = server();
+        let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+        install(&mut slot, in_server(&server, &files, format));
+        let mut processor = slot.processor();
+        sound(&mut processor, &setup.layout);
+        if round == 2 {
+            knob(&slot, SCRIPT, f64::from(spec::trigger::RESTART) / 255.0);
+            sound(&mut processor, &setup.layout);
+        }
+        // A save, then the move that the save has to come before.
+        let save = slot.save().expect("asked");
+        let mut larger = setup.clone();
+        larger.max_block = MaxBlock::new(Samples::new(2 * FRAMES)).expect("a block");
+        let configure = (round > 0).then(|| slot.configure(larger).expect("asked"));
+        let restore = slot.restore(&SavedSlot {
+            state: Some(level()),
+            ..SavedSlot::default()
+        });
+        server.kill();
+        // Each returns, with whatever it has to say.
+        let _ = slot.wait(save);
+        if let Some(configure) = configure {
+            let _ = slot.wait(configure);
+        }
+        if let Ok(restore) = restore {
+            let _ = slot.wait(restore);
+        }
+        wait_for_the_end(&mut slot);
+        assert!(!slot.is_moving(), "round {round}");
+    }
+}
+
+/// A server that does not run, as one a debugger holds, holds up no save, no knob and no drop of
+/// the slot.
+#[cfg(target_os = "linux")]
+pub(crate) fn a_stopped_server_holds_nobody_up(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    // A name of its own, to find this server's process by.
+    let directory = tempfile::tempdir().expect("a directory");
+    let link = directory.path().join("stopped-server");
+    std::os::unix::fs::symlink(server_path(), &link).expect("a link");
+    let server = Server::spawn(link.clone(), Timeouts::new().with_spawn(LIMIT))
+        .wait()
+        .expect("the server starts");
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    install(&mut slot, in_server(&server, &files, format));
+    let mut processor = slot.processor();
+    sound(&mut processor, &setup.layout);
+
+    let process = std::fs::read_dir("/proc")
+        .expect("the processes")
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .find(|process| {
+            std::fs::read(format!("/proc/{process}/cmdline"))
+                .is_ok_and(|line| line.starts_with(link.as_os_str().as_encoded_bytes()))
+        })
+        .expect("the server's process");
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("kill")
+            .args([name, &process])
+            .status();
+        assert!(sent.expect("kill runs").success());
+    };
+    signal("-STOP");
+    let start = Instant::now();
+    let save = slot.save().expect("asked");
+    knob(&slot, spec::id::GAIN, 0.25);
+    let _ = slot.try_next_event();
+    drop(save);
+    drop(slot);
+    let took = start.elapsed();
+    signal("-CONT");
+    server.kill();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+/// A slot whose events are not taken keeps one of each that says the same.
+pub(crate) fn events_that_are_not_taken_are_merged<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    install(&mut slot, load());
+    for round in 0..12 {
+        let mut other = setup.clone();
+        other.max_block = MaxBlock::new(Samples::new(FRAMES * (1 + round % 2))).expect("a block");
+        let call = slot.configure(other).expect("asked");
+        slot.wait(call).expect("configured");
+    }
+    let said: Vec<_> = std::iter::from_fn(|| slot.try_next_event()).collect();
+    let count = |is: fn(&SlotEvent) -> bool| said.iter().filter(|event| is(event)).count();
+    assert_eq!(
+        count(|e| matches!(e, SlotEvent::Started { .. })),
+        1,
+        "{said:?}"
+    );
+    assert_eq!(count(|e| matches!(e, SlotEvent::ValuesRead)), 1, "{said:?}");
+}

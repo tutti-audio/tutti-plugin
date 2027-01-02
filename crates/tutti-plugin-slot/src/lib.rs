@@ -21,6 +21,7 @@ mod fade;
 mod handover;
 mod hosting;
 mod knobs;
+mod queue;
 mod processor;
 mod saved;
 mod slot;

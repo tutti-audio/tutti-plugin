@@ -1042,6 +1042,24 @@ fn main() {
             Box::new(move || ara::a_bound_plugin_stays_in_its_slot_in_a_server(format)),
         );
     }
+    over_hostings!(a_knob_no_block_has_played_is_saved);
+    over_hostings!(a_waiting_value_of_no_parameter_does_not_fail_the_install);
+    over_hostings!(events_that_are_not_taken_are_merged);
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::server::a_knob_turned_after_a_save_reaches_the_next_instance"),
+            Box::new(move || turns::a_knob_turned_after_a_save_reaches_the_next_instance(format)),
+        );
+        trial(
+            &format!("{format}::server::every_call_is_answered_when_the_server_ends"),
+            Box::new(move || turns::every_call_is_answered_when_the_server_ends(format)),
+        );
+        #[cfg(target_os = "linux")]
+        trial(
+            &format!("{format}::server::a_stopped_server_holds_nobody_up"),
+            Box::new(move || turns::a_stopped_server_holds_nobody_up(format)),
+        );
+    }
     over_hostings!(a_knob_turned_while_a_block_runs_wins);
     over_hostings!(a_later_turn_wins_over_a_set_not_yet_answered);
     over_hostings!(an_app_that_turns_a_knob_without_pause_reaches_the_plugin);

@@ -22,6 +22,7 @@ use crate::fade::Joint;
 use crate::handover::{Handover, PlayingProcessor, ProcessorPlace};
 use crate::hosting::{Activated, Deactivation};
 use crate::knobs::{Knobs, Moment, SlotParams};
+use crate::queue::EventQueue;
 use crate::saved::{SavedParam, SavedSlot};
 use crate::{Instance, SlotProcessor};
 
@@ -238,7 +239,7 @@ pub struct PluginSlot<P: Instance, F: Float = f32> {
     life: Life<P, F>,
     setup: Setup,
     settings: Settings,
-    pub(crate) events: VecDeque<SlotEvent>,
+    pub(crate) events: EventQueue,
     params: SlotParams,
     knobs: Arc<Mutex<Knobs>>,
     last: KeptState,
@@ -322,7 +323,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             life: Life::Empty,
             setup,
             settings: Settings::default(),
-            events: VecDeque::new(),
+            events: EventQueue::default(),
             params,
             knobs: Arc::new(Mutex::new(knobs)),
             last,
@@ -1007,7 +1008,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     fn give_knobs(
         knobs: &mut Knobs,
         control: &mut P::Control,
-        events: &mut VecDeque<SlotEvent>,
+        events: &mut EventQueue,
         slot: &Handover<P::Processor<F>>,
     ) {
         // Looked at first: who sees no value on its way also sees one that was dropped.
