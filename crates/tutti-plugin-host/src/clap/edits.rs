@@ -78,7 +78,6 @@ pub(crate) fn channel(slots: usize) -> (Taker, Recorder) {
         changed: Vec::with_capacity(slots),
         listed: vec![false; slots].into_boxed_slice(),
         ends,
-        seen: 0,
     };
     (taker, recorder)
 }
@@ -96,7 +95,6 @@ pub(crate) struct Recorder {
     /// The gestures the main thread ended, which stay open in the records until the plugin ends
     /// them or begins others.
     ends: Arc<GestureEnds>,
-    seen: u32,
 }
 
 impl Recorder {
@@ -119,8 +117,15 @@ impl Recorder {
         true
     }
 
+    /// Whether the plugin has a gesture open on the parameter in `slot`, also one the main thread
+    /// ended: the values it writes in it are its user's still.
+    pub(crate) fn takes_values(&self, slot: usize) -> bool {
+        self.records[slot].open
+    }
+
     /// A gesture ends; `false` when none is open.
-    /// True also for a gesture the main thread ended, whose end by the plugin is in order.
+    ///
+    /// `true` also for a gesture the main thread ended, whose end by the plugin is in order.
     pub(crate) fn end(&mut self, slot: usize) -> bool {
         if !self.records[slot].open {
             return false;
@@ -138,20 +143,12 @@ impl Recorder {
         }
     }
 
-    /// Each slot a gesture began or ended on since the last call, with whether one is open now.
-    /// After the main thread ended gestures, every parameter with one is told again, as it is
-    /// now: a plugin server's client forgets them all when its editor closes.
-    pub(crate) fn take_changed(&mut self, mut tell: impl FnMut(usize, bool)) {
-        if self.ends.changed(&mut self.seen) {
-            for slot in 0..self.records.len() {
-                if self.records[slot].open {
-                    self.note(slot);
-                }
-            }
-        }
+    /// Each slot a gesture began or ended on since the last call, with the number of its latest
+    /// gesture and whether that is open.
+    pub(crate) fn take_changed(&mut self, mut tell: impl FnMut(usize, u32, bool)) {
         while let Some(slot) = self.changed.pop() {
             self.listed[slot] = false;
-            tell(slot, self.open(slot));
+            tell(slot, self.records[slot].begins, self.open(slot));
         }
     }
 
@@ -190,23 +187,33 @@ impl Drop for Taker {
 }
 
 impl Taker {
-    /// Ends the gesture last read of each of `slots`, if one was open. Take first, so that what
-    /// was read is what the plugin said up to now.
-    pub(crate) fn end(&mut self, slots: impl Iterator<Item = usize>) {
+    /// Ends the gesture last read of each of `slots`, if one was open, and tells `ended` its slot
+    /// and number. Take first, so that what was read is what the plugin said up to now.
+    pub(crate) fn end(
+        &mut self,
+        slots: impl Iterator<Item = usize>,
+        mut ended: impl FnMut(usize, u32),
+    ) {
         for slot in slots {
-            if self.read[slot].open {
-                self.ends.end(slot, self.read[slot].begins);
+            let read = &mut self.read[slot];
+            if read.open {
+                self.ends.end(slot, read.begins);
+                // The app is told its end by the caller, so what begins from here on is read
+                // against a shut one.
+                read.open = false;
+                ended(slot, read.begins);
             }
         }
-        self.ends.publish();
     }
 
     /// The edits since the last call, in slot order. `id` names a slot's parameter.
     pub(crate) fn take(&mut self, id: impl Fn(usize) -> ParamId) -> Edits {
         let mut notices = Vec::new();
-        let read = &mut self.read;
+        let (read, ends) = (&mut self.read, &self.ends);
         self.reader.drain(|slot, raw, _| {
-            let after = Record::decode(raw);
+            let mut after = Record::decode(raw);
+            // The plugin still has a gesture open that the app was told the end of.
+            after.open &= !ends.is_ended(slot, after.begins);
             let id = id(slot);
             notices.extend(Record::since(read[slot], after).map(|kind| Notice::Edit { id, kind }));
             read[slot] = after;
@@ -221,6 +228,7 @@ impl Taker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::open_gestures::OpenGestures;
 
     fn record(begins: u32, values: u32, open: bool, value: f64) -> Record {
         Record {
@@ -257,6 +265,75 @@ mod tests {
         assert_eq!(since(open, record(2, 2, true, 0.5)), [End, Begin, v]);
         assert_eq!(since(open, record(2, 1, true, 0.25)), [End, Begin]);
         assert_eq!(since(open, open), []);
+    }
+
+    /// A whole gesture made right after the editor's end ended one, before the next take.
+    #[test]
+    fn a_gesture_after_an_ended_one_is_told_whole() {
+        use EditKind::{Begin, End};
+        let id = ParamId::new(1);
+        let (mut taker, mut recorder) = channel(1);
+        let mut gestures = OpenGestures::default();
+        let take = |taker: &mut Taker, gestures: &mut OpenGestures| {
+            let mut notices = taker.take(|_| id).notices;
+            gestures.follow(&mut notices);
+            notices
+        };
+        let edit = |kind| Notice::Edit { id, kind };
+        gestures.editor_opens();
+        assert!(recorder.begin(0));
+        assert_eq!(take(&mut taker, &mut gestures), [edit(Begin)]);
+        assert_eq!(gestures.end_editor(), [id]);
+        taker.end(std::iter::once(0), |_, _| {});
+
+        let value = Normalized::new(0.5).expect("a value");
+        assert!(recorder.begin(0));
+        recorder.value(0, value);
+        assert!(recorder.end(0));
+        assert_eq!(
+            take(&mut taker, &mut gestures),
+            [edit(Begin), edit(EditKind::Value(value)), edit(End)]
+        );
+    }
+
+    /// The plugin goes on writing in a gesture the main thread ended.
+    #[test]
+    fn a_value_of_an_ended_gesture_is_an_edit_still() {
+        let id = ParamId::new(1);
+        let (mut taker, mut recorder) = channel(1);
+        assert!(recorder.begin(0));
+        let _ = taker.take(|_| id);
+        taker.end(std::iter::once(0), |_, _| {});
+        assert!(!recorder.open(0));
+        assert!(recorder.takes_values(0));
+
+        let value = Normalized::new(0.25).expect("a value");
+        recorder.value(0, value);
+        let kind = EditKind::Value(value);
+        assert_eq!(taker.take(|_| id).notices, [Notice::Edit { id, kind }]);
+        assert!(recorder.end(0));
+        assert!(!recorder.takes_values(0));
+        assert_eq!(taker.take(|_| id).notices, []);
+    }
+
+    /// A take of a value in an ended gesture does not have that gesture open again, which would
+    /// hide the next one.
+    #[test]
+    fn a_value_of_an_ended_gesture_does_not_open_it_again() {
+        use EditKind::{Begin, End};
+        let id = ParamId::new(1);
+        let (mut taker, mut recorder) = channel(1);
+        assert!(recorder.begin(0));
+        let _ = taker.take(|_| id);
+        taker.end(std::iter::once(0), |_, _| {});
+        let value = Normalized::new(0.25).expect("a value");
+        recorder.value(0, value);
+        let _ = taker.take(|_| id);
+
+        assert!(recorder.begin(0));
+        assert!(recorder.end(0));
+        let edit = |kind| Notice::Edit { id, kind };
+        assert_eq!(taker.take(|_| id).notices, [edit(Begin), edit(End)]);
     }
 
     #[test]

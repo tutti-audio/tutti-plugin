@@ -75,6 +75,12 @@ pub(crate) trait ControllerBinding {
     /// Frees what counts a gesture as open on each of `ids`, whose editor has ended.
     fn end_gestures(&mut self, ids: &[ParamId]);
 
+    /// The gestures [`end_gestures`](Self::end_gestures) ended since the last call, each with its
+    /// number. Only a format whose gestures have numbers gives any.
+    fn take_ended_gestures(&mut self) -> Vec<(ParamId, u32)> {
+        Vec::new()
+    }
+
     /// Does what the main thread owes a value set in `slot`. An error means the value is not set.
     fn send(
         &mut self,
@@ -684,6 +690,13 @@ impl Controller {
 }
 
 impl Controller {
+    /// The gestures that an editor's end ended since the last call, by parameter and number, which
+    /// a plugin server tells its client.
+    #[doc(hidden)]
+    pub fn take_ended_gestures(&mut self) -> Vec<(ParamId, u32)> {
+        self.binding.take_ended_gestures()
+    }
+
     /// A plugin server is about to call into the plugin for its client: what the plugin says
     /// from here until [`end_call`](Self::end_call) is ordered after what the server has heard
     /// and what the plugin had as the call began, and before what the client asked for since.

@@ -29,8 +29,8 @@ use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
 /// Takes the gestures of an answer.
 fn gestures(get: &mut Get<'_>, into: &Gestures) -> Option<()> {
     for _ in 0..get.count()? {
-        let (id, open) = block::get_gesture(get)?;
-        into.set(id, open);
+        let (id, number, open) = block::get_gesture(get)?;
+        into.hear(id, number, open);
     }
     Some(())
 }

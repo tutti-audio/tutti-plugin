@@ -38,8 +38,8 @@ const VALUE: usize = 20;
 /// The record of a parameter change or a modulation: offset, id and value.
 const CHANGE: usize = 16;
 
-/// The record of a gesture: id and whether one is open.
-const GESTURE: usize = 5;
+/// The record of a gesture: id, number and whether one is open.
+const GESTURE: usize = 9;
 
 /// What an activation fixes of its blocks: both sides make it from the same [`Setup`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,15 +154,17 @@ pub fn get_modulation(get: &mut Get<'_>) -> Option<Timed<ParamModulation>> {
     Some(Timed::new(offset, ParamModulation { id, amount }))
 }
 
-/// Writes whether a gesture is open on `id`.
-pub fn put_gesture(put: &mut Put<'_>, id: ParamId, open: bool) {
+/// Writes the number of the latest gesture on `id` among its, and whether that is open.
+pub fn put_gesture(put: &mut Put<'_>, id: ParamId, number: u32, open: bool) {
     put.u32(id.get());
+    put.u32(number);
     put.u8(u8::from(open));
 }
 
-pub fn get_gesture(get: &mut Get<'_>) -> Option<(ParamId, bool)> {
+pub fn get_gesture(get: &mut Get<'_>) -> Option<(ParamId, u32, bool)> {
     let id = ParamId::new(get.u32()?);
-    Some((id, get.u8()? != 0))
+    let number = get.u32()?;
+    Some((id, number, get.u8()? != 0))
 }
 
 /// Writes a value set for a parameter, the act of `turn`.

@@ -28,12 +28,13 @@ impl NoticeTracker {
         }
     }
 
-    /// The plugin's editor has closed, which ended its gestures. A VST 3 plugin's and an Audio
-    /// Unit's ends are among the notices. A CLAP gesture is kept up by the answers to blocks,
-    /// and none may come for a while.
-    pub(crate) fn editor_closed(&self) {
-        if self.format == Format::Clap {
-            self.gestures.clear();
+    /// The end of the plugin's editor ended these CLAP gestures, by parameter and number. A CLAP
+    /// gesture is kept up by the answers to blocks, and none may come for a while; an answer on its
+    /// way may still say one of them open, and does not open it again. A VST 3 plugin's and an
+    /// Audio Unit's ends are among the notices.
+    pub(crate) fn editor_ended(&self, gestures: &[(ParamId, u32)]) {
+        for &(id, number) in gestures {
+            self.gestures.hear(id, number, false);
         }
     }
 

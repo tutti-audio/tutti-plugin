@@ -8,7 +8,8 @@
   comes later, is not told again. Before, the gesture stayed open, and an app that writes
   automation while one is went on writing. A gesture open before the editor opened is left. Every
   other one is ended, one from a hardware controller among them, as no format says where a gesture
-  comes from. The same goes for `tutti-plugin-client`.
+  comes from; the values the plugin gives in it afterwards are still told. The same goes for
+  `tutti-plugin-client`.
 - `Processor::in_gesture` is false once the controller is dropped.
 - An Audio Unit no longer gives a `Notice::Edit` that only repeats what you gave it: the echo of a
   value pushed to a block, which could undo a value set after it, and a late repeat of a value a

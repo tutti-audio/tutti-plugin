@@ -62,6 +62,8 @@ pub(crate) struct ClapControllerBinding {
     /// In slot order.
     params: Box<[ClapParam]>,
     edits: Taker,
+    /// The gestures ended here since a server last asked, by parameter and number.
+    ended: Vec<(ParamId, u32)>,
 }
 
 /// The audio thread's half of the values.
@@ -301,6 +303,7 @@ impl Table {
                 plugin,
                 params: self.0,
                 edits: taker,
+                ended: Vec::new(),
             },
             sender,
             audio,
@@ -404,10 +407,10 @@ impl ProcessorParams {
         self.receiver.put(slot, value, turn);
     }
 
-    pub(crate) fn take_gestures(&mut self, changed: &mut dyn FnMut(ParamId, bool)) {
+    pub(crate) fn take_gestures(&mut self, changed: &mut dyn FnMut(ParamId, u32, bool)) {
         let params = &self.params;
         self.edits
-            .take_changed(|slot, open| changed(params[slot].id, open));
+            .take_changed(|slot, number, open| changed(params[slot].id, number, open));
     }
 
     /// Every value set that the plugin has not taken, in id order.
@@ -471,6 +474,7 @@ impl ControllerBinding for ClapControllerBinding {
             plugin,
             params,
             edits,
+            ended,
         } = *self;
         match plugin.deactivate() {
             Ok(plugin) => Ok(Deactivated::new(crate::format::Loaded::Clap(plugin))),
@@ -481,6 +485,7 @@ impl ControllerBinding for ClapControllerBinding {
                         plugin,
                         params,
                         edits,
+                        ended,
                     }),
                     error_map::clap("deactivate: the plugin was not deactivated", error),
                 ))
@@ -493,6 +498,7 @@ impl ControllerBinding for ClapControllerBinding {
             plugin,
             params,
             edits,
+            ended,
         } = *self;
         match plugin.close() {
             Ok(closed) => Ok(crate::clap::closed_answer(closed)),
@@ -503,6 +509,7 @@ impl ControllerBinding for ClapControllerBinding {
                         plugin,
                         params,
                         edits,
+                        ended,
                     }),
                     error_map::clap("close: the plugin was not closed", error),
                 ))
@@ -604,11 +611,16 @@ impl ControllerBinding for ClapControllerBinding {
     }
 
     fn end_gestures(&mut self, ids: &[ParamId]) {
-        let params = &self.params;
+        let (params, ended) = (&self.params, &mut self.ended);
         self.edits.end(
             ids.iter()
                 .filter_map(|id| params.binary_search_by_key(id, |p| p.id).ok()),
+            |slot, number| ended.push((params[slot].id, number)),
         );
+    }
+
+    fn take_ended_gestures(&mut self) -> Vec<(ParamId, u32)> {
+        std::mem::take(&mut self.ended)
     }
 
     fn take_edits(&mut self) -> Edits {
