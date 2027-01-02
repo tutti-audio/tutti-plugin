@@ -573,15 +573,25 @@ fn an_editor_opens_again_while_blocks_render() {
     });
 }
 
-/// A state put back while the editor is hidden: the same view shows it.
+/// A state put back while the editor is hidden: the next open shows the same view of the unit's.
 fn an_editor_opens_after_a_state_is_restored_while_it_is_hidden() {
     application();
     let server = server();
     let mut loaded = load(&server.connector());
     let state = drive(&mut loaded.plugin.save(StatePurpose::Project)).expect("saves");
-    open_and_close(&mut loaded).expect("opens");
+    let open_once = |loaded: &mut Loaded| {
+        let (_window, view) = window(false);
+        let mut editor = loaded.plugin.editor().expect("an editor");
+        let size = drive(&mut editor.open_in(&*view, 1.0)).expect("opens");
+        shows_the_units_view(&view, size).expect("the unit's view");
+        let shown = the_units_view(&view);
+        drive(&mut editor.close()).expect("closes");
+        shown
+    };
+    let first = open_once(&mut loaded);
     drive(&mut loaded.plugin.restore(&state, StatePurpose::Project)).expect("restores");
-    open_and_close(&mut loaded).expect("opens again");
+    let second = open_once(&mut loaded);
+    assert_eq!(Retained::as_ptr(&first), Retained::as_ptr(&second));
 }
 
 /// The view kept from before the unit's process ended shows nothing: it is not opened again.
@@ -995,6 +1005,8 @@ fn with_a_killed_unit(while_playing: bool) {
         mut reports,
         ports,
     } = drive(&mut loading).expect("loads");
+    // Taken by the activation, for the unit that plays.
+    let mut idle = None;
     let hosts = units_process(&before);
     assert!(
         !hosts.is_empty(),
@@ -1023,6 +1035,7 @@ fn with_a_killed_unit(while_playing: bool) {
     } else {
         let mut editor = plugin.editor().expect("an editor");
         drive(&mut editor.open_in(&*view, 1.0)).expect("opens");
+        idle = Some(plugin);
     }
     let mut told = Vec::new();
     notices(&mut reports, &mut told);
@@ -1049,6 +1062,18 @@ fn with_a_killed_unit(while_playing: bool) {
         told.contains(&reload)
     });
     println!("told after {:?}", killed.elapsed());
+    // As soon as it is told, and so before the system's own notice when a block said it.
+    let (_other, again) = window(false);
+    let mut halves = halves.into_inner();
+    let mut editor = match &mut halves {
+        Some((controller, _)) => controller.editor(),
+        None => idle.as_mut().expect("the plugin").editor(),
+    }
+    .expect("an editor");
+    let error = drive(&mut editor.open_in(&*again, 1.0)).expect_err("its process ended");
+    assert_eq!(error.kind(), ErrorKind::Gone);
+    assert_eq!(again.subviews().count(), 0);
+    open_and_close(&mut load(&server.connector())).expect("a reload opens");
     // A block that fails says it at once; with none, the system does, some ten seconds after.
     if while_playing {
         assert!(

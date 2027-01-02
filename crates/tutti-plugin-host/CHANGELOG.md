@@ -10,8 +10,8 @@
   time it comes, as a plugin may give its view its size later.
 - Behaviour change: closing the editor of an Audio Unit in another process hides it. The plugin's
   editor lives as long as the plugin, keeps its size, and goes on while hidden; the next open shows
-  it again, and asks the system for no view. Once the plugin's process has ended, an open fails with
-  `ErrorKind::Gone`.
+  it again, and asks the system for no view. Once the system, or a failed block, has said that the
+  plugin's process ended, an open fails with `ErrorKind::Gone`.
 - With the server inside your app, an Audio Unit's editor opens inside a view of yours:
   `tutti-plugin-client`'s `Editor::open_in` takes an AppKit view there. Breaking, in
   `tutti-plugin-client`: `Editor::can_open_in` takes `&self`, since the answer depends on the

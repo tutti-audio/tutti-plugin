@@ -383,7 +383,7 @@ impl<'a> Editor<'a> {
     ///
     /// For an Audio Unit in a process other than the server's, this hides the editor: the plugin's
     /// own lives as long as the plugin, and the next open shows it again, as large as it was. Hidden,
-    /// it goes on: you are still told what it changes, and it costs the processor what it did.
+    /// it goes on: you are still told what it changes.
     ///
     /// A gesture the editor left open ends with it, whoever closes it: you get a
     /// [`Notice::Edit`](crate::Notice::Edit) with [`EditKind::End`](crate::EditKind::End) for it.
