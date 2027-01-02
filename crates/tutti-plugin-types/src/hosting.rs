@@ -246,7 +246,7 @@ pub fn never_block() -> NeverBlock {
     NeverBlock(PhantomData)
 }
 
-/// Whether the calling thread may block in a wait: `false` while a [`NeverBlock`] of it lives, as
+/// Whether the calling thread can block in a wait: `false` while a [`NeverBlock`] of it lives, as
 /// on the main thread of an app with a plugin server in it. For a type of your own that waits by
 /// other means than a [`Reply`], so that it can refuse there too.
 ///
@@ -258,16 +258,16 @@ pub fn never_block() -> NeverBlock {
 /// ```
 /// use tutti_plugin_types::hosting;
 ///
-/// assert!(hosting::may_block());
+/// assert!(hosting::can_block());
 /// let never = hosting::never_block();
-/// assert!(!hosting::may_block());
-/// // It is the thread's own: another may block.
-/// assert!(std::thread::spawn(hosting::may_block).join().expect("asked"));
+/// assert!(!hosting::can_block());
+/// // It is the thread's own: another can block.
+/// assert!(std::thread::spawn(hosting::can_block).join().expect("asked"));
 /// drop(never);
-/// assert!(hosting::may_block());
+/// assert!(hosting::can_block());
 /// ```
 #[must_use]
-pub fn may_block() -> bool {
+pub fn can_block() -> bool {
     !reply::never_blocks()
 }
 

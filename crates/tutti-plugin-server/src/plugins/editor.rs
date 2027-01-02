@@ -783,7 +783,11 @@ impl Plugins {
                 false
             }
             Notice::EditorRequested => {
-                if let Some(window) = self.window(id) {
+                // Not one whose window the app has just closed, which has yet to be attended to.
+                if let Some(window) = self.window(id)
+                    && !window.is_closing()
+                    && !self.editors_to_close.contains(&id)
+                {
                     window.show();
                 }
                 true

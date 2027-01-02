@@ -11,16 +11,17 @@ use std::time::{Duration, Instant};
 
 use libtest_mimic::Trial;
 use objc2::rc::{Retained, Weak, autoreleasepool};
-use objc2::runtime::AnyObject;
-use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{ClassType as _, DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType,
-    NSFloatingWindowLevel, NSNormalWindowLevel, NSPanel, NSView, NSViewFrameDidChangeNotification,
-    NSWindow, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSAutoresizingMaskOptions,
+    NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSFloatingWindowLevel, NSMenu,
+    NSNormalWindowLevel, NSPanel, NSView, NSViewFrameDidChangeNotification, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize,
-    NSString,
+    MainThreadMarker, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint,
+    NSRect, NSSize, NSString,
 };
 use tutti_plugin_client::raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
@@ -324,87 +325,312 @@ fn turn_until_no_window() {
     turn_until("the window is gone", || panels().is_empty());
 }
 
+/// The app's activation policy for one trial, put back as the trial ends, also by a panic.
+struct Policy(Retained<NSApplication>, NSApplicationActivationPolicy);
+
+impl Policy {
+    fn set(policy: NSApplicationActivationPolicy) -> Policy {
+        let app = NSApplication::sharedApplication(marker());
+        let before = app.activationPolicy();
+        app.setActivationPolicy(policy);
+        Policy(app, before)
+    }
+}
+
+impl Drop for Policy {
+    fn drop(&mut self) {
+        self.0.setActivationPolicy(self.1);
+    }
+}
+
+/// Asks for the app to be in front, which a system may not grant; whether it is.
+fn activate(app: &NSApplication) -> bool {
+    // `activate` is macOS 14's; this works there and before it.
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
+    turn_for(Duration::from_secs(2));
+    app.isActive()
+}
+
+/// A panel of the server's, held by nothing of the trial's.
+fn weak_panel(loaded: &mut Loaded) -> Weak<NSPanel> {
+    autoreleasepool(|_| Weak::from_retained(&open_window(loaded)))
+}
+
+/// Fails unless the panel is off the screen now and freed once the loop has turned.
+fn turn_until_freed(panel: &Weak<NSPanel>) {
+    autoreleasepool(|_| {
+        assert!(panel.load().is_none_or(|panel| !panel.isVisible()));
+    });
+    turn_until("the panel is freed", || {
+        autoreleasepool(|_| panel.load().is_none())
+    });
+}
+
+/// How often the app has been told that the editor closed, once nothing more has come.
+fn times_told_closed(loaded: &mut Loaded, told: &mut Vec<Notice>) -> usize {
+    turn_for(Duration::from_secs(1));
+    notices(&mut loaded.reports, told);
+    told.iter().filter(|n| **n == Notice::EditorClosed).count()
+}
+
 fn an_editor_opens_in_a_window_of_the_apps_process_and_closes() {
     application();
     let app = NSApplication::sharedApplication(marker());
     let (policy, main) = (app.activationPolicy(), app.mainWindow());
     let server = server();
     let mut loaded = load(&server.connector());
-    let panel = open_window(&mut loaded);
-    let unit = in_panel(&panel);
-    let own = unit.frame().size;
-    assert!(
-        own.width > 1.0 && own.height > 1.0,
-        "an empty view: {own:?}"
-    );
-    assert!(unit.subviews().count() > 0, "nothing in the unit's view");
-    let size = drive(&mut loaded.plugin.editor().expect("an editor").size()).expect("a size");
-    let content = panel.contentView().expect("a content view").frame().size;
-    assert_eq!(
-        (content.width, content.height),
-        (f64::from(size.width), f64::from(size.height))
-    );
-    // What is the app's is left as it was.
-    assert!(!panel.canBecomeMainWindow());
-    assert_eq!(app.activationPolicy(), policy);
-    assert_eq!(app.mainWindow(), main);
-    // A program with no Dock icon has an ordinary window.
-    assert!(policy != NSApplicationActivationPolicy::Regular);
-    assert_eq!(panel.level(), NSNormalWindowLevel);
-    assert!(!panel.hidesOnDeactivate());
+    let weak = autoreleasepool(|_| {
+        let panel = open_window(&mut loaded);
+        let unit = in_panel(&panel);
+        let own = unit.frame().size;
+        assert!(
+            own.width > 1.0 && own.height > 1.0,
+            "an empty view: {own:?}"
+        );
+        assert!(unit.subviews().count() > 0, "nothing in the unit's view");
+        let size = drive(&mut loaded.plugin.editor().expect("an editor").size()).expect("a size");
+        let size = (f64::from(size.width), f64::from(size.height));
+        let content = panel.contentView().expect("a content view").frame().size;
+        assert_eq!((content.width, content.height), size);
+        assert_eq!((own.width, own.height), size, "the unit's view");
+        // What is the app's is left as it was.
+        assert!(!panel.canBecomeMainWindow());
+        assert_eq!(app.activationPolicy(), policy);
+        assert_eq!(app.mainWindow(), main);
+        // A program with no Dock icon has an ordinary window.
+        assert!(policy != NSApplicationActivationPolicy::Regular);
+        assert_eq!(panel.level(), NSNormalWindowLevel);
+        assert!(!panel.hidesOnDeactivate());
+        Weak::from_retained(&panel)
+    });
     close(&mut loaded);
     assert!(panels().is_empty());
+    turn_until_freed(&weak);
 }
 
 fn the_window_of_an_app_with_a_dock_icon_floats_over_its_own() {
-    application();
+    let _policy = Policy::set(NSApplicationActivationPolicy::Regular);
     let app = NSApplication::sharedApplication(marker());
-    let policy = app.activationPolicy();
-    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     let server = server();
     let mut loaded = load(&server.connector());
     let panel = open_window(&mut loaded);
     assert_eq!(panel.level(), NSFloatingWindowLevel);
     assert!(panel.hidesOnDeactivate());
-    // Away while the app is not in front.
+    // Away while the app is not in front, and there once it is.
     println!("the app is active: {}", app.isActive());
     assert!(
         app.isActive() || !panel.isVisible(),
         "shown over another app"
     );
+    if activate(&app) {
+        assert!(panel.isVisible(), "not shown with the app in front");
+    } else {
+        println!("the system did not activate the app: its appearing was not tried");
+    }
     close(&mut loaded);
-    app.setActivationPolicy(policy);
+}
+
+fn a_closing_window_gives_the_keyboard_to_the_one_that_had_it_last() {
+    let _policy = Policy::set(NSApplicationActivationPolicy::Regular);
+    let app = NSApplication::sharedApplication(marker());
+    let server = server();
+    let mut loaded = load(&server.connector());
+    if !activate(&app) {
+        println!("the system did not activate the app: the keyboard was not tried");
+        return;
+    }
+    let (first, _) = window(false);
+    let (second, _) = window(false);
+    first.makeKeyAndOrderFront(None);
+    turn_for(Duration::from_millis(300));
+    second.makeKeyAndOrderFront(None);
+    turn_for(Duration::from_millis(300));
+    let panel = open_window(&mut loaded);
+    turn_for(Duration::from_millis(300));
+    assert!(panel.isKeyWindow(), "the panel has not the keyboard");
+    close(&mut loaded);
+    turn_for(Duration::from_millis(300));
+    assert!(second.isKeyWindow(), "the keyboard went elsewhere");
+    first.close();
+    second.close();
 }
 
 fn a_window_the_user_closes_is_told_once() {
     application();
     let server = server();
     let mut loaded = load(&server.connector());
-    let panel = open_window(&mut loaded);
     let mut told = Vec::new();
-    notices(&mut loaded.reports, &mut told);
-    told.clear();
-    panel.performClose(None);
-    turn_until("the app is told", || {
+    // As the user does, and then as the app may, with `NSWindow`'s `close`, which asks nobody.
+    for by_the_user in [true, false] {
+        let weak = weak_panel(&mut loaded);
         notices(&mut loaded.reports, &mut told);
-        told.contains(&Notice::EditorClosed)
-    });
-    turn_until_no_window();
-    // It opens again, and closing it as the app may, unasked, is told too.
+        told.clear();
+        autoreleasepool(|_| {
+            let panel = weak.load().expect("open");
+            if by_the_user {
+                panel.performClose(None);
+            } else {
+                panel.close();
+            }
+        });
+        turn_until("the app is told", || {
+            notices(&mut loaded.reports, &mut told);
+            told.contains(&Notice::EditorClosed)
+        });
+        turn_until_no_window();
+        assert_eq!(times_told_closed(&mut loaded, &mut told), 1, "{told:?}");
+        turn_until_freed(&weak);
+    }
+}
+
+fn escape_does_not_close_the_window() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
     let panel = open_window(&mut loaded);
-    notices(&mut loaded.reports, &mut told);
-    assert_eq!(
-        told.iter().filter(|n| **n == Notice::EditorClosed).count(),
-        1,
-        "{told:?}"
-    );
-    told.clear();
-    panel.close();
-    turn_until("the app is told again", || {
-        notices(&mut loaded.reports, &mut told);
-        told.contains(&Notice::EditorClosed)
-    });
-    turn_until_no_window();
+    let escape = NSString::from_str("\u{1b}");
+    // SAFETY: the class's constructor, with its argument types; no context is needed.
+    let event: Option<Retained<NSEvent>> = unsafe {
+        msg_send![
+            NSEvent::class(),
+            keyEventWithType: NSEventType::KeyDown,
+            location: NSPoint::ZERO,
+            modifierFlags: NSEventModifierFlags::empty(),
+            timestamp: 0.0f64,
+            windowNumber: panel.windowNumber(),
+            context: None::<&AnyObject>,
+            characters: &*escape,
+            charactersIgnoringModifiers: &*escape,
+            isARepeat: false,
+            keyCode: 0x35u16
+        ]
+    };
+    panel.sendEvent(&event.expect("a key event"));
+    // What AppKit makes of the key in a panel.
+    // SAFETY: an action, with no sender.
+    let () = unsafe { msg_send![&*panel, cancelOperation: None::<&AnyObject>] };
+    turn_for(Duration::from_millis(500));
+    assert_eq!(panels().len(), 1, "closed by Escape");
+    close(&mut loaded);
+}
+
+/// An app that says no to ending with its last window, and counts how often it was asked.
+#[derive(Default)]
+struct Asked(Cell<u32>);
+
+define_class!(
+    // SAFETY: `NSObject` asks nothing of a subclass, and there is no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Asked]
+    struct Counting;
+
+    // SAFETY: the protocol of `NSObject`, which the superclass gives.
+    unsafe impl NSObjectProtocol for Counting {}
+
+    // SAFETY: the method has the protocol's signature.
+    unsafe impl NSApplicationDelegate for Counting {
+        #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
+        fn should_terminate(&self, _: &NSApplication) -> bool {
+            self.ivars().0.set(self.ivars().0.get() + 1);
+            false
+        }
+    }
+
+    impl Counting {
+        #[unsafe(method(stopRun:))]
+        fn stop_run(&self, _: Option<&AnyObject>) {
+            let app = NSApplication::sharedApplication(marker());
+            app.stop(None);
+            // `stop` is looked at after an event.
+            // SAFETY: the class's constructor, with its argument types; no context is needed.
+            let event: Option<Retained<NSEvent>> = unsafe {
+                msg_send![
+                    NSEvent::class(),
+                    otherEventWithType: NSEventType::ApplicationDefined,
+                    location: NSPoint::ZERO,
+                    modifierFlags: NSEventModifierFlags::empty(),
+                    timestamp: 0.0f64,
+                    windowNumber: 0isize,
+                    context: None::<&AnyObject>,
+                    subtype: 0i16,
+                    data1: 0isize,
+                    data2: 0isize
+                ]
+            };
+            app.postEvent_atStart(&event.expect("an event"), true);
+        }
+    }
+);
+
+/// Runs the application itself for a moment, which is where AppKit counts its windows.
+fn run_app(app: &NSApplication, delegate: &Counting) {
+    // SAFETY: a method of the delegate's, with no argument.
+    let () = unsafe {
+        msg_send![
+            delegate,
+            performSelector: sel!(stopRun:),
+            withObject: None::<&AnyObject>,
+            afterDelay: 0.5f64
+        ]
+    };
+    app.run();
+}
+
+fn a_window_is_not_counted_as_the_apps_last_one() {
+    let _policy = Policy::set(NSApplicationActivationPolicy::Accessory);
+    let app = NSApplication::sharedApplication(marker());
+    let delegate = Counting::alloc(marker()).set_ivars(Asked::default());
+    // SAFETY: `NSObject`'s initialiser.
+    let delegate: Retained<Counting> = unsafe { msg_send![super(delegate), init] };
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    let asked = || delegate.ivars().0.get();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    // The control: a plain window that closes as the last one is asked about.
+    let (control, _) = window(false);
+    control.orderFrontRegardless();
+    run_app(&app, &delegate);
+    control.close();
+    run_app(&app, &delegate);
+    let by_the_control = asked();
+    assert!(by_the_control > 0, "nothing was asked: this proves nothing");
+    // The panel as the only window of the app's.
+    autoreleasepool(|_| drop(open_window(&mut loaded)));
+    run_app(&app, &delegate);
+    close(&mut loaded);
+    run_app(&app, &delegate);
+    assert_eq!(asked(), by_the_control, "the panel was counted");
+    // And closed by the user.
+    let panel = open_window(&mut loaded);
+    run_app(&app, &delegate);
+    panel.performClose(None);
+    run_app(&app, &delegate);
+    assert_eq!(asked(), by_the_control, "the panel was counted");
+    app.setDelegate(None);
+}
+
+fn a_window_is_not_listed_in_the_windows_menu() {
+    let _policy = Policy::set(NSApplicationActivationPolicy::Accessory);
+    let app = NSApplication::sharedApplication(marker());
+    let menu = NSMenu::new(marker());
+    app.setWindowsMenu(Some(&menu));
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (control, _) = window(false);
+    control.setTitle(&NSString::from_str("the control"));
+    control.orderFrontRegardless();
+    turn_for(Duration::from_millis(300));
+    let before = menu.numberOfItems();
+    println!("the menu with a window of the app's: {before} items");
+    let panel = open_window(&mut loaded);
+    turn_for(Duration::from_millis(300));
+    assert_eq!(menu.numberOfItems(), before, "the panel is listed");
+    assert!(panel.isExcludedFromWindowsMenu());
+    close(&mut loaded);
+    control.close();
+    app.setWindowsMenu(None);
 }
 
 fn a_view_is_the_same_in_a_window_and_in_a_view_of_the_apps() {
@@ -429,9 +655,10 @@ fn a_window_goes_with_its_plugin_its_controller_and_the_server() {
     application();
     let first = server();
     let mut loaded = load(&first.connector());
-    open_window(&mut loaded);
+    let weak = weak_panel(&mut loaded);
     drop(loaded);
     turn_until_no_window();
+    turn_until_freed(&weak);
 
     let loaded = load(&first.connector());
     let ports = loaded.ports.clone();
@@ -443,17 +670,98 @@ fn a_window_goes_with_its_plugin_its_controller_and_the_server() {
         .expect("a block size"),
         tutti_plugin_client::Layout::default_for(&ports),
     );
-    let (mut controller, processor) =
-        drive(&mut loaded.plugin.activate::<f32>(setup)).expect("activates");
+    let plugin = loaded.plugin;
+    let (mut controller, processor) = drive(&mut plugin.activate::<f32>(setup)).expect("activates");
     drive(&mut controller.editor().expect("an editor").open_window(TITLE)).expect("opens");
     assert_eq!(panels().len(), 1);
     drop((controller, processor));
     turn_until_no_window();
 
     let mut loaded = load(&first.connector());
-    open_window(&mut loaded);
+    let weak = weak_panel(&mut loaded);
     drop(first);
     turn_until_no_window();
+    turn_until_freed(&weak);
+}
+
+/// An open still on its way leaves no window, whether it is closed or its plugin goes.
+fn an_open_of_a_window_on_its_way_is_called_off() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let mut editor = loaded.plugin.editor().expect("an editor");
+    let mut opening = editor.open_window(TITLE);
+    drive(&mut editor.close()).expect("closes");
+    let answer = drive(&mut opening);
+    println!("closed on its way: {answer:?}");
+    if let Err(error) = answer {
+        assert_eq!(error.kind(), ErrorKind::Gone);
+    }
+    turn_for(Duration::from_secs(2));
+    assert!(panels().is_empty(), "a window of a closed open");
+
+    let mut opening = loaded
+        .plugin
+        .editor()
+        .expect("an editor")
+        .open_window(TITLE);
+    drop(loaded);
+    println!("dropped on its way: {:?}", drive(&mut opening));
+    turn_for(Duration::from_secs(2));
+    assert!(panels().is_empty(), "a window of a dropped plugin");
+}
+
+fn a_unit_that_ends_while_its_window_opens_leaves_none() {
+    application();
+    let server = server();
+    let before = hosting_processes();
+    let mut loaded = load(&server.connector());
+    let hosts = units_process(&before);
+    assert!(
+        !hosts.is_empty(),
+        "no process of Apple's came to host the unit"
+    );
+    let mut opening = loaded
+        .plugin
+        .editor()
+        .expect("an editor")
+        .open_window(TITLE);
+    for id in hosts {
+        let said = said_by("kill", &["-9", &id.to_string()]);
+        println!("kill -9 {id}: {said}");
+    }
+    println!("ended while it opened: {:?}", drive(&mut opening));
+    let reload = Notice::Restart(RestartReasons::RELOAD);
+    let mut told = Vec::new();
+    turn_until("the app is told to load it again", || {
+        notices(&mut loaded.reports, &mut told);
+        told.contains(&reload)
+    });
+    turn_until_no_window();
+}
+
+/// Without an `NSApplication`, which the server does not make, both opens fail alike.
+fn an_editor_needs_the_apps_application() {
+    unsafe extern "C" {
+        #[link_name = "NSApp"]
+        static mut APPLICATION: *mut AnyObject;
+    }
+    // SAFETY: AppKit's global, read on the main thread.
+    let is_there = || !unsafe { (&raw const APPLICATION).read() }.is_null();
+    if is_there() {
+        println!("a trial before this one made the application: not tried");
+        return;
+    }
+    let server = server();
+    let mut loaded = load(&server.connector());
+    if is_there() {
+        println!("the load made the application: not tried");
+        return;
+    }
+    let mut editor = loaded.plugin.editor().expect("an editor");
+    let error = drive(&mut editor.open_window(TITLE)).expect_err("no application");
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    assert!(!is_there(), "the server made the application");
 }
 
 fn a_unit_that_ends_while_it_plays_closes_its_window() {
@@ -1445,6 +1753,13 @@ pub(super) fn trials() -> Vec<Trial> {
         an_editor_opens_in_a_window_of_the_apps_process_and_closes,
         the_window_of_an_app_with_a_dock_icon_floats_over_its_own,
         a_window_the_user_closes_is_told_once,
+        a_closing_window_gives_the_keyboard_to_the_one_that_had_it_last,
+        escape_does_not_close_the_window,
+        a_window_is_not_counted_as_the_apps_last_one,
+        a_window_is_not_listed_in_the_windows_menu,
+        an_open_of_a_window_on_its_way_is_called_off,
+        a_unit_that_ends_while_its_window_opens_leaves_none,
+        an_editor_needs_the_apps_application,
         a_view_is_the_same_in_a_window_and_in_a_view_of_the_apps,
         a_window_goes_with_its_plugin_its_controller_and_the_server,
         a_unit_that_ends_while_it_plays_closes_its_window,

@@ -33,7 +33,7 @@ use tutti_plugin_client::Progress;
 use tutti_plugin_host::EditorSize;
 use tutti_plugin_types::{Error, ErrorKind};
 
-use crate::os::macos::window::{Window, Windows, next_id};
+use crate::os::macos::window::{Window, Windows, application_there_is, next_id};
 use crate::os::unix::Waker;
 use crate::os::{Event, WindowId};
 
@@ -172,9 +172,10 @@ impl Views {
 
     /// Makes a panel of the app's for an editor, hidden.
     pub(crate) fn create_window(&mut self, title: &str) -> Result<Window, Error> {
+        require_application()?;
         Windows::of_app(Rc::clone(&self.happened))
             .create(title)
-            .map_err(|e| Error::new(ErrorKind::Refused, format!("open: {e}")))
+            .map_err(|e| Error::new(ErrorKind::Unsupported, format!("open: {e}")))
     }
 
     /// Takes the view kept under `number` for this connection. A number is good once.
@@ -194,6 +195,7 @@ impl Views {
 
     /// Puts a container into `view`, at its top left, for an editor to go into.
     pub(crate) fn create_inside(&mut self, view: KeptView) -> Result<ContainerView, Error> {
+        require_application()?;
         let parent = view.0;
         // It may have left its window since it was kept.
         if parent.window().is_none() {
@@ -238,6 +240,19 @@ impl Views {
     pub(crate) fn poll(&mut self) -> Option<(WindowId, Event)> {
         self.happened.events.borrow_mut().pop_front()
     }
+}
+
+/// Fails while the app has not made its `NSApplication`: the server makes none, and an editor of
+/// a unit in another process cannot be shown without one.
+fn require_application() -> Result<(), Error> {
+    if MainThreadMarker::new()
+        .and_then(application_there_is)
+        .is_some()
+    {
+        return Ok(());
+    }
+    let what = "open: your program has no NSApplication yet";
+    Err(Error::new(ErrorKind::Unsupported, what))
 }
 
 /// The frame of that size at the top left of `view`.

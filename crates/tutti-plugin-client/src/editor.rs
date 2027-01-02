@@ -97,21 +97,24 @@ use tutti_plugin_wire::{Ask, Parent};
 /// front. The window of a command-line program or of a menu bar app is an ordinary one, shown at
 /// once.
 ///
+/// Your app is the process that started the server. With a server started through another program
+/// that stays running, such as a shell script that does not `exec`, the window is an ordinary one.
+///
 /// With the server inside your app the window is a panel of your app's, with the same title, size
 /// and position, above your app's windows and hidden with them in the same way. It differs in what
 /// is yours:
 ///
 /// - Nothing is activated and no activation policy, menu or window of yours is changed. The policy
-///   your app has as the window opens decides whether it floats.
+///   your app has each time the window is shown decides whether it floats.
 /// - It is never your main window, so your menus go on acting on yours, and it is not counted as
 ///   your last one: `applicationShouldTerminateAfterLastWindowClosed` is not asked as it closes,
 ///   and it does not keep your app open.
 /// - It takes the keyboard as it opens, when your app is active, and gives it back to the window of
 ///   yours that had it as it closes.
-/// - The plugin's own windows are not moved.
-///
-/// Your app is the process that started the server. With a server started through another program
-/// that stays running, such as a shell script that does not `exec`, the window is an ordinary one.
+/// - It is hidden as soon as your app is not in front, also when the unit's own process comes to
+///   the front, where the window of a spawned server stays.
+/// - The plugin's own windows are not moved, so a dialog of the plugin's may sit behind the
+///   window.
 ///
 /// # Inside your window
 ///
@@ -209,7 +212,8 @@ impl<'a> Editor<'a> {
     ///
     /// - [`ErrorKind::InvalidInput`]: the editor is already open.
     /// - [`ErrorKind::Unsupported`]: the plugin has no window for this platform, or there is no
-    ///   display, as on a server without a screen. The plugin can still play audio.
+    ///   display, as on a server without a screen. The plugin can still play audio. With the
+    ///   server inside your app, also when your program has no `NSApplication` yet.
     /// - [`ErrorKind::Refused`]: the plugin could not open its editor. A plugin can also fail with
     ///   another kind.
     /// - [`ErrorKind::TimedOut`]: the plugin did not make its editor within 30 seconds, which an

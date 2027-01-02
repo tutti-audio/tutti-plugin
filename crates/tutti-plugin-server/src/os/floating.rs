@@ -98,9 +98,48 @@ pub(crate) fn place(
     }
 }
 
+/// Which window of the app's a panel of the server inside it takes to have had the keyboard,
+/// `before` being the one so far, as `resigned` gives it up: `is_the_panel` for the panel's own.
+#[cfg_attr(
+    not(feature = "in-app"),
+    allow(dead_code, reason = "the server inside the app's alone")
+)]
+pub(crate) fn had_keyboard<W>(before: Option<W>, resigned: W, is_the_panel: bool) -> Option<W> {
+    if is_the_panel { before } else { Some(resigned) }
+}
+
+/// Which window gets the keyboard as a panel closes: the one that had it before, if the panel has
+/// it now and that one can take it.
+#[cfg_attr(
+    not(feature = "in-app"),
+    allow(dead_code, reason = "the server inside the app's alone")
+)]
+pub(crate) fn next_key<W>(
+    panel_has_it: bool,
+    had: Option<W>,
+    can_take: impl FnOnce(&W) -> bool,
+) -> Option<W> {
+    had.filter(|window| panel_has_it && can_take(window))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Lowering, Place, Process, SeenRegular, lower, place};
+    use super::{Lowering, Place, Process, SeenRegular, had_keyboard, lower, next_key, place};
+
+    /// The keyboard goes to `a`, to `b`, to the panel, and back to `b`.
+    #[test]
+    fn a_closing_panel_gives_the_keyboard_to_the_window_that_had_it_last() {
+        let had = had_keyboard(None, 'a', false);
+        let had = had_keyboard(had, 'b', false);
+        assert_eq!(next_key(true, had, |_| true), Some('b'));
+        // The panel giving it up changes nothing.
+        let had = had_keyboard(had, 'p', true);
+        assert_eq!(had, Some('b'));
+        // A panel without the keyboard moves none, nor is it given to a window that is gone.
+        assert_eq!(next_key(false, had, |_| true), None);
+        assert_eq!(next_key(true, had, |_| false), None);
+        assert_eq!(next_key(true, None::<char>, |_| true), None);
+    }
 
     const APP: u32 = 100;
     const SERVER: u32 = 200;
