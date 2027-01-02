@@ -105,6 +105,20 @@
 //! - ARA is for version 2 units. One of version 3, or one the system runs in a process of its own,
 //!   has no ARA factory.
 //!
+//! An Audio Unit [in another process](crate::AudioUnitProcess::Separate):
+//!
+//! - The unit does not say that it did not take a state or a preset. One that names another unit is
+//!   refused here; one that names none, is damaged, or that the unit turns down for another reason,
+//!   is answered with success and changes nothing.
+//! - After a state a version 2 unit gives [`Notice::ParamsChanged`](crate::Notice::ParamsChanged)
+//!   and no edit of each parameter: read the values again.
+//! - A value you push to a block can come back to you as a [`Notice::Edit`](crate::Notice::Edit),
+//!   with no gesture around it.
+//! - The system may refuse to activate it with a short largest block, so it is activated with one
+//!   of 512 frames at least. Your blocks are still checked against your
+//!   [`Setup::max_block`](crate::Setup::max_block).
+//! - Its editor, and what a block does when its process hangs or ends, are not tested.
+//!
 //! # What the plugin is not offered
 //!
 //! The format's own plugin cannot add to what your app offers the plugin. A plugin does without

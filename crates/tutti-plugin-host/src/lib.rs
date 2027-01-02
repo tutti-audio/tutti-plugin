@@ -163,6 +163,7 @@ mod ara;
 mod ara;
 #[cfg(all(feature = "au", target_os = "macos"))]
 mod au;
+mod audio_unit_process;
 mod automation;
 mod bypass;
 #[cfg(feature = "clap")]
@@ -203,6 +204,7 @@ mod vst3;
 #[cfg(feature = "vst3")]
 pub mod vstpreset;
 
+pub use audio_unit_process::AudioUnitProcess;
 pub use controller::Controller;
 pub use editor::Editor;
 pub use keyboard_types;

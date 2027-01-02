@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ErrorKind::LoadedInProcess`: the system loaded an Audio Unit in your process, though a separate
+  one was asked for.
 - `PushErrorKind::NoPlugin`: no plugin takes what is pushed now, as in a gap of a plugin slot.
 - `Capacity::notes` is also the number of places a block keeps for Note Offs beyond
   `Capacity::events`.

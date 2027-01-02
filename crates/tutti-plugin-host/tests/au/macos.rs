@@ -1,9 +1,11 @@
-//! The host over the Audio Units that macOS has: a delay effect and a sampled synth, both of version 2.
+//! The host over the Audio Units that macOS has: a delay, a low-pass, a reverb and a sampled synth, all of version 2.
 
+use std::cell::Cell;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use objc2_foundation::{NSDate, NSRunLoop};
 use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_plugin_db::{Format, PluginId};
@@ -11,11 +13,12 @@ use tutti_plugin_host::raw_window_handle::{HandleError, HasWindowHandle, WindowH
 use tutti_plugin_host::tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_host::tutti_units::{Normalized, SampleRate, Samples, Velocity};
 use tutti_plugin_host::{
-    Controller, ErrorKind, MainThreadMarker, Output, Plugin, Process, Processor, TryWaitError,
+    AudioUnitProcess, Controller, ErrorKind, MainThreadMarker, Output, Plugin, Process, Processor,
+    TryWaitError,
 };
 use tutti_plugin_types::{
-    Capacity, Error, Event, Host, Layout, ParamChange, ParamId, ParamInfo, PresetLocation, Setup,
-    State, StatePurpose,
+    Capacity, EditKind, Error, Event, Host, Layout, Notice, ParamChange, ParamId, ParamInfo,
+    PresetLocation, Setup, State, StatePurpose,
 };
 
 trials!(
@@ -38,7 +41,41 @@ trials!(
     an_editor_on_its_way_ends_with_its_plugin,
     a_panic_of_the_apps_wake_is_counted,
     a_preset_with_a_nul_is_refused,
+    a_short_largest_block_activates_and_is_still_the_limit,
+    a_state_of_another_unit_is_refused,
+    a_restore_while_active_tells_of_the_new_values,
+    a_preset_while_active_tells_of_its_values,
+    a_pushed_value_is_no_gesture,
 );
+
+thread_local! {
+    /// Where the running trial's units are to be.
+    static PROCESS: Cell<AudioUnitProcess> = const { Cell::new(AudioUnitProcess::SystemDefault) };
+}
+
+fn ask_for(process: AudioUnitProcess) {
+    PROCESS.set(process);
+}
+
+/// A load of `id` where the running trial asks for its units.
+fn begin_load(id: PluginId, host: &Host) -> tutti_plugin_host::Reply<Plugin> {
+    Plugin::load_in(id, host, PROCESS.get(), main_thread())
+}
+
+/// Turns the main thread's run loop, by which a unit's answers and notices come, until `done`.
+fn turn_until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+        let soon = NSDate::dateWithTimeIntervalSinceNow(0.01);
+        NSRunLoop::mainRunLoop().runUntilDate(&soon);
+    }
+}
+
+fn turn_for(duration: Duration) {
+    let until = Instant::now() + duration;
+    turn_until("time stands", || Instant::now() >= until);
+}
 
 fn main_thread() -> MainThreadMarker {
     MainThreadMarker::new().expect("a trial runs on the main thread")
@@ -54,6 +91,8 @@ fn failure<T: std::fmt::Debug>(answer: Result<T, TryWaitError>) -> Error {
 
 const DELAY: &str = "au:aufx/dely/appl";
 const SYNTH: &str = "au:aumu/dls /appl";
+const LOWPASS: &str = "au:aufx/lpas/appl";
+const REVERB: &str = "au:aufx/mrev/appl";
 const FRAMES: usize = 256;
 
 fn id(text: &str) -> PluginId {
@@ -71,10 +110,8 @@ fn load_with(text: &str, after: fn()) -> Plugin {
         let _ = wake.send(());
         after();
     });
-    let mut reply = Plugin::load(id(text), &host, main_thread());
-    woken
-        .recv_timeout(Duration::from_secs(20))
-        .expect("the host is woken");
+    let mut reply = begin_load(id(text), &host);
+    turn_until("the host is not woken", || woken.try_recv().is_ok());
     reply.try_wait().expect("the unit loads")
 }
 
@@ -168,7 +205,7 @@ fn a_preset_with_a_nul_is_refused() {
 }
 
 fn an_id_the_system_lacks_is_not_found() {
-    let mut reply = Plugin::load(id("au:aufx/none/appl"), &Host::new("h", "1"), main_thread());
+    let mut reply = begin_load(id("au:aufx/none/appl"), &Host::new("h", "1"));
     assert_eq!(failure(reply.try_wait()).kind(), ErrorKind::NotFound);
 }
 
@@ -177,8 +214,8 @@ fn a_reply_that_was_taken_is_gone() {
     let host = Host::new("host", "1").with_notify(move || {
         let _ = wake.send(());
     });
-    let mut reply = Plugin::load(id(DELAY), &host, main_thread());
-    woken.recv_timeout(Duration::from_secs(20)).expect("a wake");
+    let mut reply = begin_load(id(DELAY), &host);
+    turn_until("no wake", || woken.try_recv().is_ok());
     let _plugin = reply.try_wait().expect("the unit loads");
     let Err(TryWaitError::Failed(error)) = reply.try_wait() else {
         panic!("a second answer");
@@ -413,4 +450,157 @@ fn an_editor_on_its_way_ends_with_its_plugin() {
     drop(plugin);
     let error = failure(reply.try_wait());
     assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+}
+
+/// A separate unit may refuse a short largest block at a high rate, which the host hides: the app's
+/// largest block is taken, and is still the longest the processor renders.
+fn a_short_largest_block_activates_and_is_still_the_limit() {
+    const SHORT: usize = 32;
+    for unit in [DELAY, LOWPASS] {
+        let (plugin, mut setup) = setup(load(unit));
+        setup.sample_rate = SampleRate::new(96_000.0).expect("a rate");
+        setup.max_block = MaxBlock::new(Samples::new(SHORT)).expect("a block");
+        let (controller, mut processor) = plugin.activate::<f32>(setup).expect("it activates");
+        let input = [0.25; 2 * (SHORT + 1)];
+        let mut out = [0.0; 2 * (SHORT + 1)];
+        for (frames, is_taken) in [(SHORT, true), (SHORT + 1, false)] {
+            let inputs = [Planes::new(&input[..2 * frames], ChannelCount::STEREO).expect("planes")];
+            let mut outputs =
+                [PlanesMut::new(&mut out[..2 * frames], ChannelCount::STEREO).expect("planes")];
+            let call = Process::new(Samples::new(frames))
+                .audio_in(&inputs)
+                .audio_out(&mut outputs);
+            let result = processor.process(call, &mut Output::new(&Capacity::default()));
+            match result {
+                Ok(_) => assert!(is_taken, "{unit}: a block of {frames} was taken"),
+                Err(error) => {
+                    assert!(!is_taken, "{unit}: {error}");
+                    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+                }
+            }
+        }
+        controller.close(processor).expect("closed");
+    }
+}
+
+/// A unit in this process says so itself; of a separate one the host has to.
+fn a_state_of_another_unit_is_refused() {
+    let (mut synth, synth_processor) = activate(load(SYNTH));
+    let states = [StatePurpose::Project, StatePurpose::Preset]
+        .map(|purpose| (purpose, synth.save(purpose).expect("a state")));
+    synth.close(synth_processor).expect("closed");
+
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, processor) = activate(plugin);
+    controller
+        .set(mix, Normalized::new(0.25).unwrap())
+        .expect("a set");
+    for (purpose, state) in &states {
+        let error = controller
+            .restore(state, *purpose)
+            .expect_err("another unit's");
+        assert_eq!(error.kind(), ErrorKind::Refused, "{purpose:?}: {error}");
+    }
+    let file = std::env::temp_dir().join(format!("tutti-au-{}.aupreset", std::process::id()));
+    std::fs::write(&file, &states[1].1.component).expect("a file");
+    let result = controller.load_preset(PresetLocation::File(file.clone()), None);
+    std::fs::remove_file(&file).expect("the file goes");
+    let error = result.expect_err("another unit's");
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    near(controller.value(mix).expect("a value"), 0.25);
+    controller.close(processor).expect("closed");
+}
+
+/// What the controller has to tell, once the unit's notices had the time to come.
+fn told(controller: &mut Controller) -> Vec<Notice> {
+    turn_for(Duration::from_millis(500));
+    controller.take_notices()
+}
+
+fn has_new_values(notices: &[Notice]) -> bool {
+    notices
+        .iter()
+        .any(|notice| matches!(notice, Notice::ParamsChanged { values: true, .. }))
+}
+
+/// No edit is the start or end of a gesture, and each one's value is what the parameter reads: an app that takes an
+/// edit for the value it now has is not misled.
+fn assert_edits_are_the_values(controller: &mut Controller, notices: &[Notice]) {
+    for notice in notices {
+        let Notice::Edit { id, kind } = notice else {
+            continue;
+        };
+        let EditKind::Value(value) = kind else {
+            panic!("a gesture: {notices:?}");
+        };
+        near(controller.value(*id).expect("a value"), value.get());
+    }
+}
+
+fn a_restore_while_active_tells_of_the_new_values() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, processor) = activate(plugin);
+    controller
+        .set(mix, Normalized::new(0.25).unwrap())
+        .expect("a set");
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    controller
+        .set(mix, Normalized::new(0.9).unwrap())
+        .expect("a set");
+    told(&mut controller);
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    let notices = told(&mut controller);
+    assert!(has_new_values(&notices), "{notices:?}");
+    assert_edits_are_the_values(&mut controller, &notices);
+    near(controller.value(mix).expect("a value"), 0.25);
+    controller.close(processor).expect("closed");
+}
+
+fn a_preset_while_active_tells_of_its_values() {
+    let (mut controller, mut processor) = activate(load(REVERB));
+    block(&mut processor, Some(0.0));
+    told(&mut controller);
+    controller
+        .load_preset(PresetLocation::Plugin, Some("1"))
+        .expect("a factory preset");
+    let notices = told(&mut controller);
+    assert!(has_new_values(&notices), "{notices:?}");
+    assert_edits_are_the_values(&mut controller, &notices);
+    let is_in_gesture = notices.iter().any(|notice| match notice {
+        Notice::Edit { id, .. } => processor.in_gesture(*id),
+        _ => false,
+    });
+    assert!(!is_in_gesture, "{notices:?}");
+    controller.close(processor).expect("closed");
+}
+
+/// A separate unit gives an event of a block back as an edit, which is no gesture, and does not undo what is set
+/// after it.
+fn a_pushed_value_is_no_gesture() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, mut processor) = activate(plugin);
+    block(&mut processor, Some(0.0));
+    told(&mut controller);
+    let at = Timed::new(Samples::new(10), change(mix, 0.1));
+    processor.push_param(at).expect("room");
+    block(&mut processor, Some(0.0));
+    let notices = told(&mut controller);
+    println!("{:?} after a pushed value: {notices:?}", PROCESS.get());
+    assert!(!processor.in_gesture(mix), "{notices:?}");
+    assert_edits_are_the_values(&mut controller, &notices);
+    near(controller.value(mix).expect("a value"), 0.1);
+
+    controller
+        .set(mix, Normalized::new(0.6).unwrap())
+        .expect("a set");
+    block(&mut processor, Some(0.0));
+    let notices = told(&mut controller);
+    assert_edits_are_the_values(&mut controller, &notices);
+    near(controller.value(mix).expect("a value"), 0.6);
+    controller.close(processor).expect("closed");
 }

@@ -96,6 +96,10 @@ tutti-plugin-ump = { version = "0.1.0", path = "../tutti-plugin-ump" }
 libtest-mimic.workspace = true
 trybuild.workspace = true
 
+# The main thread's run loop, which a separate Audio Unit's load and notices come by.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-foundation.workspace = true
+
 # A unit wants the program's main thread, which libtest does not give a test.
 [[test]]
 name = "au"

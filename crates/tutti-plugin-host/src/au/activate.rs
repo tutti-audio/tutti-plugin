@@ -4,7 +4,7 @@ use std::any::Any;
 use std::num::NonZeroU32;
 
 use tutti_au::{Plugin, State};
-use tutti_buffers::{Float, FloatWidth};
+use tutti_buffers::{Float, FloatWidth, MaxBlock};
 use tutti_plugin_types::{
     Activation, Error, ErrorKind, Failed, MAX_SYSEX_BYTES, Ports, ProcessMode, Setup,
 };
@@ -37,7 +37,8 @@ pub(crate) fn activate<F: Float>(
         .unit
         .set_rendering_offline(setup.mode == ProcessMode::Offline);
     let AuPlugin { unit, about } = plugin;
-    let (unit, processor) = match unit.activate(setup.sample_rate, setup.max_block) {
+    let largest = largest_block(setup.max_block, about.is_separate);
+    let (unit, processor) = match unit.activate(setup.sample_rate, largest) {
         Ok(halves) => halves,
         Err(failed) => {
             let (unit, error) = failed.into_parts();
@@ -86,6 +87,18 @@ pub(crate) fn activate<F: Float>(
         raised,
     })
 }
+
+/// The largest block a unit is activated with. A unit in another process refuses a short one at
+/// some rates, so it is given room for [`SEPARATE_BLOCK_FLOOR`]; the blocks it renders are
+/// still no longer than the app's.
+fn largest_block(asked: MaxBlock, is_separate: bool) -> MaxBlock {
+    if !is_separate || asked.get() >= SEPARATE_BLOCK_FLOOR {
+        return asked;
+    }
+    MaxBlock::new(Samples::new(SEPARATE_BLOCK_FLOOR)).unwrap_or(asked)
+}
+
+const SEPARATE_BLOCK_FLOOR: usize = 512;
 
 /// The packets and values of a block: what the app pushes, the notes a reset stops, and the System
 /// Exclusive messages, whose packets have six bytes.

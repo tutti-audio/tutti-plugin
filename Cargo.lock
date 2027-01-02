@@ -1671,6 +1671,7 @@ dependencies = [
  "flush-denormals",
  "keyboard-types",
  "libtest-mimic",
+ "objc2-foundation",
  "raw-window-handle",
  "tracing",
  "trybuild",

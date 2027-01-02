@@ -2,14 +2,15 @@
 
 use std::fs;
 
-use tutti_au::{Plugin, State};
+use tutti_au::{Component, Plugin, State};
 use tutti_plugin_types::{Error, ErrorKind, PresetLocation};
 
-use crate::au::error_map;
 use crate::au::plugin::no_nul;
+use crate::au::{error_map, state};
 
 pub(crate) fn load<S: State>(
     unit: &mut Plugin<S>,
+    owner: Option<Component>,
     location: &PresetLocation,
     key: Option<&str>,
 ) -> Result<(), Error> {
@@ -25,6 +26,8 @@ pub(crate) fn load<S: State>(
                 Error::new(ErrorKind::Io, format!("load_preset: {path} was not read"))
                     .with_source(e)
             })?;
+            let refused = "load_preset: the preset is not this Audio Unit's";
+            state::check_unit(owner, &bytes, refused)?;
             unit.set_full_state(&bytes).map_err(not_loaded)
         }
         PresetLocation::Plugin => {

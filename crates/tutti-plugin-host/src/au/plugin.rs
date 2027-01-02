@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Waker;
 
-use tutti_au::{Inactive, Plugin, State as Activity};
+use tutti_au::{Component, Inactive, Plugin, State as Activity};
 use tutti_buffers::Float;
 use tutti_plugin_db::non_blank;
 use tutti_plugin_db::{AuId, Format};
@@ -40,6 +40,8 @@ pub(crate) struct About {
     pub(crate) vendor: Option<String>,
     pub(crate) version: Option<String>,
     pub(crate) defaults: Defaults,
+    /// Another process renders the unit, as the app asked.
+    pub(crate) is_separate: bool,
     /// Wakes the reply that waits for the unit.
     pub(crate) waker: CompletionWaker,
 }
@@ -80,7 +82,11 @@ impl<S: Activity> fmt::Debug for AuPlugin<S> {
 
 impl AuPlugin {
     /// A unit as the system made it: the values it has now are its defaults.
-    pub(crate) fn new(unit: Plugin<Inactive>, waker: CompletionWaker) -> AuPlugin {
+    pub(crate) fn new(
+        unit: Plugin<Inactive>,
+        is_separate: bool,
+        waker: CompletionWaker,
+    ) -> AuPlugin {
         let component = unit.component();
         let id = component.id();
         let id = AuId {
@@ -98,6 +104,7 @@ impl AuPlugin {
                 vendor,
                 version,
                 defaults: Defaults::read(&unit.parameters()),
+                is_separate,
                 waker,
             }),
             unit,
@@ -120,6 +127,27 @@ impl<S: Activity> AuPlugin<S> {
     /// The parameters as the unit lists them now.
     pub(crate) fn table(&self) -> Table {
         Table::read(&self.unit)
+    }
+
+    /// The unit a state given to this one may name, when the host has to look: a unit in another
+    /// process does not say that it did not take a state. One here says so itself, and may take
+    /// another's.
+    fn state_owner(&self) -> Option<Component> {
+        self.about.is_separate.then(|| self.unit.component())
+    }
+
+    pub(crate) fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
+        let owner = self.state_owner();
+        state::load(&mut self.unit, owner, state, purpose)
+    }
+
+    pub(crate) fn load_preset(
+        &mut self,
+        location: &PresetLocation,
+        key: Option<&str>,
+    ) -> Result<(), Error> {
+        let owner = self.state_owner();
+        presets::load(&mut self.unit, owner, location, key)
     }
 
     /// The unit is told the name alone: Apple's interface has no color for a track.
@@ -235,7 +263,7 @@ impl FormatPlugin for AuPlugin {
     }
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {
-        presets::load(&mut self.unit, location, key)
+        AuPlugin::load_preset(self, location, key)
     }
 
     fn set_track(&mut self, track: &TrackInfo) -> Result<(), Error> {
@@ -261,7 +289,7 @@ impl FormatPlugin for AuPlugin {
     }
 
     fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
-        state::load(&mut self.unit, state, purpose)
+        AuPlugin::load_state(self, state, purpose)
     }
 
     fn close(self) -> Result<Closed, Failed<Loaded>> {

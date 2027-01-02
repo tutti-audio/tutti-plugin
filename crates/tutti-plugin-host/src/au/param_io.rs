@@ -21,7 +21,7 @@ use tutti_units::{Losses, Normalized, SampleRate, Samples, Tail};
 
 use crate::au::params::{BlockRange, Table};
 use crate::au::plugin::unsupported;
-use crate::au::{AuPlugin, activate, events_in, notices, presets, state};
+use crate::au::{AuPlugin, activate, events_in, notices, state};
 use crate::bypass::no_bypass;
 use crate::controller::{ControllerBinding, ValueDelivery, ValueReading};
 use crate::editor::EditorBinding;
@@ -252,7 +252,7 @@ impl ControllerBinding for AuControllerBinding {
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {
         self.given.fill(None);
-        presets::load(&mut self.plugin.unit, location, key)
+        self.plugin.load_preset(location, key)
     }
 
     fn set_bypass(&mut self, bypass: bool) -> Result<(), Error> {
@@ -293,7 +293,7 @@ impl ControllerBinding for AuControllerBinding {
 
     fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
         self.given.fill(None);
-        state::load(&mut self.plugin.unit, state, purpose)
+        self.plugin.load_state(state, purpose)
     }
 
     fn take_raised(&mut self) -> PendingNotices {

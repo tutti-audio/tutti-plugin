@@ -16,6 +16,7 @@ use crate::activate::Activated;
 use crate::replacement::not_said;
 use tutti_rt_main_thread::MainThreadMarker;
 
+use crate::AudioUnitProcess;
 use crate::editor::ResizeAnswer;
 use crate::edits::Edits;
 use crate::error_map;
@@ -55,9 +56,14 @@ pub(crate) enum Loaded {
 impl Loaded {
     /// Loads the plugin `source` names, and answers it with the id it was made by, which loads it
     /// again. Without an id the file's extension says the format.
+    #[cfg_attr(
+        not(all(feature = "au", target_os = "macos")),
+        allow(unused_variables, reason = "the choice is an Audio Unit's alone")
+    )]
     pub(crate) fn load(
         source: &PluginSource,
         host: &Host,
+        process: AudioUnitProcess,
         resize: ResizeAnswer,
         menus: Menus,
         main: MainThreadMarker,
@@ -66,9 +72,10 @@ impl Loaded {
             #[cfg(all(feature = "au", target_os = "macos"))]
             Some(PluginId::Au(id)) => {
                 let id = *id;
-                crate::reply::then_on_this_thread(crate::au::load(main, id, host), move |plugin| {
-                    Ok((Loaded::Au(plugin?), PluginId::Au(id)))
-                })
+                crate::reply::then_on_this_thread(
+                    crate::au::load(main, id, host, process),
+                    move |plugin| Ok((Loaded::Au(plugin?), PluginId::Au(id))),
+                )
             }
             _ => Reply::ready(Loaded::open(source, host, resize, menus, main)),
         }
