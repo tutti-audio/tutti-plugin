@@ -14,12 +14,12 @@ use tutti_au::{Active, Event, ParameterAddress, ParameterEvent};
 use tutti_plugin_types::turn_table::TurnTable;
 use tutti_plugin_types::{
     Closed, ControlPage, ControllerCounts, Deactivated, EditKind, Error, Failed, MenuAction,
-    MenuItem, NoteName, Notice, ParamId, ParamInfo, ParamRange, PresetLocation, ProgramList, State,
+    MenuItem, NoteName, Notice, ParamId, ParamInfo, PresetLocation, ProgramList, State,
     StatePurpose, TrackInfo,
 };
 use tutti_units::{Losses, Normalized, SampleRate, Samples, Tail};
 
-use crate::au::params::Table;
+use crate::au::params::{BlockRange, Table};
 use crate::au::plugin::unsupported;
 use crate::au::{AuPlugin, activate, events_in, notices, presets, state};
 use crate::bypass::no_bypass;
@@ -37,6 +37,8 @@ use crate::run_loop::RunLoopBinding;
 pub(crate) struct AuControllerBinding {
     plugin: AuPlugin<Active>,
     table: Table,
+    /// The table's ranges as the processor reads them.
+    ranges: Arc<[BlockRange]>,
     /// Which parameters the user has in hand, by slot. The processor reads it.
     gestures: Arc<[AtomicBool]>,
     rate: SampleRate,
@@ -50,7 +52,6 @@ pub(crate) struct AuControllerBinding {
 struct BlockParam {
     id: ParamId,
     address: ParameterAddress,
-    range: Option<ParamRange>,
 }
 
 pub(crate) struct ProcessorParams {
@@ -58,6 +59,8 @@ pub(crate) struct ProcessorParams {
     /// The app set a value outside the audio, and no block has run with it.
     has_unplayed_value: bool,
     params: Box<[BlockParam]>,
+    /// By slot, shared with the controller, which follows the unit's.
+    ranges: Arc<[BlockRange]>,
     gestures: Arc<[AtomicBool]>,
 }
 
@@ -81,18 +84,20 @@ pub(crate) fn split(
     let params = table.0.iter().map(|p| BlockParam {
         id: p.id,
         address: p.address,
-        range: p.range,
     });
+    let ranges: Arc<[BlockRange]> = table.0.iter().map(BlockRange::new).collect();
     let audio = ProcessorParams {
         receiver,
         has_unplayed_value: false,
         params: params.collect(),
+        ranges: Arc::clone(&ranges),
         gestures: Arc::clone(&gestures),
     };
     let given = vec![None; table.0.len()].into();
     let main = AuControllerBinding {
         plugin,
         table,
+        ranges,
         gestures,
         rate,
         given,
@@ -117,15 +122,17 @@ impl ProcessorParams {
         let mut listed = Listed::default();
         for (slot, value) in self.receiver.waiting(input.params.value_room()) {
             listed.values += 1;
-            push_value(list, &self.params[slot], value, Samples::ZERO);
+            let (param, range) = (&self.params[slot], &self.ranges[slot]);
+            push_value(list, param, range, value, Samples::ZERO);
         }
         let mut changes = input.params.changes().iter().peekable();
         let mut events = input.events().iter().peekable();
         loop {
             let event_at = events.peek().map(|t| t.offset);
             if let Some(change) = changes.next_if(|p| event_at.is_none_or(|at| p.offset <= at)) {
-                let param = &self.params[change.value.slot];
-                push_value(list, param, change.value.value, change.offset);
+                let slot = change.value.slot;
+                let (param, range) = (&self.params[slot], &self.ranges[slot]);
+                push_value(list, param, range, change.value.value, change.offset);
             } else if let Some(timed) = events.next() {
                 if !events_in.push(list, timed, input) {
                     listed.events_lost += Losses::refused(1);
@@ -177,11 +184,12 @@ impl ProcessorParams {
 fn push_value(
     list: &mut Vec<Timed<Event>>,
     param: &BlockParam,
+    range: &BlockRange,
     value: Normalized,
     offset: Samples,
 ) {
     // A value is never set, and a change never pushed, for a parameter with no range.
-    let Some(range) = param.range else {
+    let Some(range) = range.load() else {
         return;
     };
     let event = ParameterEvent {
@@ -293,6 +301,9 @@ impl ControllerBinding for AuControllerBinding {
         if raised.info {
             // The unit made new objects for its parameters, and the ones here may be of no use any more.
             self.table.follow(&self.plugin.unit);
+            for (shared, param) in self.ranges.iter().zip(&self.table.0) {
+                shared.store(param.range);
+            }
             self.given.fill(None);
         }
         raised

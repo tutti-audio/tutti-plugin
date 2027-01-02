@@ -31,6 +31,16 @@ serde = ["dep:serde", "tutti-plugin-db/serde", "tutti-plugin-types/serde", "tutt
 name = "app"
 required-features = ["server"]
 
+# A try for a person at a Mac.
+[[example]]
+name = "slot_window"
+required-features = ["server"]
+
+# The Audio Units macOS has, in a slot: the program's main thread runs the trials.
+[[test]]
+name = "au"
+harness = false
+
 [dependencies]
 tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
 # Which plugin a slot is for.
@@ -59,8 +69,14 @@ serde = { workspace = true, optional = true }
 loom = "0.7"
 
 [dev-dependencies]
+libtest-mimic.workspace = true
+tutti-rt-main-thread.workspace = true
 serde_json.workspace = true
 
 # The chapter on ARA has an example of it. The client does not build over loom's atomics.
 [target.'cfg(not(loom))'.dev-dependencies]
 tutti-plugin-client = { version = "0.1.0", path = "../tutti-plugin-client", features = ["ara"] }
+
+# `examples/slot_window.rs` is its own plugin server.
+[target.'cfg(all(target_os = "macos", not(loom)))'.dev-dependencies]
+tutti-plugin-server = { version = "0.1.0", path = "../tutti-plugin-server", features = ["au"] }

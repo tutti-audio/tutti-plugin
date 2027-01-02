@@ -1460,7 +1460,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 id,
                 kind: tutti_plugin_types::EditKind::Value(value),
             } => asks.reading = lock(&self.knobs).edit(*id, *value, read),
-            Notice::ParamsChanged { values: true, .. } => asks.reading = true,
+            // A changed range reads as another value.
+            Notice::ParamsChanged { values, info } if *values || *info => asks.reading = true,
             Notice::Restart(reasons) => {
                 asks.restart = reasons.intersects(RestartReasons::PORTS | RestartReasons::LATENCY);
                 if !reasons.contains(RestartReasons::RELOAD) {
@@ -1526,6 +1527,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.answer(call, Err(error.clone()));
         // Those that wait for a move to end: what this instance had changed is lost to them.
         self.fail_saves(&error);
+        // Of parameters that nobody will read again.
+        self.renamed = None;
         self.events.push_back(SlotEvent::Ended(error));
         Life::Empty
     }
