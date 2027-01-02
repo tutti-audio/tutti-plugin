@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::task::Wake;
+use std::task::{Poll, Wake};
 
 use tutti_plugin_client::Plugin;
 use tutti_plugin_contract::Screen;
-use tutti_plugin_slot::tutti_plugin_types::{Reply, TrackInfo};
+use tutti_plugin_slot::tutti_plugin_types::{Reply, TrackInfo, hosting};
 use tutti_plugin_slot::{Call, Status};
 
 use super::*;
@@ -481,31 +481,90 @@ pub(crate) fn a_wait_that_would_hang_on_a_load_is_refused(format: Format) {
     }
 }
 
-/// An Audio Unit in this process loads only while the main run loop turns, which a wait on the main
-/// thread would stop.
-#[cfg(target_os = "macos")]
-pub(crate) fn a_wait_for_the_load_of_an_audio_unit_is_refused() {
-    let setup = Setup::new(
+/// A setup for a slot whose plugin is never to process.
+fn for_no_block() -> Setup {
+    Setup::new(
         SampleRate::HZ_44100,
         MaxBlock::new(Samples::new(FRAMES)).expect("a block"),
         Layout::default(),
+    )
+}
+
+/// A load that comes only while this thread's run loop turns, and so not while it waits: the wait
+/// is refused. No plugin and no server is behind it.
+pub(crate) fn a_wait_for_a_load_of_this_thread_is_refused() {
+    let mut slot = PluginSlot::<Served>::new(for_no_block(), notifiers());
+    let never = || hosting::on_this_thread(|_| Poll::Pending);
+
+    let call = slot.load(never()).expect("asked");
+    let error = slot.wait(call).expect_err("the load is not there");
+    assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
+    assert!(!slot.is_moving() && slot.is_empty());
+
+    let mut call = slot.load(never()).expect("asked");
+    let error = slot.wait_while_moving().expect_err("the load is not there");
+    assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
+    assert!(slot.is_moving(), "the load goes on");
+    assert!(matches!(
+        slot.try_wait(&mut call),
+        Err(TryWaitError::Pending)
+    ));
+}
+
+/// A load bound to this thread that is there at the first look needs no turn of its run loop: it is
+/// waited for with success.
+pub(crate) fn a_load_of_this_thread_that_is_there_at_once_is_waited_for(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let mut slot = PluginSlot::<Served>::new(setup, notifiers());
+    let mut loaded = Some(
+        load_in_server(&server_path(), &files, format)
+            .wait()
+            .expect("loads"),
     );
-    let (mut slot, host) = PluginSlot::<host::Plugin>::in_process(setup, notifiers(), test_host());
+    let at_once = hosting::on_this_thread(move |_| match loaded.take() {
+        Some(loaded) => Poll::Ready(Ok(loaded)),
+        None => Poll::Pending,
+    });
+    let call = slot.load(at_once).expect("asked");
+    slot.wait(call).expect("it is there");
+    assert!(
+        matches!(slot.status(), Status::Playing),
+        "{:?}",
+        slot.status()
+    );
+}
+
+/// An Audio Unit in this process loads on the main thread, and a wait there stops the run loop that
+/// such a load may need. Whether one is there at once is the system's doing, as Apple's delay has
+/// been when loaded with the default: so a wait succeeds or is refused, and ends either way.
+#[cfg(target_os = "macos")]
+pub(crate) fn a_wait_for_the_load_of_an_audio_unit_ends() {
+    let (mut slot, host) =
+        PluginSlot::<host::Plugin>::in_process(for_no_block(), notifiers(), test_host());
     let main = MainThreadMarker::new().expect("a trial runs on the main thread");
     let delay: PluginId = "au:aufx/dely/appl".parse().expect("an id");
     let call = slot
         .load(host::Plugin::load(delay.clone(), &host, main))
         .expect("asked");
-    let error = slot.wait(call).expect_err("the run loop cannot turn");
-    assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
+    match slot.wait(call) {
+        Ok(()) => assert!(!slot.is_empty()),
+        Err(error) => {
+            assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
+            assert!(!slot.is_moving() && slot.is_empty());
+        }
+    }
 
     let _call = slot
         .load(host::Plugin::load(delay, &host, main))
         .expect("asked");
-    let error = slot
-        .wait_while_moving()
-        .expect_err("the run loop cannot turn");
-    assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
+    match slot.wait_while_moving() {
+        Ok(()) => assert!(!slot.is_moving()),
+        Err(error) => {
+            assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
+            assert!(slot.is_moving(), "the load goes on");
+        }
+    }
 }
 
 /// A load over a plugin whose window is open says that the window closed, and one over a plugin

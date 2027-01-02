@@ -1153,8 +1153,12 @@ fn main() {
     loading_over_hostings!(a_going_plugin_ends_its_gestures);
     #[cfg(target_os = "macos")]
     trial(
-        "au::a_wait_for_the_load_of_an_audio_unit_is_refused",
-        Box::new(loading::a_wait_for_the_load_of_an_audio_unit_is_refused),
+        "au::a_wait_for_the_load_of_an_audio_unit_ends",
+        Box::new(loading::a_wait_for_the_load_of_an_audio_unit_ends),
+    );
+    trial(
+        "server::a_wait_for_a_load_of_this_thread_is_refused",
+        Box::new(loading::a_wait_for_a_load_of_this_thread_is_refused),
     );
     for format in [Format::Clap, Format::Vst3] {
         trial(
@@ -1194,6 +1198,12 @@ fn main() {
         trial(
             &format!("{format}::server::a_wait_that_would_hang_on_a_load_is_refused"),
             Box::new(move || loading::a_wait_that_would_hang_on_a_load_is_refused(format)),
+        );
+        trial(
+            &format!("{format}::server::a_load_of_this_thread_that_is_there_at_once_is_waited_for"),
+            Box::new(move || {
+                loading::a_load_of_this_thread_that_is_there_at_once_is_waited_for(format)
+            }),
         );
         trial(
             &format!("{format}::server::a_load_follows_a_move"),

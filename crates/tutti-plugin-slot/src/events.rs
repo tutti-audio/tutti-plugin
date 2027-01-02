@@ -73,10 +73,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///
     /// For a [`load`](Self::load) whose plugin has not come, on a thread that must not block for
     /// it, [`WrongThread`](ErrorKind::WrongThread), as
-    /// [`Reply::wait`](tutti_plugin_types::Reply::wait) fails there: an Audio Unit
-    /// in this process loads only while the main thread's run loop turns. The call is given up
-    /// with it, which stops the load. Take the slot's events there, or look with
-    /// [`try_wait`](Self::try_wait).
+    /// [`Reply::wait`](tutti_plugin_types::Reply::wait) fails there: a load of an
+    /// Audio Unit in this process may come only while the main thread's run loop turns. The call
+    /// is given up with it, which stops the load. Take the slot's events there, or look with
+    /// [`try_wait`](Self::try_wait). A plugin that is there at once, as a unit may be, is waited
+    /// for with success.
     ///
     /// # Panics
     ///
