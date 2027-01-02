@@ -1,14 +1,21 @@
-//! The server of one connection, but for the thread it runs on and what it means for it to end:
-//! those are a *front*'s. The program a client starts is one ([`process`](crate::process)).
+//! The server of one connection, without the thread it runs on.
+//!
+//! The thread, and what it means for the server to end, are a *front*'s. The program a client
+//! starts is one ([`process`](crate::process)).
 //!
 //! A front makes the [`Server`] over its [`Plugins`], runs [`read`] on a thread of its own, and on
 //! the plugins' main thread calls [`Server::before_wait`], waits, and calls [`Server::after_wait`],
 //! lending the server as [`Served`] to the wait. It also says what follows when an audio thread
-//! panics ([`AudioPanicked`](crate::audio::AudioPanicked)).
+//! panics ([`OnAudioPanic`](crate::audio::OnAudioPanic)).
 //!
 //! On Linux a front is to be a process of its own: the real-time priority that RealtimeKit gives
 //! sets `RLIMIT_RTTIME` for the whole process, and an audio thread that runs past it without
 //! blocking has the kernel end that process with `SIGXCPU`.
+//!
+//! On macOS the core still reaches the process's own settings, through `os::Windows`, which is to
+//! move to the front: at the first window `application()` sets the activation policy, calls
+//! `finishLaunching` and adds the timer that gives the server a turn, and showing a window
+//! activates the application.
 
 use std::sync::mpsc::{Receiver, Sender};
 
@@ -120,8 +127,11 @@ impl Served for Server {
 
 /// Reads the channel into `queue` until it ends; then runs `ended`, which ends what waits on the
 /// client, and queues the end. True when the end was queued, for the main thread to act on.
+///
+/// The channel stays the caller's, so that a client that is still there can write to it until the
+/// front is done.
 pub(crate) fn read(
-    mut channel: HandleReceiver,
+    channel: &mut HandleReceiver,
     queue: &Sender<Event>,
     main: &Waker,
     ended: impl FnOnce(),

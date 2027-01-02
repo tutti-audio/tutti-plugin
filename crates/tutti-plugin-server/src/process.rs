@@ -11,7 +11,7 @@ use tutti_ipc_channel::{Handles, open};
 use tutti_plugin_wire::MAX_MESSAGE;
 use tutti_rt_main_thread::MainThreadMarker;
 
-use crate::audio::AudioPanicked;
+use crate::audio::OnAudioPanic;
 use crate::os::{self, MainLoop};
 use crate::plugins::Plugins;
 use crate::server::{self, Server};
@@ -80,16 +80,18 @@ pub fn run() -> u8 {
         return 1;
     };
     let (queue, events) = mpsc::channel();
-    // A thread's own panic would leave the main thread waiting for its processor for ever, and the
+    // An audio thread's own panic would leave the main thread waiting for its processor for ever, and the
     // app for its answers, so it ends the process.
-    let audio_panicked: AudioPanicked = Arc::new(|| os::exit_now(1));
-    let mut plugins = Plugins::new(main, sender, waker.clone(), audio_panicked);
+    let on_audio_panic: OnAudioPanic = Arc::new(|| os::exit_now(1));
+    let mut plugins = Plugins::new(main, sender, waker.clone(), on_audio_panic);
     let audio = plugins.ara_audio_ends();
     let reader = thread::Builder::new()
         .name("tp-server-read".to_owned())
         .spawn(move || {
             let ended = move || audio.end();
-            if server::read(receiver, &queue, &waker, ended) {
+            // Kept open to the end of this thread, through the grace.
+            let mut receiver = receiver;
+            if server::read(&mut receiver, &queue, &waker, ended) {
                 thread::sleep(GRACE);
                 // The main thread is still in a plugin.
                 os::exit_now(1);
