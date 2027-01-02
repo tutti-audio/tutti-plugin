@@ -47,6 +47,8 @@ pub(crate) struct About {
     pub(crate) is_state_checked: bool,
     /// What the host gave the unit's parameters, to know an edit that only repeats it.
     pub(crate) given: GivenValues,
+    /// A take has told that the unit's process ended. The system says so once more later.
+    pub(crate) has_told_of_end: bool,
     /// The host loaded a state or a preset that no take has told of.
     has_loaded: bool,
     /// The edits the unit made during a load of the host's, for the next take.
@@ -114,6 +116,7 @@ impl AuPlugin {
                 is_elsewhere,
                 is_state_checked: is_elsewhere || is_version_3,
                 given: GivenValues::default(),
+                has_told_of_end: false,
                 has_loaded: false,
                 load_edits: Vec::new(),
                 waker,

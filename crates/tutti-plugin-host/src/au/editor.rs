@@ -99,8 +99,23 @@ fn closed_while_opening_error() -> Error {
     )
 }
 
-/// A size in points, brought up to whole ones.
+/// The size taken for a view that has none yet: a unit in a process of its own may give one only
+/// once its view is shown, which is then told as any change of its size is.
+const UNSIZED: EditorSize = EditorSize {
+    width: 600,
+    height: 400,
+};
+
+/// Whether the view has a size.
+fn has_size(size: ViewSize) -> bool {
+    size.width > 0.0 && size.height > 0.0
+}
+
+/// A size in points, brought up to whole ones; [`UNSIZED`] for a view with none.
 fn editor_size(call: &str, size: ViewSize) -> Result<EditorSize, Error> {
+    if !has_size(size) {
+        return Ok(UNSIZED);
+    }
     // The cast brings a number outside the range to its end, which is refused.
     plugin_size(call, size.width.ceil() as i64, size.height.ceil() as i64)
 }
@@ -124,8 +139,10 @@ fn attach_view(
     view.set_parent(&parent)
         .map_err(|e| error_map::au("open: the editor was not put in the window", e))?;
     let size = editor_size("open", view.size())?;
-    // The unit may only have stated the size it wants.
-    view.set_size(view_size(size));
+    // The unit may only have stated the size it wants. One that has stated none is left to.
+    if has_size(view.size()) {
+        view.set_size(view_size(size));
+    }
     let open = OpenView {
         view,
         _parent: parent,
@@ -239,6 +256,27 @@ mod tests {
 
     fn is_closed(slot: &AuEditorSlot) -> bool {
         matches!(&*slot.0.borrow(), EditorState::Closed)
+    }
+
+    /// A window is never given a size of nothing.
+    #[test]
+    fn a_view_with_no_size_yet_is_taken_to_be_600_by_400() {
+        for (width, height) in [(0.0, 0.0), (300.0, 0.0), (0.0, 200.0)] {
+            let size = editor_size("size", ViewSize { width, height });
+            assert_eq!(
+                size.ok(),
+                Some(EditorSize::new(600, 400)),
+                "{width}x{height}"
+            );
+        }
+        let size = editor_size(
+            "size",
+            ViewSize {
+                width: 299.5,
+                height: 1.0,
+            },
+        );
+        assert_eq!(size.ok(), Some(EditorSize::new(300, 1)));
     }
 
     #[test]
