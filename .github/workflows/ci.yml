@@ -6,7 +6,7 @@ jobs:
   probe:
     name: probe (macos-latest)
     runs-on: macos-latest
-    timeout-minutes: 110
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,10 +22,20 @@ jobs:
       - name: four times more
         if: always()
         run: |
-          for i in 1 2 3 4 5 6 7 8 9 10; do
+          for i in 1 2 3; do
             echo "=== repeat $i"
             cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast --status-level fail --final-status-level fail --success-output never --failure-output immediate 2>&1 || true
           done
+      - name: many opens, in one process and in six at once
+        if: always()
+        env:
+          TUTTI_IN_APP_OPENS: "60"
+        run: |
+          for i in 1 2 3; do
+            echo "=== opens $i"
+            cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast --success-output immediate --failure-output immediate -E 'test(an_editor_opens_again_and_again) | test(editors_open_in_processes_at_once)' 2>&1 || true
+          done
+          log show --last 40m --predicate 'process CONTAINS "AUHosting" OR subsystem CONTAINS "ViewBridge"' --style compact 2>/dev/null | grep -iE "error|fail|timeout|invalid|denied" | cut -c1-260 | tail -80 || true
       - name: the host's unit tests of the view
         if: always()
         run: cargo nextest run -p tutti-plugin-host --all-features --lib --locked --no-fail-fast -E 'test(/editor|view/)'
