@@ -211,6 +211,18 @@ impl ParamSender {
         self.told[slot] == Some(value)
     }
 
+    /// The load of the act of `turn` begins: what was pushed before it is replaced, also in a
+    /// block that begins after [`loading`](Self::loading) has stopped waiting. Returns what
+    /// [`fail_load`](Self::fail_load) is given.
+    pub(crate) fn begin_load(&self, turn: u64) -> u64 {
+        self.blocks.begin_load(turn)
+    }
+
+    /// The load failed: what was pushed before it stands.
+    pub(crate) fn fail_load(&self, before: u64) {
+        self.blocks.fail_load(before);
+    }
+
     /// Keeps every value from the plugin until the guard is dropped, for the length of a load,
     /// after waiting for the block that runs, which may have values from before. A load that
     /// replaces the values starts a [new epoch](Self::new_epoch) before the drop; one that fails

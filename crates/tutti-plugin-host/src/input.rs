@@ -233,6 +233,18 @@ impl BlockParams {
         }
     }
 
+    /// Forgets the changes pushed by name, and keeps those of controllers.
+    pub(crate) fn drop_named_changes(&mut self) {
+        for change in &self.changes {
+            self.changed.remove(change.value.slot);
+        }
+        self.changes
+            .retain(|change| change.value.source == Source::Controller);
+        for change in &self.changes {
+            self.changed.insert(change.value.slot);
+        }
+    }
+
     fn clear(&mut self) {
         for change in &self.changes {
             self.changed.remove(change.value.slot);

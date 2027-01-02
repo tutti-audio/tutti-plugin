@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In the hidden module `turn_table`, `Blocks` knows the newest load asked of the plugin, so that a
+  block that begins after it does not give what was pushed before it.
 - The plugin keeps `Deactivated::pending`: the list is to be read, and no longer has to be set
   again. `Notice::SetRefused` also says that a kept value could not be given to the plugin.
 - **Breaking:** `Deactivated` has no `notices`: the host keeps them in its stream of reports.

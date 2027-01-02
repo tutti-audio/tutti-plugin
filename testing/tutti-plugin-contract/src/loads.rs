@@ -41,6 +41,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ),
         ("a_load_stands_over_a_push_a_running_block_has", over_a_push),
         (
+            "a_load_stands_over_a_push_of_a_block_not_yet_begun",
+            over_a_push_not_begun,
+        ),
+        (
             "a_push_takes_away_the_value_that_waits_for_room",
             a_push_takes_the_waiting_value,
         ),
@@ -232,6 +236,30 @@ fn over_a_push(context: &CaseContext<'_>) {
     let state = state_with(&mut controller, &mut processor, id::GAIN, 0.75);
     push_value(&mut processor, 0, id::GAIN, 0.25);
     restore_while_a_block_runs(&gate, &mut controller, &mut processor, &state);
+    run(&mut processor);
+    assert_eq!(
+        has(&mut controller, id::GAIN),
+        (0.75, 0.75),
+        "the processor's and the controller's"
+    );
+    end(controller, processor);
+}
+
+/// As a plugin server calls the host when its client's block is late: the push has the turn of
+/// when it was sent, the restore a later one, and the block begins after the load.
+fn over_a_push_not_begun(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, None);
+    let state = state_with(&mut controller, &mut processor, id::GAIN, 0.75);
+    // A server's own processor is a local one, which a client's does not reach.
+    let Processor::Local(local, _) = &mut processor else {
+        return end(controller, processor);
+    };
+    // Older than any turn drawn here.
+    local.pushed_at(1);
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    push_value(&mut processor, 0, id::GAIN, 0.25);
     run(&mut processor);
     assert_eq!(
         has(&mut controller, id::GAIN),

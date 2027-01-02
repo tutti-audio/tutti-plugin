@@ -532,8 +532,13 @@ impl<F: Float> Processor<F> {
         // Drawn before the block takes anything, so that a value set from now on is the newer.
         let pushed_at = self.counts_and_turns.pushed_at.take();
         if !self.input.params.changes().is_empty() {
-            self.input.params.turn =
-                pushed_at.unwrap_or_else(|| self.counts_and_turns.turn_table.draw());
+            let turn = pushed_at.unwrap_or_else(|| self.counts_and_turns.turn_table.draw());
+            // A load asked since they were pushed, which did not wait for this block: a plugin
+            // server's client pushed them before the server began it.
+            if self.counts_and_turns.blocks.is_replaced(turn) {
+                self.input.params.drop_named_changes();
+            }
+            self.input.params.turn = turn;
         }
         let binding = &mut *self.binding;
         let input = &mut self.input;
