@@ -7,7 +7,6 @@ use std::rc::Rc;
 use keyboard_types::{KeyState, KeyboardEvent};
 use raw_window_handle::HasWindowHandle;
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
-use web_time::Instant;
 
 use crate::format::{Loaded, each_format};
 use crate::menu::Menus;
@@ -125,12 +124,6 @@ pub(crate) trait EditorBinding {
     /// The steps of the last open that went on while the event loop ran, in words; `None` for a
     /// format whose opens never do.
     fn open_trace(&mut self) -> Option<String> {
-        None
-    }
-
-    /// When an open on its way is to be looked at although nothing wakes it; `None` when a wake
-    /// is all it waits for.
-    fn look_again_at(&mut self) -> Option<Instant> {
         None
     }
 
@@ -314,8 +307,8 @@ impl<'a> Editor<'a> {
     ///
     /// macOS leaves some requests for the view of an Audio Unit in another process unanswered, and
     /// answers the next one with an empty view. The unit is then asked again, and no empty view is
-    /// put in your window. Nothing wakes your app for that, and the asking has no end of its own:
-    /// keep looking at the reply, and give it up after as long as you see fit.
+    /// put in your window. The asking has no end of its own: give the open up after as long as you
+    /// see fit.
     ///
     /// For an Audio Unit in another process, your app must have its `NSApplication` before it
     /// opens the editor. This crate makes none: without one the open fails with
@@ -431,13 +424,6 @@ impl<'a> Editor<'a> {
     #[doc(hidden)]
     pub fn open_trace(&mut self) -> Option<String> {
         self.binding().open_trace()
-    }
-
-    /// When to look at the reply of an open on its way although nothing wakes it, for a server
-    /// that sleeps between wakes.
-    #[doc(hidden)]
-    pub fn look_again_at(&mut self) -> Option<Instant> {
-        self.binding().look_again_at()
     }
 
     /// How often the last open asked the plugin for its editor, for a server's trials to count.

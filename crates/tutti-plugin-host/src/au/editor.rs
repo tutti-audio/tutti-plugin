@@ -21,8 +21,6 @@ pub(crate) struct OpenTrace {
     asked: Instant,
     /// How often the unit has been asked for its view.
     request_count: u32,
-    /// When the request is to be looked at although nothing wakes it.
-    look_again: Option<Instant>,
     look_count: u32,
     last_look: Option<Instant>,
     answer: Option<(Instant, &'static str)>,
@@ -33,7 +31,6 @@ impl OpenTrace {
         OpenTrace {
             asked: Instant::now(),
             request_count: 1,
-            look_again: None,
             look_count: 0,
             last_look: None,
             answer: None,
@@ -235,10 +232,7 @@ impl<S: State> EditorBinding for AuPlugin<S> {
         let opening = Opening::begin_open(&self.about.editor);
         let trace = Rc::clone(&self.about.open_trace);
         let mut request = self.unit.request_view();
-        *trace.borrow_mut() = Some(OpenTrace {
-            look_again: request.look_again_at(),
-            ..OpenTrace::new()
-        });
+        *trace.borrow_mut() = Some(OpenTrace::new());
         let mut window = Some((parent, sized));
         let completion = self.about.waker.clone();
         Ok(OpenProgress::Opening(crate::reply::on_main_thread(
@@ -250,7 +244,6 @@ impl<S: State> EditorBinding for AuPlugin<S> {
                 let answer = request.try_take();
                 if let Some(trace) = trace.borrow_mut().as_mut() {
                     trace.request_count = request.request_count();
-                    trace.look_again = request.look_again_at();
                     trace.look_count += 1;
                     trace.last_look = Some(Instant::now());
                     if let Some(answer) = &answer {
@@ -285,14 +278,6 @@ impl<S: State> EditorBinding for AuPlugin<S> {
     fn open_trace(&mut self) -> Option<String> {
         let trace = self.about.open_trace.borrow();
         trace.as_ref().map(OpenTrace::describe)
-    }
-
-    fn look_again_at(&mut self) -> Option<Instant> {
-        let trace = self.about.open_trace.borrow();
-        trace
-            .as_ref()
-            .filter(|trace| trace.answer.is_none())
-            .and_then(|trace| trace.look_again)
     }
 
     fn request_count(&mut self) -> u32 {
