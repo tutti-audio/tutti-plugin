@@ -1061,7 +1061,10 @@ fn main() {
     }
     macro_rules! session_over_hostings {
         ($test:ident) => {
-            for format in [Format::Clap, Format::Vst3] {
+            session_over_hostings!($test, [Format::Clap, Format::Vst3]);
+        };
+        ($test:ident, $formats:expr) => {
+            for format in $formats {
                 trial(
                     &format!("{format}::{}", stringify!($test)),
                     Box::new(move || {
@@ -1115,6 +1118,12 @@ fn main() {
     session_over_hostings!(restarts_asked_soon_after_one_are_done_once);
     session_over_hostings!(a_restart_asked_as_a_replacement_fails_is_done);
     session_over_hostings!(a_restart_asked_after_a_configure_is_done_at_once);
+    // VST 3 only: its controller asks for the restart as it is told the value. A CLAP plugin asks once a block or a
+    // flush has given it the value, which it then has as it is activated.
+    session_over_hostings!(
+        a_knob_turned_with_no_block_is_what_the_plugin_restarts_with,
+        [Format::Vst3]
+    );
     session_over_hostings!(a_save_during_a_move_is_answered_after_it);
     session_over_hostings!(names_are_there_with_the_plugin);
     session_over_hostings!(the_bypass_and_the_track_are_saved);

@@ -9,7 +9,7 @@ use tutti_plugin_host::Output;
 use tutti_plugin_types::{Capacity, EditKind, Notice, ParamChange, ParamId};
 use tutti_units::Losses;
 
-use crate::cases::{Case, CaseContext, load, trigger_controller, trigger_plugin};
+use crate::cases::{Case, CaseContext, last_given, load, trigger_controller, trigger_plugin};
 use crate::events::{n, param_changes, push_value, reset, start};
 use crate::process::{Audio, end, layout, main_signal, on_audio_thread, run_block, setup};
 use crate::spec::{id, trigger};
@@ -863,9 +863,14 @@ fn not_taken(context: &CaseContext<'_>) {
         deactivated.notices,
         [begin(gain), value(gain, 0.5), done(gain)]
     );
+    // VST 3 gives the plugin the value in a flush before it is deactivated.
     let pending: &[_] = match context.format {
-        Format::Au => &[],
-        Format::Clap | Format::Vst3 => &[(ParamId::new(gain), n(0.5))],
+        Format::Au | Format::Vst3 => &[],
+        Format::Clap => &[(ParamId::new(gain), n(0.5))],
     };
     assert_eq!(deactivated.pending, pending);
+    if context.format == Format::Vst3 {
+        let mut plugin = deactivated.plugin;
+        assert_eq!(last_given(&mut plugin, gain), Some(0.5));
+    }
 }

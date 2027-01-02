@@ -11,8 +11,8 @@ use tutti_plugin_types::{Capacity, ErrorKind, Notice, ParamChange, ParamId, Stat
 use tutti_shared_plugin::transcript::{self, Kind, Saved};
 
 use crate::cases::{
-    Case, CaseContext, close, controller_transcripts, load, loads, transcripts, trigger_controller,
-    trigger_plugin,
+    Case, CaseContext, close, controller_transcripts, last_given, load, loads, refuse_flushes,
+    transcripts, trigger_controller, trigger_plugin,
 };
 use crate::events::{FRAMES, n, param_changes, run, start, start_with};
 use crate::process::{Audio, block_here, end, layout, main_signal, on_audio_thread, setup};
@@ -849,6 +849,7 @@ fn ends_early(context: &CaseContext<'_>) {
 fn deactivated(context: &CaseContext<'_>) {
     let values = pairs(&owed(context, &[(id::GAIN, 0.25), (id::MODE, 1.0)]));
     let (mut controller, processor) = start(context, 0);
+    refuse_flushes(context.format, &mut controller, 0);
     set(&mut controller, id::MODE, 1.0);
     set(&mut controller, id::GAIN, 0.25);
     let gone = controller.deactivate(processor).expect("a deactivation");
@@ -859,6 +860,7 @@ fn deactivated(context: &CaseContext<'_>) {
     let (mut controller, mut processor) = start_with(context, 0, |setup| {
         setup.capacity.param_changes = NonZeroU32::new(1).expect("one");
     });
+    refuse_flushes(context.format, &mut controller, 0);
     set(&mut controller, id::GAIN, 0.25);
     set(&mut controller, id::MODE, 1.0);
     controller.wait_for_the_controller();
@@ -1184,14 +1186,22 @@ fn edit_pending(context: &CaseContext<'_>) {
     let (mut controller, processor) = start(context, 0);
     trigger_controller(&mut controller, 0, trigger::EDIT_LONE, None);
     let gone = controller.deactivate(processor).expect("a deactivation");
-    assert_eq!(gone.pending, edited);
-    close(gone.plugin);
+    let mut plugin = gone.plugin;
+    // VST 3 gives the plugin the value in a flush before it is deactivated.
+    if context.format == Format::Vst3 {
+        assert_eq!(gone.pending, []);
+        assert_eq!(last_given(&mut plugin, id::GAIN), Some(0.125));
+    } else {
+        assert_eq!(gone.pending, edited);
+    }
+    close(plugin);
 }
 
 /// No block takes the value, so neither the plugin nor its saved bytes need hold it: the deactivation gives it back,
 /// the app puts it in the state it saves, and after a restore and an activation it sets it.
 fn survives_a_deactivation(context: &CaseContext<'_>) {
     let (mut controller, processor) = activate(context, load(context));
+    refuse_flushes(context.format, &mut controller, 0);
     set(&mut controller, id::GAIN, 0.875);
     let mut gone = controller.deactivate(processor).expect("a deactivation");
     let mut state = gone.plugin.save(StatePurpose::Project).expect("a save");

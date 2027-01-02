@@ -536,9 +536,18 @@ fn a_deactivation_gives_back_the_values_of_a_restore_not_yet_answered() {
         state.pending = vec![(ParamId::new(GAIN), normalized(0.25))];
         let restored = controller.restore(&state, StatePurpose::Project);
         let deactivated = get(controller.deactivate(processor));
-        assert_eq!(deactivated.pending, state.pending, "{format}");
         drop(restored);
-        get(deactivated.plugin.close());
+        let mut plugin = deactivated.plugin;
+        // VST 3 has them from the flush that a deactivation makes first.
+        if format == Format::Vst3 {
+            assert_eq!(deactivated.pending, [], "{format}");
+            let saved = get(plugin.save(StatePurpose::Project));
+            let saved = transcript::parse(&saved.component).expect("a transcript");
+            assert_eq!(saved.values[GAIN as usize], 0.25);
+        } else {
+            assert_eq!(deactivated.pending, state.pending, "{format}");
+        }
+        get(plugin.close());
     }
 }
 

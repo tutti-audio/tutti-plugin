@@ -15,7 +15,7 @@ use tutti_units::{Losses, Normalized};
 
 use crate::cases::{
     Case, CaseContext, close, configure, configure_controller, controller_transcripts, deactivate,
-    load, trigger_controller,
+    last_given, load, refuse_flushes, trigger_controller,
 };
 use crate::process::{Audio, block, end, layout, main_signal, records, setup};
 use crate::spec::trigger;
@@ -327,6 +327,7 @@ fn reports_outlive_a_deactivation(context: &CaseContext<'_>) {
 fn left_pending(context: &CaseContext<'_>) -> Plugin {
     let gain = id(spec::id::GAIN);
     let (mut controller, processor) = start(context, 0);
+    refuse_flushes(context.format, &mut controller, 0);
     set(&mut controller, spec::id::GAIN, 0.25);
     let deactivated = controller
         .deactivate(processor)
@@ -462,14 +463,21 @@ fn a_refused_value_is_in_no_list(context: &CaseContext<'_>) {
 
     set_back_to_back(&mut controller);
     let deactivated = controller.deactivate(processor).expect("a deactivation");
+    // VST 3 gives the plugin the value in a flush before it is deactivated.
+    let mut plugin = deactivated.plugin;
     let waiting = deactivated.pending.iter().find(|&&(id, _)| id == gain);
-    assert_eq!(
-        waiting,
-        Some(&(gain, n(0.375))),
-        "{:?}",
-        deactivated.pending
-    );
-    deactivated.plugin.close().expect("a close");
+    if context.format == Format::Vst3 {
+        assert_eq!(waiting, None);
+        assert_eq!(last_given(&mut plugin, spec::id::GAIN), Some(0.375));
+    } else {
+        assert_eq!(
+            waiting,
+            Some(&(gain, n(0.375))),
+            "{:?}",
+            deactivated.pending
+        );
+    }
+    plugin.close().expect("a close");
 }
 
 /// `Mode` is declared badly, which only its range or its steps say: its id is known and it is not read-only.
@@ -832,6 +840,7 @@ fn set_on_the_processor(processor: &mut Processor<f32>, value: f64) {
 fn the_processors_value_comes_back(context: &CaseContext<'_>) {
     let gain = spec::id::GAIN;
     let (mut controller, mut processor) = start(context, 0);
+    refuse_flushes(context.format, &mut controller, 0);
     let state = controller.save(StatePurpose::Project).expect("a state");
     set_on_the_processor(&mut processor, 0.25);
     controller
