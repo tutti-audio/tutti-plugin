@@ -80,7 +80,7 @@ pub mod block;
 pub mod table;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 26;
+pub const PROTOCOL: u32 = 27;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -166,6 +166,9 @@ pub enum Parent {
     X11(u32),
     /// A Win32 `HWND`.
     Win32(u64),
+    /// An `NSView` that the server in the app's process keeps, by the number it gave for it. It
+    /// means nothing to a server that is a process of its own.
+    AppKit(u64),
 }
 
 #[derive(Debug, Serialize, Deserialize)]

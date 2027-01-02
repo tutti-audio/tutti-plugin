@@ -18,6 +18,8 @@
 //!   `show` and `within`, which calls the plugin as the window needs the thread. What `resize` and `set_resizable` do to
 //!   the window is told to nobody. A window inside the app's that the OS destroys with the app's says `Event::Close`, and
 //!   from then on does nothing.
+//! - On macOS the server in the app's process has `views` instead: editors inside views of the app's, whose
+//!   `Views` and `ContainerView` stand for `Windows` and `Window`.
 //! - On macOS a `Window` floats above the normal windows while the app is in front and is ordered out while it is not
 //!   (`floating`); nothing of the server's interface says so.
 //! - `pool` runs one pass of a thread's loop, with what the OS wants around it (macOS: an autorelease pool).
@@ -52,10 +54,10 @@ use tutti_plugin_host::keyboard_types::{Key, KeyState, KeyboardEvent, Location, 
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use linux::{MainLoop, Window, Windows, pool, realtime};
-#[cfg(all(target_os = "macos", feature = "in-app"))]
-pub(crate) use macos::app_loop;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{CurrentWorkgroup, MainLoop, Membership, Window, Windows, pool, realtime};
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+pub(crate) use macos::{app_loop, views};
 #[cfg(not(target_os = "macos"))]
 pub(crate) use no_workgroup::{CurrentWorkgroup, Membership};
 #[cfg(unix)]

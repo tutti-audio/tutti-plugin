@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use tutti_plugin_client::{Front, InAppConnector, Offer};
+use tutti_plugin_client::raw_window_handle::WindowHandle;
+use tutti_plugin_client::{Front, InAppConnector, Offer, Progress};
 use tutti_plugin_host::MainThreadMarker;
 use tutti_plugin_host::web_time::Instant;
 use tutti_plugin_types::hosting::{self, NeverBlock};
@@ -46,6 +47,18 @@ impl Front for Door {
             .map_err(|_| gone())?;
         self.waker.wake();
         Ok(())
+    }
+
+    fn keep_view(&self, window: WindowHandle<'_>, progress: &Progress) -> Result<u64, Error> {
+        let Some(main) = MainThreadMarker::new() else {
+            let what = "open: an AppKit view is for the main thread";
+            return Err(Error::new(ErrorKind::WrongThread, what));
+        };
+        if !self.is_open.load(Ordering::Acquire) {
+            let what = "open: the server in your app was dropped";
+            return Err(Error::new(ErrorKind::Gone, what));
+        }
+        crate::os::views::keep(window, progress, main)
     }
 }
 
@@ -118,6 +131,13 @@ thread_local! {
     /// The process's front, once there is one: set and read on the main thread alone, and never by
     /// the run loop's calls.
     static FRONT: OnceCell<&'static MainFront> = const { OnceCell::new() };
+}
+
+/// Puts another limit on how long the servers of this program wait for a plugin to make its
+/// editor, for a trial; `None` for the usual one.
+#[doc(hidden)]
+pub fn set_in_app_open_limit(limit: Option<std::time::Duration>) {
+    crate::plugins::set_open_limit(limit);
 }
 
 /// A server while it lives.

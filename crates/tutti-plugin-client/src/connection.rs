@@ -30,7 +30,7 @@ use tutti_rt_lock::Mutex;
 use tutti_units::Normalized;
 
 use crate::answer::FromAnswer;
-use crate::front::{Front, Offer, Progress};
+use crate::front::{InAppConnector, Offer, Progress};
 use crate::group::{Group, Leader};
 use crate::limit_thread;
 use crate::notice_tracker::NoticeTracker;
@@ -54,6 +54,8 @@ pub(crate) struct Connection {
     stop: ShutdownHandle,
     reader: Option<JoinHandle<()>>,
     writer: Option<JoinHandle<()>>,
+    /// The way to a server in the app's process, and this connection's record there.
+    in_app: Option<(InAppConnector, Progress)>,
 }
 
 /// What serves a connection.
@@ -559,6 +561,7 @@ impl Connection {
             stop: stop.clone(),
             reader: None,
             writer: None,
+            in_app: None,
         };
         let (exit_sender, exit_receiver) = mpsc::sync_channel(1);
         // Given to the thread once it runs: a server whose thread does not start is reaped here.
@@ -611,10 +614,10 @@ impl Connection {
         Ok((Arc::new(connection), hello_reply))
     }
 
-    /// Offers `front` a connection and returns it at once, with the server's first message to
-    /// come.
+    /// Offers the server of `connector` a connection and returns it at once, with the server's
+    /// first message to come.
     pub(crate) fn connect(
-        front: &dyn Front,
+        connector: &InAppConnector,
         timeouts: Timeouts,
     ) -> Result<(Arc<Connection>, Reply<()>), Error> {
         let failed = |what: &str, e: std::io::Error| {
@@ -635,6 +638,7 @@ impl Connection {
             stop: stop.clone(),
             reader: None,
             writer: None,
+            in_app: Some((connector.clone(), progress.clone())),
         };
         limit_thread::enforce_limits_of(&shared).map_err(|e| failed("no thread to judge", e))?;
         let (hello, hello_reply) = hosting::channel();
@@ -649,7 +653,7 @@ impl Connection {
             .name("tp-server-write".to_owned())
             .spawn(move || write_messages(sender, &queued, &stop));
         connection.writer = Some(writer.map_err(|e| failed("no thread to write", e))?);
-        front.accept(Offer { end, progress })?;
+        connector.front().accept(Offer { end, progress })?;
         Ok((Arc::new(connection), hello_reply))
     }
 
@@ -678,6 +682,13 @@ impl Connection {
 
     pub(crate) fn exit_status(&self) -> Option<ExitStatus> {
         self.shared.exit_status()
+    }
+
+    /// The way to the server and this connection's record there, when it is in the app's process.
+    pub(crate) fn in_app(&self) -> Option<(&InAppConnector, &Progress)> {
+        self.in_app
+            .as_ref()
+            .map(|(connector, progress)| (connector, progress))
     }
 
     /// Whether the connection has ended, which does not wait and takes no lock.

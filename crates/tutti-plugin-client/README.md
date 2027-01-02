@@ -9,7 +9,8 @@ With it you can:
 - save and restore its state
 - follow what it says by itself, as one stream: what its user does in its window, what it needs of
   you, and that it crashed or hung
-- show its window, on its own or, on Windows and X11, inside yours
+- show its window, on its own or inside yours (on Windows and X11, and on macOS for Audio Units with the server
+  inside your app)
 
 Most apps use this through [`tutti-plugin`](../tutti-plugin), as its `server` module. It also turns
 your own app into the program the second process runs.

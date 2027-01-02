@@ -5,7 +5,7 @@ use tutti_plugin_host::web_time::Instant;
 use tutti_plugin_types::InstanceId;
 
 use crate::os::{self, Descriptor, Woken};
-use crate::plugins::{Instance, Plugins, State};
+use crate::plugins::{Editors, Instance, Plugins, State};
 
 impl Instance {
     /// `None` once the app has dropped the plugin's controller.
@@ -36,7 +36,10 @@ impl Plugins {
                 deadline = Some(deadline.map_or(due, |other| other.min(due)));
             }
         }
-        if let Some(windows) = &self.fronted.windows {
+        // A plugin that never makes its editor wakes nothing.
+        deadline = deadline.into_iter().chain(self.open_deadline()).min();
+        #[cfg_attr(not(feature = "in-app"), allow(irrefutable_let_patterns))]
+        if let Editors::Windows(windows) = &self.fronted.editors {
             windows.watch(None, &mut watch);
         }
         (watch, deadline)

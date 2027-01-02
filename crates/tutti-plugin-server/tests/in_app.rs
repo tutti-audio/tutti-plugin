@@ -10,6 +10,8 @@ mod macos;
 mod macos {
     pub(crate) fn run_as_child() {}
 
+    pub(crate) fn say_which_trial_panics() {}
+
     pub(crate) fn trials() -> Vec<libtest_mimic::Trial> {
         Vec::new()
     }
@@ -19,6 +21,7 @@ fn main() {
     // A trial of an app that ends runs this program again, as that app.
     macos::run_as_child();
     let mut arguments = libtest_mimic::Arguments::from_args();
+    macos::say_which_trial_panics();
     // On the main thread.
     arguments.test_threads = Some(1);
     libtest_mimic::run(&arguments, macos::trials()).exit();

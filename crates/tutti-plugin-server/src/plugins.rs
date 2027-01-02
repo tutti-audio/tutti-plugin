@@ -31,7 +31,9 @@ use crate::audio::AudioSignals;
 use crate::os::{CurrentWorkgroup, Waker};
 use crate::plugins::active::{ActivationEnd, Active};
 use crate::plugins::editor::EditorPlacement;
-pub(crate) use crate::plugins::front::{Fronted, Loads, Outbox};
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+pub(crate) use crate::plugins::editor::set_open_limit;
+pub(crate) use crate::plugins::front::{Editors, Fronted, Loads, Outbox};
 
 /// One loaded plugin.
 struct Instance {
@@ -257,14 +259,7 @@ impl Plugins {
             self.advance_activation(id);
         }
         for plugin in std::mem::take(&mut self.editors_to_close) {
-            if self.plugins.contains_key(&plugin) {
-                self.close_editor(plugin);
-                self.send_message(&Message::Notices {
-                    plugin,
-                    notices: vec![Notice::EditorClosed],
-                    turns: Vec::new(),
-                });
-            }
+            self.close_ended_editor(plugin);
         }
     }
 
@@ -628,7 +623,7 @@ impl Plugins {
     ) -> Answer {
         // A CLAP plugin and an Audio Unit are asked, which is cheap. A VST 3 plugin answers only by making its view,
         // which for many is their whole interface: it is taken to have one, and an open finds out.
-        let editor = self.fronted.windows.is_some()
+        let editor = self.fronted.editors.can_open()
             && (loaded.format() == Format::Vst3 || loaded.editor().is_some());
         let (plugin_id, name) = (loaded.plugin_id(), loaded.name().to_owned());
         let vendor = loaded.vendor().map(str::to_owned);

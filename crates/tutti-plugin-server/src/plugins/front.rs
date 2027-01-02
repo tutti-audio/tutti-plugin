@@ -44,14 +44,67 @@ pub(crate) enum Loads {
     SeparateAudioUnits,
 }
 
+/// Where a front's editors go.
+pub(crate) enum Editors {
+    /// Windows of the server's, its own or inside the app's: the front that is a program of its
+    /// own. They make its process an application of their own and take the process that started
+    /// it for the app.
+    Windows(os::Windows),
+    /// Containers in views of the app's: the front in the app on macOS. It makes no window, and
+    /// nothing of the core then reaches the application.
+    #[cfg(all(target_os = "macos", feature = "in-app"))]
+    Views(os::views::Views),
+    /// No editors.
+    #[cfg(all(not(target_os = "macos"), feature = "in-app"))]
+    None,
+}
+
+impl Editors {
+    /// Whether a plugin's editor can be opened at all.
+    pub(super) fn can_open(&self) -> bool {
+        match self {
+            Editors::Windows(_) => true,
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            Editors::Views(_) => true,
+            #[cfg(all(not(target_os = "macos"), feature = "in-app"))]
+            Editors::None => false,
+        }
+    }
+
+    /// Why `ask`, of an editor, is not served, if it is not.
+    fn refusal(&self, ask: &Ask<'_>) -> Option<&'static str> {
+        #[cfg_attr(
+            not(all(not(target_os = "macos"), feature = "in-app")),
+            allow(unused_variables)
+        )]
+        let is_of_editor = matches!(
+            ask,
+            Ask::OpenEditor { .. }
+                | Ask::OpenEditorIn { .. }
+                | Ask::EditorSize
+                | Ask::EditorCanResize
+                | Ask::EditorAdjustSize { .. }
+                | Ask::EditorSetSize { .. }
+                | Ask::EditorSetScale { .. }
+                | Ask::CloseEditor
+        );
+        match self {
+            Editors::Windows(_) => None,
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            Editors::Views(_) => matches!(ask, Ask::OpenEditor { .. }).then_some(
+                "editor: the server in your app makes no window: make one and call `open_in`",
+            ),
+            #[cfg(all(not(target_os = "macos"), feature = "in-app"))]
+            Editors::None => is_of_editor.then_some("editor: this server has no editors"),
+        }
+    }
+}
+
 /// What a front says of one connection.
 pub(crate) struct Fronted {
     pub(crate) on_audio_panic: OnAudioPanic,
     pub(crate) loads: Loads,
-    /// The editor windows, which the front that is a program of its own has: they make its process
-    /// an application of their own and take the process that started it for the app. A front
-    /// without them has no editors, and nothing of the core then reaches either.
-    pub(crate) windows: Option<os::Windows>,
+    pub(crate) editors: Editors,
     pub(crate) has_ara: bool,
     /// Told each call's number as it is taken.
     pub(crate) on_take: Option<Box<dyn Fn(u64)>>,
@@ -60,20 +113,11 @@ pub(crate) struct Fronted {
 impl Fronted {
     /// Why `ask` is not served here, if it is not.
     pub(super) fn refusal(&self, ask: &Ask<'_>) -> Option<Error> {
-        let what = match ask {
-            Ask::OpenEditor { .. }
-            | Ask::OpenEditorIn { .. }
-            | Ask::EditorSize
-            | Ask::EditorCanResize
-            | Ask::EditorAdjustSize { .. }
-            | Ask::EditorSetSize { .. }
-            | Ask::EditorSetScale { .. }
-            | Ask::CloseEditor
-                if self.windows.is_none() =>
-            {
-                "editor: the server in your app makes no window yet"
+        let what = match (self.editors.refusal(ask), ask) {
+            (Some(what), _) => what,
+            (None, Ask::Ara(_)) if !self.has_ara => {
+                "ara: the server in your app has no ARA: a server you spawn has"
             }
-            Ask::Ara(_) if !self.has_ara => "ara: the server in your app has no ARA yet",
             _ => return None,
         };
         Some(Error::new(ErrorKind::Unsupported, what))

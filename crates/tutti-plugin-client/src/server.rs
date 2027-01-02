@@ -285,8 +285,10 @@ impl Server {
     ///   process.
     /// - The connection ends at once, waiting for nothing, and its [`Exit`] has no status.
     /// - Dropping the last handle waits for neither the server nor the notify function.
-    /// - The server in the app loads Audio Units alone, and for now has no editors and no ARA:
-    ///   those calls fail with [`ErrorKind::Unsupported`].
+    /// - The server in the app loads Audio Units alone. Their editors go into views of yours
+    ///   ([`Editor::open_in`](crate::Editor#inside-your-view-on-macos)). It makes no window and has
+    ///   no ARA: [`Editor::open_window`](crate::Editor::open_window) and the ARA calls fail with
+    ///   [`ErrorKind::Unsupported`].
     ///
     /// On that thread, no wait of a [`Reply`] blocks: await it, or look with
     /// [`try_wait`](Reply::try_wait).
@@ -299,7 +301,7 @@ impl Server {
     /// - [`ErrorKind::Io`]: the system could not make the channel or a thread.
     /// - What the server refuses a connection with.
     pub fn connect(connector: &InAppConnector, timeouts: Timeouts) -> Reply<Server> {
-        once_greeted(Connection::connect(connector.front(), timeouts), "connect")
+        once_greeted(Connection::connect(connector, timeouts), "connect")
     }
 
     /// Loads a plugin in the server.

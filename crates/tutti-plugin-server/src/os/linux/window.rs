@@ -111,7 +111,7 @@ impl Windows {
         let Parent::X11(parent) = parent else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "a Win32 window, and the server's windows are X11's",
+                "not an X11 window, and the server's windows are X11's",
             ));
         };
         let display = self.display()?;

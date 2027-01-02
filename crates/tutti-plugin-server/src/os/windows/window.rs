@@ -126,7 +126,9 @@ impl Windows {
     pub(crate) fn create_inside(&mut self, parent: Parent) -> io::Result<Window> {
         let none = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, why.to_owned());
         let Parent::Win32(parent) = parent else {
-            return Err(none("an X11 window, and the server's windows are Win32's"));
+            return Err(none(
+                "not a Win32 window, and the server's windows are Win32's",
+            ));
         };
         let parent = parent as usize as HWND;
         // SAFETY: a look at the number, which need name no window.

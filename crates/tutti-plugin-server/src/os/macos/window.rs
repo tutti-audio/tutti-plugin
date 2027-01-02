@@ -556,7 +556,7 @@ impl Windows {
     pub(crate) fn create_inside(&mut self, _: Parent) -> io::Result<Window> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "macOS has no editor inside another app's window; `open` shows it in a window of the server's",
+            "macOS has no editor inside another app's window; `open_window` shows it in a window of the server's",
         ))
     }
 
