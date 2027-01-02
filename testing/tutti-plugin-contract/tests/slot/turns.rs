@@ -1649,8 +1649,30 @@ impl HeldServer {
         assert!(sent.expect("kill runs").success());
     }
 
+    /// Stops the server, and returns once the system says that every thread of it is stopped: `kill`
+    /// returns before they are.
     pub(crate) fn stop(&self) {
         self.signal("-STOP");
+        let deadline = Instant::now() + LIMIT;
+        while !self.is_stopped() {
+            assert!(Instant::now() < deadline, "the server does not stop");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        std::fs::read_dir(format!("/proc/{}/task", self.process))
+            .expect("the server's threads")
+            .all(|thread| {
+                let stat = thread.expect("a thread").path().join("stat");
+                // One that has ended since it was listed runs no more.
+                let Ok(stat) = std::fs::read_to_string(stat) else {
+                    return true;
+                };
+                // The state follows the name, which is in parentheses and may have any byte in it.
+                let (_, after) = stat.rsplit_once(')').expect("a thread's state");
+                after.trim_start().starts_with('T')
+            })
     }
 
     pub(crate) fn go_on(&self) {
