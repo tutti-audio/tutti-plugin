@@ -12,7 +12,7 @@ use tutti_midi1::channel_voice::{Message, NoteNumber};
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_param::Controls;
 use tutti_plugin_slot::{Gap, SlotBlock};
-use tutti_plugin_types::{ErrorKind, Event, Notice, ProcessStatus, PushErrorKind};
+use tutti_plugin_types::{ErrorKind, Event, Notice, ProcessStatus, PushErrorKind, TrackInfo};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Losses, Samples, Tail, Velocity};
 
@@ -198,6 +198,72 @@ pub(crate) fn a_knob_turned_while_a_block_runs_wins<P: Instance>(
     let heard = plays_at(&mut processor, layout);
     assert!(is_level(heard, 0.75), "the plugin plays {heard} dB");
     assert_eq!(knob_value(&slot, spec::id::GAIN), 0.75);
+}
+
+/// A plugin in the slot under `script`, whose reading the slot asks for while a block has a turn
+/// of `Gain` on its way: 0.25 at first, then `turn`. Returns the processor once all is answered.
+fn asked_while_a_turn_is_on_its_way<P: Instance>(
+    slot: &mut PluginSlot<P>,
+    load: &mut dyn FnMut() -> P,
+    layout: &Layout,
+    script: u8,
+    turn: f64,
+) -> SlotProcessor<P, f32> {
+    let mut processor = levelled(slot, load);
+    // The script comes by a state, which every part of the plugin is given.
+    let scripted = State::new(transcript::encode(&Saved {
+        word: spec::script::LEVEL,
+        values: [0.25, 0.0, 0.0, 0.0, f64::from(script) / 255.0, 0.5],
+        ..Saved::default()
+    }));
+    let call = slot
+        .restore(&SavedSlot {
+            state: Some(scripted),
+            ..SavedSlot::default()
+        })
+        .expect("asked");
+    slot.wait(call).expect("restored");
+    go_on(slot);
+    plays_at(&mut processor, layout);
+    go_on(slot);
+    knob(slot, spec::id::GAIN, turn);
+    during_a_block(&mut processor, layout, Then::Play, || {
+        // The plugin says at the track that its values changed, which the slot then reads.
+        slot.set_track(&TrackInfo::default());
+        go_on(slot);
+    });
+    go_on(slot);
+    plays_at(&mut processor, layout);
+    go_on(slot);
+    processor
+}
+
+/// The reading right after a block may still have the value from before it, as an Audio Unit in a
+/// process of its own has for a moment. It does not undo the turn the block carried.
+pub(crate) fn a_reading_from_before_a_block_does_not_undo_its_turn<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let script = spec::trigger::STALE_GAIN;
+    let mut processor = asked_while_a_turn_is_on_its_way(&mut slot, &mut load, layout, script, 0.5);
+    assert_eq!(knob_value(&slot, spec::id::GAIN), 0.5);
+    assert!(is_level(plays_at(&mut processor, layout), 0.5));
+}
+
+/// A plugin that changes a value of its own while a block carries the app's: only a reading after
+/// the block says which of the two it has.
+pub(crate) fn a_value_the_plugin_changes_in_its_block_is_read_after_it<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let script = spec::trigger::OWN_GAIN;
+    let mut processor = asked_while_a_turn_is_on_its_way(&mut slot, &mut load, layout, script, 0.5);
+    assert_eq!(knob_value(&slot, spec::id::GAIN), 0.125);
+    assert!(is_level(plays_at(&mut processor, layout), 0.125));
 }
 
 pub(crate) fn a_later_turn_wins_over_a_set_not_yet_answered<P: Instance>(

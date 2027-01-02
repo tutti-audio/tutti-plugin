@@ -395,6 +395,14 @@ pub(crate) const LATENCY_KNOB: u8 = 124;
 pub(crate) const LATENCY_STEP: u32 = 64;
 /// In one call: the audio ports changed, and the plugin asks to be restarted.
 pub(crate) const PORTS_AND_RESTART: u8 = 125;
+/// When told the track, as [`VALUES`] with nothing changed. The first time `Gain` is asked for after a block or
+/// the host's set gave it a value, it still reads what it was before.
+pub(crate) const STALE_GAIN: u8 = 126;
+/// When told the track, `Gain` is [`OWN_GAIN_AT`], then as [`VALUES`], and whatever a block or the host's set
+/// gives `Gain` from then on, the plugin makes that of it.
+pub(crate) const OWN_GAIN: u8 = 127;
+/// The normalized value [`OWN_GAIN`] makes of `Gain`.
+pub(crate) const OWN_GAIN_AT: f64 = 0.125;
 
 /// More commands than either binding's queue holds.
 pub(crate) const FLOOD_COMMANDS: u32 = 300;

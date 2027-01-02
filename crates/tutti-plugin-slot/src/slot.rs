@@ -101,6 +101,8 @@ struct Live<P: Instance> {
     early: VecDeque<Report>,
     /// A reading did not say what a knob is at, since a value of the app's was on its way.
     needs_reading: bool,
+    /// The reading that was asked for this, until it or a later one has come.
+    asked_again: Option<ValueMark>,
     /// The plugin asked for a restart that is not done yet, however often it asked.
     is_restart_kept: bool,
 }
@@ -115,6 +117,7 @@ impl<P: Instance> Live<P> {
             read_to: None,
             early,
             needs_reading: false,
+            asked_again: None,
             is_restart_kept: false,
         }
     }
@@ -263,7 +266,10 @@ const RESTART_SPACING: Duration = Duration::from_secs(1);
 ///
 /// A knob you turn reaches the plugin with the next block, or, while none runs, through the slot's
 /// own calls. When you and the plugin, from its window for one, change a parameter at the same
-/// moment, the plugin decides which stands, and the knob then shows that one.
+/// moment, the plugin decides which stands, and the knob then shows that one. A plugin can answer
+/// the value it had before a block for a moment after it, so that value is not taken from the
+/// reading right after: a plugin that chose exactly it in the block that brought your turn leaves
+/// the knob at yours.
 ///
 /// See the [crate's example](crate).
 pub struct PluginSlot<P: Instance, F: Float = f32> {
@@ -1334,7 +1340,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             if !self.slot.flags.is_value_on_way() {
                 live.needs_reading = false;
                 let now = lock(&self.knobs).now(false);
-                live.read_values(now);
+                live.asked_again = live.read_values(now);
             }
         }
         let found = self.look(&mut live, cx);
@@ -1485,10 +1491,15 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                     live.read_to = Some(at);
                     // One that failed leaves the knobs as they are.
                     if let Some(asked) = live.asked(at) {
+                        let is_again = live.asked_again.is_some_and(|mark| at >= mark);
+                        if is_again {
+                            live.asked_again = None;
+                        }
                         let mut knobs = lock(&self.knobs);
                         let is_on_way = self.slot.flags.is_value_on_way();
                         for (id, value) in values.into_iter().flatten() {
-                            live.needs_reading |= knobs.follow(id, value, asked, is_on_way);
+                            live.needs_reading |=
+                                knobs.follow(id, value, asked, is_on_way, is_again);
                         }
                         drop(knobs);
                         self.events.push_back(SlotEvent::ValuesRead);
@@ -2144,7 +2155,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             // Given to the old one, or turned while this one was asked.
             knobs.turn_again(arrival.asked);
             for &(id, value) in &values {
-                arrival.live.needs_reading |= knobs.follow(id, value, arrival.asked, false);
+                arrival.live.needs_reading |= knobs.follow(id, value, arrival.asked, false, false);
             }
             self.make_knobs(&mut knobs, &values);
             // Not to be given a second time: a VST 3 plugin in a server takes a value given again

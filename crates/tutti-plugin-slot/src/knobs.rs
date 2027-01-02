@@ -51,6 +51,10 @@ impl SlotParams {
     }
 }
 
+/// How far apart two values are that an `f32` makes of one: a format keeps a value on a scale of
+/// its own, and reading it back rounds it.
+const SAME: f64 = 1.0e-6;
+
 /// The reading end of the knobs, under the slot's lock.
 pub(crate) struct Knobs {
     ids: Arc<[ParamId]>,
@@ -67,6 +71,14 @@ pub(crate) struct Knobs {
     driven: Box<[bool]>,
     /// A block has taken this one's value, and may not have sent it to the plugin.
     on_way: Box<[bool]>,
+    /// The value the plugin has, as far as the knobs know: the last one given to it or read of
+    /// it.
+    has: Box<[f64]>,
+    /// For a value a block took last, what the plugin had before it. Else NaN.
+    before: Box<[f64]>,
+    /// For a parameter whose reading is to be asked again, the value a block's replaced, which the
+    /// plugin may still answer. Else NaN.
+    replaced: Box<[f64]>,
 }
 
 /// A point between the writes and edits of the knobs.
@@ -96,6 +108,9 @@ impl Knobs {
             edits: 0,
             driven: vec![false; values.len()].into(),
             on_way: vec![false; values.len()].into(),
+            has: values.iter().map(|&(_, value)| value.get()).collect(),
+            before: vec![f64::NAN; values.len()].into(),
+            replaced: vec![f64::NAN; values.len()].into(),
         };
         (knobs, SlotParams { index, bank })
     }
@@ -148,6 +163,8 @@ impl Knobs {
             takes,
             taken_at,
             on_way,
+            has,
+            before,
             ..
         } = self;
         writes.drain(|at, value| {
@@ -157,6 +174,8 @@ impl Knobs {
             if let Some(value) = Normalized::new(value) {
                 accept(ids[at], value);
             }
+            has[at] = value;
+            before[at] = f64::NAN;
             taken_at[at] = *takes;
             true
         });
@@ -185,11 +204,15 @@ impl Knobs {
             takes,
             taken_at,
             on_way,
+            has,
+            before,
             ..
         } = self;
         writes.drain(|at, value| {
             let is_taken = Normalized::new(value).is_none_or(|value| accept(ids[at], value));
             if is_taken {
+                before[at] = has[at];
+                has[at] = value;
                 taken_at[at] = *takes;
                 on_way[at] = true;
                 is_on_way = true;
@@ -215,6 +238,8 @@ impl Knobs {
     pub(crate) fn turn_unsent_again(&mut self) {
         for (at, is_on_way) in self.on_way.iter_mut().enumerate() {
             if std::mem::take(is_on_way) {
+                // The plugin has what it had.
+                self.has[at] = std::mem::replace(&mut self.before[at], f64::NAN);
                 self.writes.resend(at);
             }
         }
@@ -274,12 +299,16 @@ impl Knobs {
             writes,
             takes,
             taken_at,
+            has: plugins,
+            before,
             ..
         } = self;
         let mut forgotten = Vec::new();
         writes.drain(|at, value| {
             let is_had = has[at] == Some(value);
             if is_had {
+                plugins[at] = value;
+                before[at] = f64::NAN;
                 taken_at[at] = *takes;
                 forgotten.push(at);
             }
@@ -330,12 +359,18 @@ impl Knobs {
     ///
     /// Returns whether the plugin has to be asked again: a value of the app's was taken for it
     /// since, or is on its way, so this answer does not say which of the two it has now.
+    ///
+    /// `is_again` for the answer to that second asking, right after a block. A plugin may still
+    /// answer the value it had before the block then, as an Audio Unit in a process of its own
+    /// does for a moment, so that one value is passed over. A plugin that chose exactly that
+    /// value in that block is passed over too: the knob then keeps what the app set.
     pub(crate) fn follow(
         &mut self,
         id: ParamId,
         value: Normalized,
         asked: Moment,
         is_value_on_way: bool,
+        is_again: bool,
     ) -> bool {
         let Some(at) = self.at(id) else {
             return false;
@@ -343,16 +378,36 @@ impl Knobs {
         if self.driven[at] {
             return false;
         }
+        let replaced = match is_again {
+            true => std::mem::replace(&mut self.replaced[at], f64::NAN),
+            false => f64::NAN,
+        };
         if is_value_on_way && self.on_way[at] {
+            self.replaced[at] = self.before[at];
             return true;
         }
-        !self.writes.follow(at, value.get(), asked.stamp) && !self.writes.is_written(at)
+        if (value.get() - replaced).abs() <= SAME {
+            return false;
+        }
+        if self.writes.follow(at, value.get(), asked.stamp) {
+            self.has[at] = value.get();
+            self.before[at] = f64::NAN;
+            return false;
+        }
+        let is_unsure = !self.writes.is_written(at);
+        if is_unsure {
+            self.replaced[at] = self.before[at];
+        }
+        is_unsure
     }
 
     /// Sets the cell to a value that was saved, unless the app has set it since `since`.
     pub(crate) fn load(&mut self, id: ParamId, value: Normalized, since: Moment) {
-        if let Some(at) = self.at(id) {
-            self.writes.follow(at, value.get(), since.stamp);
+        if let Some(at) = self.at(id)
+            && self.writes.follow(at, value.get(), since.stamp)
+        {
+            self.has[at] = value.get();
+            self.before[at] = f64::NAN;
         }
     }
 
@@ -380,6 +435,9 @@ impl Knobs {
         let is_unsure = self.newer_than(read)[at] || self.on_way[at];
         let now = self.writes.stamp();
         self.writes.follow(at, value.get(), now);
+        self.has[at] = value.get();
+        self.before[at] = f64::NAN;
+        self.replaced[at] = f64::NAN;
         self.edits += 1;
         self.edited_at[at] = self.edits;
         is_unsure

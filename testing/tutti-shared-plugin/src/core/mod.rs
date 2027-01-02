@@ -99,6 +99,8 @@ struct Inner {
     keys: Keys,
     /// Whether the processor was given the `Script` parameter since the shell last asked.
     triggered: bool,
+    /// What `Gain` reads once, under [`trigger::STALE_GAIN`].
+    stale_gain: Option<f64>,
     /// An edit waits for the flush the plugin asked for.
     edit_asked: bool,
     /// The size of the object's fake editor.
@@ -201,6 +203,7 @@ impl Core {
                 },
                 keys: Keys::default(),
                 triggered: false,
+                stale_gain: None,
                 edit_asked: false,
                 editor: editor::SIZE,
                 window: None,
@@ -336,7 +339,13 @@ impl Core {
 
     /// [`Core::reported_plain`], normalized.
     pub(crate) fn reported_normalized(&self, id: u32) -> Option<f64> {
-        let value = self.normalized(id)?;
+        let stale = (id == spec::GAIN)
+            .then(|| self.lock().stale_gain.take())
+            .flatten();
+        let value = match stale {
+            Some(value) => value,
+            None => self.normalized(id)?,
+        };
         let script = self.script();
         Some(match id {
             spec::GAIN if script.nan_value => f64::NAN,
@@ -457,7 +466,9 @@ impl Core {
     pub(crate) fn automate(&self, id: u32, offset: u32, received: f64, plain: f64) {
         self.note(Kind::ParamIn, id, received);
         self.note(Kind::ParamAt, id, f64::from(offset));
+        let before = self.normalized(id);
         self.set_plain(id, plain);
+        self.given(id, before);
         let mut inner = self.lock();
         inner.triggered |= id == spec::SCRIPT;
         if id == spec::GAIN && inner.level.len < CHANGES {
@@ -466,6 +477,19 @@ impl Core {
             let at = inner.level.len;
             inner.level.changes[at] = (offset, now);
             inner.level.len += 1;
+        }
+    }
+
+    /// What [`trigger::STALE_GAIN`] and [`trigger::OWN_GAIN`] make of a value just given to `id`, which read
+    /// `before`.
+    pub(crate) fn given(&self, id: u32, before: Option<f64>) {
+        if id != spec::GAIN {
+            return;
+        }
+        match self.trigger() {
+            trigger::STALE_GAIN => self.lock().stale_gain = before,
+            trigger::OWN_GAIN => self.set_normalized(id, trigger::OWN_GAIN_AT),
+            _ => {}
         }
     }
 
