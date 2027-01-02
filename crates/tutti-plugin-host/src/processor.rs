@@ -680,11 +680,18 @@ impl<F: Float> Processor<F> {
     }
 
     /// Ends every note that is sounding, without clearing the sound the plugin still has: the next
-    /// block starts with a note-off for each. Releases and tails go on.
+    /// block starts with a note-off for each, and lifts the sustain, sostenuto and soft pedals
+    /// that you put down. Releases and tails go on.
     ///
     /// Use it when nobody knows any more which notes you had started, such as a part of your app
     /// that takes this processor over. [`reset`](Self::reset) does this and cuts the sound too.
     /// Events you already pushed for the next block are kept.
+    ///
+    /// # Format details
+    ///
+    /// A pedal is one you pushed as a MIDI controller (64, 66 or 67), which a VST 3 plugin has as
+    /// the parameter it maps it to: that is set to 0. A pedal pressed in the plugin's own window,
+    /// or a parameter you set yourself, is not known to be one and stays.
     pub fn end_notes(&mut self) {
         self.input.reset();
     }
@@ -692,7 +699,8 @@ impl<F: Float> Processor<F> {
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays.
     ///
     /// Use it when playback jumps to another place. The next block starts with a note-off for every
-    /// note that was sounding. Events you already pushed for that block are kept.
+    /// note that was sounding, and lifts the pedals as [`end_notes`](Self::end_notes) does. Events
+    /// you already pushed for that block are kept.
     ///
     /// # Errors
     ///

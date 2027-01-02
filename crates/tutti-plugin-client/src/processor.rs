@@ -386,7 +386,8 @@ impl<F: Float> Processor<F> {
     }
 
     /// Ends every note that is sounding, without clearing the sound the plugin still has: the next
-    /// block starts with a note-off for each. Releases and tails go on.
+    /// block starts with a note-off for each, and lifts the sustain, sostenuto and soft pedals
+    /// that you put down. Releases and tails go on.
     ///
     /// Use it when nobody knows any more which notes you had started, such as a part of your app
     /// that takes this processor over. [`reset`](Self::reset) does this and cuts the sound too.

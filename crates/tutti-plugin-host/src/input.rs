@@ -18,6 +18,7 @@ use tutti_plugin_types::{
 use tutti_units::{Bipolar, Losses, Normalized, RoundFrom, Samples};
 
 use crate::note_table::{BlockEvent, Note, NoteTable};
+use crate::pedals::Pedals;
 
 /// The controllers of one channel that can be mapped to parameters: MIDI's 128, then the channel
 /// pressure and the pitch bend.
@@ -112,6 +113,8 @@ pub(crate) struct NotePort {
 /// What a change of a parameter came from. At one offset the plugin is given them in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Source {
+    /// A pedal lifted because the notes ended, before anything pushed.
+    Lift,
     /// A MIDI message pushed as an event.
     Controller,
     /// A change pushed by name.
@@ -227,10 +230,16 @@ impl BlockParams {
     /// Puts the changes in offset order: those of the controllers and those by name are each in
     /// order and not with one another. The key is unique, and an unstable sort allocates nothing.
     fn sort(&mut self) {
-        if self.controllers > 0 {
+        if self.controllers > 0 || self.lifts() > 0 {
             self.changes
                 .sort_unstable_by_key(|t| (t.offset, t.value.source, t.value.pushed));
         }
+    }
+
+    /// How many of the changes lift a pedal.
+    fn lifts(&self) -> usize {
+        let lift = |change: &&Timed<ValueChange>| change.value.source == Source::Lift;
+        self.changes.iter().filter(lift).count()
     }
 
     /// Forgets the changes pushed by name, and keeps those of controllers. Returns how many it
@@ -241,7 +250,7 @@ impl BlockParams {
             self.changed.remove(change.value.slot);
         }
         self.changes
-            .retain(|change| change.value.source == Source::Controller);
+            .retain(|change| change.value.source != Source::Change);
         for change in &self.changes {
             self.changed.insert(change.value.slot);
         }
@@ -321,6 +330,7 @@ pub(crate) struct BlockInput {
     last_event: Option<Samples>,
     pub(crate) params: BlockParams,
     table: NoteTable,
+    pedals: Pedals,
     /// The pushed system exclusive bytes, one message after another. Never longer than
     /// [`MAX_SYSEX_BYTES`].
     bytes: Vec<u8>,
@@ -365,6 +375,7 @@ impl BlockInput {
             reserved: notes,
             last_event: None,
             table: NoteTable::new(notes),
+            pedals: Pedals::new(ports.len()),
             bytes: Vec::with_capacity(MAX_SYSEX_BYTES),
             events: Vec::with_capacity(events.saturating_add(notes).saturating_add(notes)),
             counts: InputCounts::default(),
@@ -394,6 +405,7 @@ impl BlockInput {
                     }
                 }
                 self.last_event = Some(event.offset);
+                self.pedals.push(&event.value);
                 Ok(())
             }
             Err(kind) => {
@@ -603,9 +615,62 @@ impl BlockInput {
         {
             return Err("process: a pushed event is at or past the block's frames");
         }
-        self.params.sort();
         self.table.resolve(&mut self.pushed, &mut self.events);
+        self.lift_pedals();
+        self.params.sort();
         Ok(())
+    }
+
+    /// Puts at the block's start what lets up the pedals that are to be lifted, as far as it has
+    /// room beside what was pushed.
+    fn lift_pedals(&mut self) {
+        let most = self
+            .most_events
+            .saturating_add(self.reserved.saturating_mul(2));
+        let resolved = self.events.len();
+        let BlockInput {
+            pedals,
+            events,
+            params,
+            maps,
+            accepts,
+            ..
+        } = self;
+        pedals.begin(|pedal| {
+            let Some(message) = pedal.up() else {
+                return true;
+            };
+            match maps.get(usize::from(pedal.port)).and_then(Option::as_ref) {
+                // A VST 3 plugin has the pedal as the parameter it mapped it to.
+                Some(map) => {
+                    let mapped = controller_value(message).and_then(|(controller, value)| {
+                        Some((map.slot(usize::from(pedal.channel), controller)?, value))
+                    });
+                    let Some((slot, value)) = mapped else {
+                        return true;
+                    };
+                    let has_room = params.change_room(slot, accepts.most_params_changed);
+                    if has_room {
+                        params.add_change(Samples::ZERO, slot, value, Source::Lift);
+                    }
+                    has_room
+                }
+                None => {
+                    let has_room = events.len() < most;
+                    if has_room {
+                        let up = BlockEvent::Midi {
+                            port: pedal.port,
+                            channel: pedal.channel,
+                            message,
+                        };
+                        events.push(Timed::new(Samples::ZERO, up));
+                    }
+                    has_room
+                }
+            }
+        });
+        let lifted = self.events.len() - resolved;
+        self.events.rotate_right(lifted);
     }
 
     /// Counts events of the block that the format has no form of, or the plugin did not take.
@@ -615,6 +680,7 @@ impl BlockInput {
 
     /// Ends the block: what was pushed for it is gone, delivered or not.
     pub(crate) fn end(&mut self, ran: bool) {
+        self.pedals.end(ran);
         if ran {
             self.table.commit();
             let as_midi = self.events.iter().filter(
@@ -628,8 +694,10 @@ impl BlockInput {
             self.table.roll_back();
             let controllers = self.params.controllers;
             self.counts.events_lost += lost(self.pushed.len() + controllers);
-            self.counts.params_lost +=
-                lost(self.params.changes.len() - controllers + self.params.modulations.len());
+            self.counts.params_lost += lost(
+                self.params.changes.len() - controllers - self.params.lifts()
+                    + self.params.modulations.len(),
+            );
         }
         self.clear();
     }
@@ -641,11 +709,14 @@ impl BlockInput {
         self.pushed.clear();
         self.bytes.clear();
         self.events.clear();
+        self.pedals.clear();
     }
 
-    /// The plugin's audio state was cleared: the next block stops every note that was sounding.
+    /// The plugin's notes are over: the next block stops every note that was sounding, and lifts
+    /// every pedal that was down.
     pub(crate) fn reset(&mut self) {
         self.table.reset();
+        self.pedals.lift();
     }
 
     /// The block's events, in the order the plugin is to hear them.

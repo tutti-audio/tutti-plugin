@@ -8,6 +8,9 @@
   `Continue` for an endless or unknown one. Before, it always answered `Continue`.
 - `Processor::end_notes` releases every sounding note at the next block and cuts no sound. The
   processor of `tutti-plugin-client` has it too.
+- `Processor::end_notes` and `Processor::reset` lift the sustain, sostenuto and soft pedals that
+  were pushed down, in both hostings. Before, a held pedal sustained the notes on after their Note
+  Offs, and a VST 3 plugin kept the pedal's parameter down over a reset.
 - `tutti-plugin-client`: `Processor::process_deadline` sends a block and receives it in one call,
   and checks the output views before it sends. With `send` and `recv_deadline` apart, a block
   refused for its views still waits, and every later `send` fails with `Busy`.

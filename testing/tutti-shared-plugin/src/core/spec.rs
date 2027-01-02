@@ -124,6 +124,7 @@ pub(crate) fn mapped(bus: i32, channel: i16, controller: i16) -> Option<u32> {
         (1, 0, 74) | (0, 0, 128) => MODE,
         (0, 0, 1) => HIDDEN,
         (0, 0, 2) => METER,
+        (0, 0, 64) => TONE,
         (0, 0, 3) => 99,
         _ => return None,
     })

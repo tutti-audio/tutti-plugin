@@ -47,6 +47,7 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
             the_room_of_a_change,
         ),
         ("a_change_wins_over_a_controller", the_change_wins),
+        ("a_reset_lifts_the_pedals_that_are_down", pedals_are_lifted),
         (
             "controllers_and_changes_arrive_in_offset_order",
             pushed_in_turn,
@@ -343,6 +344,29 @@ fn pushed_in_turn(context: &CaseContext<'_>) {
             (40, of_127(64)),
         ]
     );
+    end(controller, processor);
+}
+
+/// A pedal put down as a controller is its parameter, so a reset puts that back at 0, before what is pushed for the
+/// block, and once.
+fn pedals_are_lifted(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
+    push(&mut processor, 0, midi(0, 0, control(64, 127)));
+    run(&mut processor);
+    heard(&mut controller);
+    reset(&mut processor);
+    push(&mut processor, 5, midi(0, 0, control(74, 64)));
+    run(&mut processor);
+    // A step: where the parameter was, and where it goes.
+    assert_eq!(
+        at(&mut controller, &[0]),
+        [(0, spec::id::TONE, 1.0), (0, spec::id::TONE, 0.0)]
+    );
+    let all = heard(&mut controller);
+    reset(&mut processor);
+    run(&mut processor);
+    assert_eq!(heard(&mut controller), all, "lifted once");
+    assert_eq!(processor.counts().input_events_lost, Losses::ZERO);
     end(controller, processor);
 }
 
