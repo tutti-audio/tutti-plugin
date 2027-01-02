@@ -300,7 +300,8 @@ impl<'a> Editor<'a> {
     /// asking has no end of its own: give the open up after as long as you see fit. Once a unit has
     /// given its view it is not asked again: [`close`](Self::close) hides it. Once the system, or
     /// a failed block, has said that its process ended, the open fails with
-    /// [`ErrorKind::Gone`](crate::ErrorKind::Gone).
+    /// [`ErrorKind::Gone`](crate::ErrorKind::Gone). Until you have taken the notice of that end,
+    /// the plugin may also say that it has no editor.
     ///
     /// For an Audio Unit in another process, your app must have its `NSApplication` before it
     /// opens the editor. This crate makes none: without one the open fails with
