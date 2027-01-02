@@ -191,6 +191,13 @@ impl<S: State> EditorBinding for AuPlugin<S> {
                 "open: the editor is open already",
             ));
         }
+        // A view of a unit whose process ended shows nothing.
+        if self.about.has_told_of_end {
+            return Err(Error::new(
+                ErrorKind::Gone,
+                "open: the plugin's process ended; load it again",
+            ));
+        }
         let opening = Opening::begin_open(&self.about.editor);
         let mut request = self.unit.request_view();
         let mut window = Some((parent, sized));

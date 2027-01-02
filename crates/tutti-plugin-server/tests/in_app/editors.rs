@@ -25,7 +25,9 @@ use tutti_plugin_client::raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
 use tutti_plugin_client::tutti_plugin_db::{AuId, PluginId};
-use tutti_plugin_client::{Editor, EditorSize, Loaded, Notice, Report, RestartReasons};
+use tutti_plugin_client::{
+    Editor, EditorSize, Loaded, Notice, Report, RestartReasons, StatePurpose,
+};
 
 use super::{
     ErrorKind, LONG, Timeouts, default_mode, drive, host, hosting_processes, load, load_in_app,
@@ -182,10 +184,21 @@ fn turn_until_empty(view: &NSView) {
     });
 }
 
+/// Says that an open took so long that the unit was asked again: for no answer, or for one that
+/// showed nothing, which was then cured.
+fn say_a_slow_open(began: Instant) {
+    let took = began.elapsed();
+    if took > Duration::from_secs(1) {
+        println!("asked again: an open took {took:?}");
+    }
+}
+
 /// Opens the editor of `loaded` in `view`, which is to show the unit's view.
 fn open(loaded: &mut Loaded, view: &AppView) -> EditorSize {
     let mut editor = loaded.plugin.editor().expect("an editor");
+    let began = Instant::now();
     let size = drive(&mut editor.open_in(view, 2.0)).expect("the editor opens");
+    say_a_slow_open(began);
     if let Err(why) = shows_the_units_view(view, size) {
         panic!("{why}");
     }
@@ -197,11 +210,13 @@ fn open(loaded: &mut Loaded, view: &AppView) -> EditorSize {
 fn shows_the_units_view(view: &NSView, size: EditorSize) -> Result<(), String> {
     let units = the_container(view).subviews().objectAtIndex(0);
     let inside = units.subviews().count();
-    if size.width > 1 && size.height > 1 && inside > 0 {
+    // The unit's own frame too: a view with no size is answered as 600 by 400.
+    let own = units.frame().size;
+    if size.width > 1 && size.height > 1 && own.width > 1.0 && own.height > 1.0 && inside > 0 {
         Ok(())
     } else {
         Err(format!(
-            "an empty view: {size:?}, with {inside} views in it"
+            "an empty view: {size:?}, the unit's {own:?}, with {inside} views in it"
         ))
     }
 }
@@ -556,6 +571,55 @@ fn an_editor_opens_again_while_blocks_render() {
             });
         });
     });
+}
+
+/// A state put back while the editor is hidden: the same view shows it.
+fn an_editor_opens_after_a_state_is_restored_while_it_is_hidden() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let state = drive(&mut loaded.plugin.save(StatePurpose::Project)).expect("saves");
+    open_and_close(&mut loaded).expect("opens");
+    drive(&mut loaded.plugin.restore(&state, StatePurpose::Project)).expect("restores");
+    open_and_close(&mut loaded).expect("opens again");
+}
+
+/// The view kept from before the unit's process ended shows nothing: it is not opened again.
+fn a_unit_that_ends_while_its_editor_is_hidden_is_not_shown_again() {
+    application();
+    let server = server();
+    let before = hosting_processes();
+    let mut loaded = load(&server.connector());
+    let hosts = units_process(&before);
+    assert!(
+        !hosts.is_empty(),
+        "no process of Apple's came to host the unit"
+    );
+    open_and_close(&mut loaded).expect("opens");
+    for id in hosts {
+        let said = said_by("kill", &["-9", &id.to_string()]);
+        println!("kill -9 {id}: {said}");
+    }
+    let reload = Notice::Restart(RestartReasons::RELOAD);
+    let mut told = Vec::new();
+    turn_until("the app is told to load it again", || {
+        notices(&mut loaded.reports, &mut told);
+        told.contains(&reload)
+    });
+    let (_window, view) = window(false);
+    let answer = drive(
+        &mut loaded
+            .plugin
+            .editor()
+            .expect("an editor")
+            .open_in(&*view, 1.0),
+    );
+    assert_eq!(
+        answer.expect_err("its process ended").kind(),
+        ErrorKind::Gone
+    );
+    assert_eq!(view.subviews().count(), 0);
+    open_and_close(&mut load(&server.connector())).expect("a reload opens");
 }
 
 fn a_plugin_dropped_leaves_no_view_of_its_units() {
@@ -1062,6 +1126,7 @@ fn open_count(usual: usize) -> usize {
 fn open_and_close(loaded: &mut Loaded) -> Result<(), String> {
     autoreleasepool(|_| {
         let (_window, view) = window(false);
+        let began = Instant::now();
         let answer = drive(
             &mut loaded
                 .plugin
@@ -1069,6 +1134,7 @@ fn open_and_close(loaded: &mut Loaded) -> Result<(), String> {
                 .expect("an editor")
                 .open_in(&*view, 1.0),
         );
+        say_a_slow_open(began);
         let size = answer.map_err(|error| error.to_string())?;
         // Closed also when it shows nothing, for the next open.
         let shown = shows_the_units_view(&view, size);
@@ -1108,7 +1174,8 @@ pub(super) fn open_as_child(count: &str) -> ! {
     let mut failed = 0;
     for at in 0..count {
         let mut loaded = load(&server.connector());
-        if let Err(why) = open_and_close(&mut loaded) {
+        // And twice more, for what a first open had to cure to show again.
+        if let Err(why) = (0..3).try_for_each(|_| open_and_close(&mut loaded)) {
             println!("open {at} failed: {why}");
             failed += 1;
         }
@@ -1164,6 +1231,8 @@ pub(super) fn trials() -> Vec<Trial> {
         an_editor_closed_and_opened_again_is_the_same_view,
         an_editor_opens_again_while_blocks_render,
         a_plugin_dropped_leaves_no_view_of_its_units,
+        an_editor_opens_after_a_state_is_restored_while_it_is_hidden,
+        a_unit_that_ends_while_its_editor_is_hidden_is_not_shown_again,
         the_editor_stays_at_the_top_left_of_a_view_that_is_resized,
         a_size_the_unit_takes_is_followed,
         a_resize_leaves_the_container_as_large_as_the_units_view,
