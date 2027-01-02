@@ -1277,7 +1277,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 id,
                 kind: tutti_plugin_types::EditKind::Value(value),
             } => asks.reading = lock(&self.knobs).edit(*id, *value, read),
-            Notice::ParamsChanged { values: true, .. } => asks.reading = true,
+            // A changed range reads as another value.
+            Notice::ParamsChanged { values, info } if *values || *info => asks.reading = true,
             Notice::Restart(reasons) => {
                 asks.restart = reasons.intersects(RestartReasons::PORTS | RestartReasons::LATENCY);
                 if !reasons.contains(RestartReasons::RELOAD) {
