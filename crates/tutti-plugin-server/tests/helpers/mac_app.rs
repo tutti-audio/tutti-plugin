@@ -184,6 +184,12 @@ mod mac {
             seen.0, seen.1, seen.2
         );
         println!("{said}");
+        eprintln!(
+            "probe {} app: {said}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |at| at.as_millis() % 1_000_000)
+        );
         assert!(is_so, "{said}");
     }
 
@@ -275,11 +281,30 @@ mod mac {
         let (second_server, second, _) = opened(server, id, file);
         expect(&app, "a second server", width, true, 2, 2);
         println!("a second server: {}", in_front_is());
+        eprintln!(
+            "probe {} app: dropping the second",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |at| at.as_millis() % 1_000_000)
+        );
         drop(second);
         drop(second_server);
+        eprintln!(
+            "probe {} app: dropped; open",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |at| at.as_millis() % 1_000_000)
+        );
+
         open(&[bundle]);
         expect(&app, "the second closed", width, true, 1, 1);
 
+        eprintln!(
+            "probe {} app: open Finder",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |at| at.as_millis() % 1_000_000)
+        );
         open(&["-a", "Finder"]);
         expect(&app, "another app", width, false, 0, 1);
         let mut editor = plugin.editor().expect("an editor");

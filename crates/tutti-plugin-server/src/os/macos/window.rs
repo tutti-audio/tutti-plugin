@@ -31,23 +31,24 @@ use core_foundation_sys::base::{CFRelease, kCFAllocatorDefault};
 use core_foundation_sys::date::CFAbsoluteTimeGetCurrent;
 use core_foundation_sys::dictionary::CFDictionaryRef;
 use core_foundation_sys::runloop::{
-    CFRunLoopAddTimer, CFRunLoopGetCurrent, CFRunLoopTimerCreate, CFRunLoopTimerRef,
-    CFRunLoopTimerSetNextFireDate, kCFRunLoopCommonModes,
+    CFRunLoopAddTimer, CFRunLoopGetCurrent, CFRunLoopTimerContext, CFRunLoopTimerCreate,
+    CFRunLoopTimerRef, CFRunLoopTimerSetNextFireDate, kCFRunLoopCommonModes,
 };
 use core_foundation_sys::string::CFStringRef;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDidBecomeActiveNotification,
+    NSApplicationDidResignActiveNotification, NSBackingStoreType, NSEvent, NSEventMask,
     NSEventModifierFlags, NSEventTrackingRunLoopMode, NSFloatingWindowLevel,
     NSModalPanelRunLoopMode, NSNormalWindowLevel, NSRunningApplication, NSWindow, NSWindowDelegate,
     NSWindowLevel, NSWindowStyleMask, NSWorkspace, NSWorkspaceApplicationKey,
     NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSDictionary, NSNotification, NSObject,
-    NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSDictionary, NSNotification,
+    NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
@@ -75,6 +76,7 @@ const SIDE: u32 = 32767;
 unsafe extern "C" {
     /// Null for a process with no window server: a daemon, a session over SSH.
     fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut AnyObject;
 }
 
 thread_local! {
@@ -162,6 +164,27 @@ fn application() -> io::Result<(Retained<NSApplication>, MainThreadMarker)> {
             context: ptr::null_mut::<c_void>()
         ];
     }
+    // SAFETY: names AppKit defines.
+    let names = unsafe {
+        [
+            (
+                sel!(probeResigned:),
+                NSApplicationDidResignActiveNotification,
+            ),
+            (sel!(probeBecame:), NSApplicationDidBecomeActiveNotification),
+        ]
+    };
+    for (selector, name) in names {
+        // SAFETY: `Front` has both methods, and is kept for as long as the process.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                &front,
+                selector,
+                Some(name),
+                None,
+            );
+        }
+    }
     FRONT.with(|kept| {
         let _ = kept.set(front);
     });
@@ -223,6 +246,7 @@ extern "C" fn look(_: CFRunLoopTimerRef, _: *mut c_void) {
     let Some(app) = APP.with(|app| app.get().cloned()) else {
         return;
     };
+    probe_windows("before look");
     match place_by(front()) {
         Some(place) => follow(&app, place),
         None => look_after(looked + 1),
@@ -266,6 +290,16 @@ define_class!(
     unsafe impl NSObjectProtocol for Front {}
 
     impl Front {
+        #[unsafe(method(probeResigned:))]
+        fn probe_resigned(&self, _: &NSNotification) {
+            probe_event("did resign active");
+        }
+
+        #[unsafe(method(probeBecame:))]
+        fn probe_became(&self, _: &NSNotification) {
+            probe_event("did become active");
+        }
+
         #[unsafe(method(appActivated:))]
         fn app_activated(&self, notification: &NSNotification) {
             // The app of the notification: `frontmostApplication` may still name the one before.
@@ -274,10 +308,13 @@ define_class!(
                 let key = unsafe { NSWorkspaceApplicationKey };
                 info.objectForKey(key)?.downcast::<NSRunningApplication>().ok()
             });
+            let pid = activated.as_ref().map(|app| app.processIdentifier());
+            probe_windows(&format!("before activated {pid:?}"));
             changed(match activated {
                 Some(activated) => process(&activated),
                 None => front(),
             });
+            probe_event(&format!("activated {pid:?}"));
         }
 
         /// The apps that run have changed. One without a Dock icon that ends posts no
@@ -291,9 +328,111 @@ define_class!(
             _: *mut c_void,
         ) {
             changed(front());
+            probe_event("apps changed");
         }
     }
 );
+
+// PROBE, not for a pull request: what the server's windows are, as AppKit and as the window server
+// have them.
+
+fn probe_at() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |at| at.as_millis() % 1_000_000)
+}
+
+/// The window server's number under `key` in `window`'s entry.
+fn probe_number(window: &AnyObject, key: &str) -> Option<i64> {
+    let key = NSString::from_str(key);
+    // SAFETY: a dictionary of the list, whose values under these keys are numbers.
+    unsafe {
+        let value: Option<Retained<AnyObject>> = msg_send![window, objectForKey: &*key];
+        value.map(|value| msg_send![&*value, longLongValue])
+    }
+}
+
+/// The window server's level of the window numbered `number`, and whether it has it on the screen.
+fn probe_server(number: isize) -> (Option<i64>, Option<i64>) {
+    // SAFETY: every window, and an array that is this caller's to release.
+    let list = unsafe { Retained::from_raw(CGWindowListCopyWindowInfo(0, 0)) };
+    let Some(list) = list else {
+        return (None, None);
+    };
+    // SAFETY: an array's own methods.
+    let count: usize = unsafe { msg_send![&*list, count] };
+    for index in 0..count {
+        // SAFETY: an index inside the array.
+        let window: Retained<AnyObject> = unsafe { msg_send![&*list, objectAtIndex: index] };
+        if probe_number(&window, "kCGWindowNumber") == i64::try_from(number).ok() {
+            return (
+                probe_number(&window, "kCGWindowLayer"),
+                probe_number(&window, "kCGWindowIsOnscreen"),
+            );
+        }
+    }
+    (None, None)
+}
+
+/// A line for each of the server's windows.
+fn probe_windows(what: &str) {
+    let Some(app) = APP.with(|app| app.get().cloned()) else {
+        return;
+    };
+    for window in ours() {
+        let (layer, on_screen) = probe_server(window.windowNumber());
+        eprintln!(
+            "probe {} server {} {what}: window {} level {} layer {layer:?} onscreen {on_screen:?} visible {} key {} active-space {} app-active {} app-hidden {} place {:?} front() {:?}",
+            probe_at(),
+            std::process::id(),
+            window.windowNumber(),
+            window.level(),
+            window.isVisible(),
+            window.isKeyWindow(),
+            window.isOnActiveSpace(),
+            app.isActive(),
+            app.isHidden(),
+            PLACE.get(),
+            NSWorkspace::sharedWorkspace()
+                .frontmostApplication()
+                .map(|app| app.processIdentifier()),
+        );
+    }
+}
+
+extern "C" fn probe_due(_: CFRunLoopTimerRef, info: *mut c_void) {
+    // SAFETY: the text `probe_event` leaked for this one timer, which fires once.
+    let what = unsafe { &*info.cast::<String>() };
+    probe_windows(what);
+}
+
+/// Says what the windows are now, and again after a while.
+fn probe_event(what: &str) {
+    probe_windows(what);
+    for after in [0.1, 0.5, 1.0, 2.0, 5.0] {
+        let mut context = CFRunLoopTimerContext {
+            version: 0,
+            info: Box::into_raw(Box::new(format!("{what} +{after}"))).cast(),
+            retain: None,
+            release: None,
+            copyDescription: None,
+        };
+        // SAFETY: the context is copied and its text is never freed; the loop keeps the timer.
+        unsafe {
+            let timer = CFRunLoopTimerCreate(
+                kCFAllocatorDefault,
+                CFAbsoluteTimeGetCurrent() + after,
+                0.0,
+                0,
+                0,
+                probe_due,
+                &mut context,
+            );
+            CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopCommonModes);
+            CFRelease(timer.cast());
+        }
+    }
+}
 
 /// The process of `app`, when it has one and has not ended.
 fn process(app: &NSRunningApplication) -> Option<Process> {
@@ -518,6 +657,19 @@ define_class!(
 
     /// The keys no view in the window took.
     impl KeyWindow {
+        #[unsafe(method(setLevel:))]
+        fn probe_set_level(&self, level: NSWindowLevel) {
+            eprintln!(
+                "probe {} server {} setLevel {level} on window {}:\n{}",
+                probe_at(),
+                std::process::id(),
+                self.windowNumber(),
+                std::backtrace::Backtrace::force_capture(),
+            );
+            // SAFETY: the superclass's method, with its argument.
+            let () = unsafe { msg_send![super(self), setLevel: level] };
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             if !deliver_key(self.ivars().id, event, true) {
@@ -781,6 +933,7 @@ impl Window {
             self.window.orderFrontRegardless();
         });
         follow(&app, place);
+        probe_event("shown");
         if said.is_none() {
             LOOKED.set(0);
             look_after(0);
