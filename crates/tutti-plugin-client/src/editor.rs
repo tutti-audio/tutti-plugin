@@ -197,6 +197,8 @@ impl<'a> Editor<'a> {
     ///   display, as on a server without a screen. The plugin can still play audio.
     /// - [`ErrorKind::Refused`]: the plugin could not open its editor. A plugin can also fail with
     ///   another kind.
+    /// - [`ErrorKind::TimedOut`]: the plugin did not make its editor within 30 seconds, which an
+    ///   Audio Unit may never do. The plugin stays as it was, and you may ask again.
     ///
     /// See [`Editor`]'s [examples](Editor#examples).
     pub fn open_window(&mut self, title: &str) -> Reply<()> {

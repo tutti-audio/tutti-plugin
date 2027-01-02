@@ -17,8 +17,11 @@
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
+use tutti_plugin_host::web_time::Instant;
 use tutti_plugin_host::{Controller, Editor, EditorSize};
 use tutti_plugin_types::Reply;
 use tutti_plugin_types::{
@@ -46,9 +49,15 @@ pub(super) struct EditorWindow {
 
 #[cfg(all(target_os = "macos", feature = "in-app"))]
 impl EditorWindow {
-    pub(super) fn window_id(&self) -> Option<WindowId> {
-        let window = self.window.try_borrow().ok()?;
-        window.as_ref().map(|window| window.id())
+    /// The window and what it is, in words.
+    pub(super) fn describe(&self) -> String {
+        let Ok(window) = self.window.try_borrow() else {
+            return "editor in use".to_owned();
+        };
+        match window.as_ref() {
+            Some(window) => format!("editor in window {}, {}", window.id(), window.in_words()),
+            None => "no editor".to_owned(),
+        }
     }
 }
 
@@ -215,6 +224,16 @@ impl EditorPlace {
         !matches!(self, EditorPlace::Window(_))
     }
 
+    fn in_words(&self) -> &'static str {
+        match self {
+            EditorPlace::Window(_) => "a window of the server's",
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) if view.is_in_window() => "a container in a window",
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(_) => "a container in no window",
+        }
+    }
+
     /// Whether it is in a view of the app's whose window is closing and has not been attended to.
     fn is_closing(&self) -> bool {
         match self {
@@ -284,12 +303,34 @@ pub(super) struct PendingOpen {
     id: InstanceId,
     call: u64,
     reply: Reply<()>,
+    /// When the plugin was asked.
+    since: Instant,
+}
+
+/// How long a plugin may take to make its editor: an open that is not answered by then fails, and
+/// the plugin is left as it was. Without it an Audio Unit that never makes its view would keep the
+/// open waiting until the app's limit for a long call ends the whole connection.
+const OPEN_LIMIT: Duration = Duration::from_secs(30);
+
+/// [`OPEN_LIMIT`], or what a trial has put in its place.
+static OPEN_LIMIT_MILLIS: AtomicU64 = AtomicU64::new(OPEN_LIMIT.as_millis() as u64);
+
+fn open_limit() -> Duration {
+    Duration::from_millis(OPEN_LIMIT_MILLIS.load(Ordering::Relaxed))
+}
+
+/// Puts another limit on the opens of this program's servers, for a trial; `None` for the usual
+/// one.
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+pub(crate) fn set_open_limit(limit: Option<Duration>) {
+    let limit = limit.unwrap_or(OPEN_LIMIT).as_millis();
+    OPEN_LIMIT_MILLIS.store(limit.try_into().unwrap_or(u64::MAX), Ordering::Relaxed);
 }
 
 #[cfg(all(target_os = "macos", feature = "in-app"))]
 impl PendingOpen {
-    pub(super) fn describe(&self) -> (u64, InstanceId) {
-        (self.call, self.id)
+    pub(super) fn describe(&self) -> (u64, InstanceId, Duration) {
+        (self.call, self.id, self.since.elapsed())
     }
 }
 
@@ -312,7 +353,7 @@ pub(super) fn resize(slot: Slot) -> impl FnMut(EditorSize) -> bool + 'static {
 
 impl Instance {
     /// `None` for a plugin without one, and once the app has dropped the controller.
-    fn editor(&mut self) -> Option<Editor<'_>> {
+    pub(super) fn editor(&mut self) -> Option<Editor<'_>> {
         match &mut self.state {
             State::Inactive(plugin) => plugin.editor(),
             State::Active(active) => active.controller.as_mut()?.editor(),
@@ -421,7 +462,13 @@ impl Plugins {
                 },
             )
         });
-        self.pending_opens.push(PendingOpen { id, call, reply });
+        let since = Instant::now();
+        self.pending_opens.push(PendingOpen {
+            id,
+            call,
+            reply,
+            since,
+        });
         // The window of an open that failed goes before the app is told.
         drop(window);
         self.finish_opens();
@@ -441,10 +488,11 @@ impl Plugins {
                     continue;
                 }
                 Some(window) => match window.within(|| opening.reply.try_wait()) {
-                    Err(TryWaitError::Pending) => {
+                    Err(TryWaitError::Pending) if opening.since.elapsed() < open_limit() => {
                         self.pending_opens.push(opening);
                         continue;
                     }
+                    Err(TryWaitError::Pending) => Err(self.give_up_open(id)),
                     Ok(()) => self.finish_open(id, &window),
                     Err(TryWaitError::Failed(error)) => Err(error),
                 },
@@ -462,6 +510,33 @@ impl Plugins {
             self.send_answer("open", opening.call, id, answer);
         }
         any
+    }
+
+    /// When the first of the pending opens is to be given up, for the main loop to wake then.
+    pub(super) fn open_deadline(&self) -> Option<Instant> {
+        let limit = open_limit();
+        self.pending_opens
+            .iter()
+            .map(|opening| opening.since + limit)
+            .min()
+    }
+
+    /// Closes the editor that the plugin has not made in time, and says why its open fails.
+    fn give_up_open(&mut self, id: InstanceId) -> Error {
+        let place = self
+            .window(id)
+            .map_or("no window", |window| window.in_words());
+        let mut what = format!(
+            "open: the plugin did not make its editor within {:?}, for {place}",
+            open_limit()
+        );
+        if let Some(mut editor) = self.editor(id) {
+            if let Some(trace) = editor.open_trace() {
+                what = format!("{what} ({trace})");
+            }
+            editor.close();
+        }
+        Error::new(ErrorKind::TimedOut, what)
     }
 
     /// Lays out and shows the window of an editor that has opened.

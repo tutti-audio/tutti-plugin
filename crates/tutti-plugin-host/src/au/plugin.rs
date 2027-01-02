@@ -1,7 +1,10 @@
 //! A loaded Audio Unit, and what it does as an inactive plugin.
 
 use crate::au::control_pages;
+use std::cell::RefCell;
 use std::fmt;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Waker;
 
@@ -14,10 +17,11 @@ use tutti_plugin_types::{
     NoteName, Notice, ParamId, ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation,
     ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
+use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Normalized;
 
 use crate::activate::Activated;
-use crate::au::editor::AuEditorSlot;
+use crate::au::editor::{AuEditorSlot, OpenTrace};
 use crate::au::params::{Defaults, Table};
 use crate::au::{activate, notices, ports, presets, state};
 use crate::controller::ValueReading;
@@ -37,6 +41,8 @@ pub(crate) struct AuPlugin<S: Activity = Inactive> {
 #[derive(Debug)]
 pub(crate) struct About {
     pub(crate) editor: AuEditorSlot,
+    /// What the last open of the editor has got to, shared with that open.
+    pub(crate) open_trace: Rc<RefCell<Option<OpenTrace>>>,
     pub(crate) name: String,
     pub(crate) vendor: Option<String>,
     pub(crate) version: Option<String>,
@@ -60,15 +66,40 @@ pub(crate) struct About {
 /// The waker of the reply that waits for a completion of the system's, which the unit's notify
 /// function wakes. One waits at a time: a load, then an editor.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct CompletionWaker(Arc<Mutex<Option<Waker>>>);
+pub(crate) struct CompletionWaker(Arc<Waiting>);
+
+#[derive(Debug, Default)]
+struct Waiting {
+    waker: Mutex<Option<Waker>>,
+    /// How often the unit has woken its host, and how often of those off the main thread.
+    wakes: AtomicU64,
+    off_main_wakes: AtomicU64,
+}
 
 impl CompletionWaker {
     pub(crate) fn register(&self, waker: &Waker) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker.clone());
+        *self.0.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker.clone());
+    }
+
+    /// The wakes so far, and those of them off the main thread.
+    pub(crate) fn wakes(&self) -> (u64, u64) {
+        (
+            self.0.wakes.load(Ordering::Relaxed),
+            self.0.off_main_wakes.load(Ordering::Relaxed),
+        )
     }
 
     pub(crate) fn wake(&self) {
-        let waker = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.0.wakes.fetch_add(1, Ordering::Relaxed);
+        if MainThreadMarker::new().is_none() {
+            self.0.off_main_wakes.fetch_add(1, Ordering::Relaxed);
+        }
+        let waker = self
+            .0
+            .waker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -109,6 +140,7 @@ impl AuPlugin {
         AuPlugin {
             about: Box::new(About {
                 editor: AuEditorSlot::default(),
+                open_trace: Default::default(),
                 name,
                 vendor,
                 version,

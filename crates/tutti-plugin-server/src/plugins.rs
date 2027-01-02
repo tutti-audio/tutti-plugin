@@ -31,6 +31,8 @@ use crate::audio::AudioSignals;
 use crate::os::{CurrentWorkgroup, Waker};
 use crate::plugins::active::{ActivationEnd, Active};
 use crate::plugins::editor::EditorPlacement;
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+pub(crate) use crate::plugins::editor::set_open_limit;
 pub(crate) use crate::plugins::front::{Editors, Fronted, Loads, Outbox};
 
 /// One loaded plugin.
@@ -62,17 +64,18 @@ struct PendingLoad {
 
 #[cfg(all(target_os = "macos", feature = "in-app"))]
 impl Instance {
-    fn describe(&self) -> String {
+    fn describe(&mut self) -> String {
         let state = match &self.state {
             State::Inactive(_) => "inactive",
             State::Active(active) if active.requested_end.is_some() => "ending",
             State::Active(_) => "active",
         };
-        let editor = match self.window.window_id() {
-            Some(window) => format!("editor in window {window}"),
-            None => "no editor".to_owned(),
+        let window = self.window.describe();
+        let open = match self.editor().and_then(|mut editor| editor.open_trace()) {
+            Some(trace) => format!(", last open: {trace}"),
+            None => String::new(),
         };
-        format!("{state}, {editor}, {}", self.signal.describe())
+        format!("{state}, {window}, {}{open}", self.signal.describe())
     }
 }
 

@@ -121,6 +121,12 @@ pub(crate) trait EditorBinding {
     /// Whether an editor is in a window, or on its way there.
     fn is_open(&mut self) -> bool;
 
+    /// The steps of the last open that went on while the event loop ran, in words; `None` for a
+    /// format whose opens never do.
+    fn open_trace(&mut self) -> Option<String> {
+        None
+    }
+
     /// Makes the editor in `parent`; a failure leaves none. `sized` is called before the editor is
     /// put in the window, with the size the plugin would have and whether it resizes; a plugin that
     /// gives no size there is not an error.
@@ -400,6 +406,13 @@ impl<'a> Editor<'a> {
     /// See [`Editor`] for an example.
     pub fn key(&mut self, event: &KeyboardEvent) -> bool {
         self.binding().key(event, event.state == KeyState::Down)
+    }
+
+    /// The steps of the last open that went on while the event loop ran, in words, for a server
+    /// to say what an open it gave up on had got to.
+    #[doc(hidden)]
+    pub fn open_trace(&mut self) -> Option<String> {
+        self.binding().open_trace()
     }
 
     /// Returns whether the editor is open.

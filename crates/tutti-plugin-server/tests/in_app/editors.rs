@@ -23,7 +23,7 @@ use tutti_plugin_client::{EditorSize, Loaded, Notice, Report, RestartReasons};
 
 use super::{
     ErrorKind, LONG, Timeouts, default_mode, drive, host, hosting_processes, load, load_in_app,
-    playing, render, server, turn, turn_until,
+    playing, render, server, set_in_app_open_limit, turn, turn_until,
 };
 
 /// The size of the app's view in every trial.
@@ -816,6 +816,122 @@ fn a_unit_that_ends_while_it_is_idle_closes_its_editor_and_asks_for_a_reload() {
     with_a_killed_unit(false);
 }
 
+/// A plugin that never makes its view cannot be had from Apple's units, so the limit is put at
+/// nothing: the unit is asked and has not answered at the first look.
+fn an_open_the_plugin_does_not_make_in_time_fails_and_can_be_asked_again() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (_window, view) = window(false);
+    set_in_app_open_limit(Some(Duration::ZERO));
+    let answer = drive(
+        &mut loaded
+            .plugin
+            .editor()
+            .expect("an editor")
+            .open_in(&*view, 1.0),
+    );
+    set_in_app_open_limit(None);
+    let error = answer.expect_err("past its limit");
+    assert_eq!(error.kind(), ErrorKind::TimedOut, "{error}");
+    println!("{error}");
+    assert_eq!(view.subviews().count(), 0);
+    let mut told = Vec::new();
+    notices(&mut loaded.reports, &mut told);
+    assert!(!told.contains(&Notice::EditorClosed), "{told:?}");
+    open(&mut loaded, &view);
+    drive(&mut loaded.plugin.editor().expect("an editor").close()).expect("closes");
+}
+
+/// How many opens a trial of many makes: `usual`, or what `TUTTI_IN_APP_OPENS` says.
+fn opens(usual: usize) -> usize {
+    std::env::var("TUTTI_IN_APP_OPENS")
+        .ok()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(usual)
+}
+
+/// Opens the editor of `loaded` in a view of its own and closes it; why it did not open.
+fn open_and_close(loaded: &mut Loaded) -> Result<(), String> {
+    autoreleasepool(|_| {
+        let (_window, view) = window(false);
+        let answer = drive(
+            &mut loaded
+                .plugin
+                .editor()
+                .expect("an editor")
+                .open_in(&*view, 1.0),
+        );
+        answer.map_err(|error| error.to_string())?;
+        drive(&mut loaded.plugin.editor().expect("an editor").close()).expect("closes");
+        Ok(())
+    })
+}
+
+/// One open in some tens was once not answered: enough of them to see it.
+fn an_editor_opens_again_and_again() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let count = opens(40);
+    let failed: Vec<String> = (0..count)
+        .filter_map(|at| {
+            let why = open_and_close(&mut loaded).err()?;
+            println!("open {at} failed: {why}");
+            Some(why)
+        })
+        .collect();
+    println!("opens failed: {} of {count}", failed.len());
+    assert!(failed.is_empty(), "{} of {count}: {failed:?}", failed.len());
+}
+
+/// Set for this program run again as one of the processes that open editors at once, to the
+/// number of its opens.
+pub(super) const OPENER: &str = "TUTTI_IN_APP_OPENER";
+
+/// The app that opens `count` editors, each of a unit just loaded, and ends.
+pub(super) fn open_as_child(count: &str) -> ! {
+    super::name_trial("one of the processes that open at once");
+    super::say_which_trial_panics();
+    application();
+    let server = server();
+    let count: usize = count.parse().expect("a number");
+    let mut failed = 0;
+    for at in 0..count {
+        let mut loaded = load(&server.connector());
+        if let Err(why) = open_and_close(&mut loaded) {
+            println!("open {at} failed: {why}");
+            failed += 1;
+        }
+    }
+    println!("opens failed: {failed} of {count}");
+    std::process::exit(i32::from(failed > 0));
+}
+
+/// Six apps ask Apple for views at the same time.
+fn editors_open_in_processes_at_once() {
+    let count = opens(10).to_string();
+    let apps: Vec<_> = (0..6)
+        .map(|_| {
+            let mut app = Command::new(std::env::current_exe().expect("this program"));
+            app.env(OPENER, &count);
+            std::thread::spawn(move || app.output().expect("runs"))
+        })
+        .collect();
+    let mut failed = 0;
+    for (number, app) in apps.into_iter().enumerate() {
+        let output = app.join().expect("waits");
+        println!(
+            "app {number}: {}\n{}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        failed += usize::from(!output.status.success());
+    }
+    assert_eq!(failed, 0, "apps with an open that failed");
+}
+
 pub(super) fn trials() -> Vec<Trial> {
     macro_rules! trials {
         ($($test:ident),* $(,)?) => {
@@ -846,5 +962,8 @@ pub(super) fn trials() -> Vec<Trial> {
         the_keyboard_goes_back_when_the_editor_closes,
         a_unit_that_ends_while_it_plays_closes_its_editor_and_asks_for_a_reload,
         a_unit_that_ends_while_it_is_idle_closes_its_editor_and_asks_for_a_reload,
+        an_open_the_plugin_does_not_make_in_time_fails_and_can_be_asked_again,
+        an_editor_opens_again_and_again,
+        editors_open_in_processes_at_once,
     ]
 }
