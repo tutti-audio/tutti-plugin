@@ -46,6 +46,7 @@ trials!(
     a_restore_while_active_tells_of_the_new_values,
     a_preset_while_active_tells_of_its_values,
     a_pushed_value_is_no_gesture,
+    a_unit_that_moves_itself_back_to_a_pushed_value_says_so,
 );
 
 thread_local! {
@@ -538,6 +539,19 @@ fn assert_edits_are_the_values(controller: &mut Controller, notices: &[Notice]) 
     }
 }
 
+/// Every parameter `params` lists, with the value it reads.
+fn values(controller: &mut Controller) -> Vec<(ParamId, Normalized)> {
+    let listed = controller.params().expect("the parameters");
+    let params: Vec<ParamId> = listed
+        .into_iter()
+        .map(|param| param.expect("a parameter").id())
+        .collect();
+    params
+        .into_iter()
+        .map(|id| (id, controller.value(id).expect("a value")))
+        .collect()
+}
+
 fn a_restore_while_active_tells_of_the_new_values() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
@@ -546,6 +560,7 @@ fn a_restore_while_active_tells_of_the_new_values() {
         .set(mix, Normalized::new(0.25).unwrap())
         .expect("a set");
     let state = controller.save(StatePurpose::Project).expect("a state");
+    let saved = values(&mut controller);
     controller
         .set(mix, Normalized::new(0.9).unwrap())
         .expect("a set");
@@ -554,9 +569,26 @@ fn a_restore_while_active_tells_of_the_new_values() {
         .restore(&state, StatePurpose::Project)
         .expect("a restore");
     let notices = told(&mut controller);
+    println!("{:?} after a state: {notices:?}", PROCESS.get());
     assert!(has_new_values(&notices), "{notices:?}");
     assert_edits_are_the_values(&mut controller, &notices);
-    near(controller.value(mix).expect("a value"), 0.25);
+    for ((id, now), (_, then)) in values(&mut controller).into_iter().zip(saved) {
+        assert!((now.get() - then.get()).abs() < 1e-3, "{id:?}: {now:?}");
+    }
+
+    // A set right after a restore stands over what the unit says of the restore later.
+    controller
+        .set(mix, Normalized::new(0.9).unwrap())
+        .expect("a set");
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    controller
+        .set(mix, Normalized::new(0.7).unwrap())
+        .expect("a set");
+    let notices = told(&mut controller);
+    assert_edits_are_the_values(&mut controller, &notices);
+    near(controller.value(mix).expect("a value"), 0.7);
     controller.close(processor).expect("closed");
 }
 
@@ -564,12 +596,15 @@ fn a_preset_while_active_tells_of_its_values() {
     let (mut controller, mut processor) = activate(load(REVERB));
     block(&mut processor, Some(0.0));
     told(&mut controller);
+    let before = values(&mut controller);
     controller
         .load_preset(PresetLocation::Plugin, Some("1"))
         .expect("a factory preset");
     let notices = told(&mut controller);
+    println!("{:?} after a preset: {notices:?}", PROCESS.get());
     assert!(has_new_values(&notices), "{notices:?}");
     assert_edits_are_the_values(&mut controller, &notices);
+    assert_ne!(values(&mut controller), before);
     let is_in_gesture = notices.iter().any(|notice| match notice {
         Notice::Edit { id, .. } => processor.in_gesture(*id),
         _ => false,
@@ -578,29 +613,82 @@ fn a_preset_while_active_tells_of_its_values() {
     controller.close(processor).expect("closed");
 }
 
-/// A separate unit gives an event of a block back as an edit, which is no gesture, and does not undo what is set
-/// after it.
+/// A unit gives an event of a block back as an edit, later: it is no news, and does not undo what was set since.
 fn a_pushed_value_is_no_gesture() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
     let (mut controller, mut processor) = activate(plugin);
+    let push = |processor: &mut Processor<f32>, value| {
+        let at = Timed::new(Samples::new(10), change(mix, value));
+        processor.push_param(at).expect("room");
+        block(processor, Some(0.0));
+    };
     block(&mut processor, Some(0.0));
     told(&mut controller);
-    let at = Timed::new(Samples::new(10), change(mix, 0.1));
-    processor.push_param(at).expect("room");
-    block(&mut processor, Some(0.0));
-    let notices = told(&mut controller);
-    println!("{:?} after a pushed value: {notices:?}", PROCESS.get());
-    assert!(!processor.in_gesture(mix), "{notices:?}");
-    assert_edits_are_the_values(&mut controller, &notices);
-    near(controller.value(mix).expect("a value"), 0.1);
 
+    // Whether the unit says anything of a pushed value, read before the host does.
+    push(&mut processor, 0.3);
+    turn_for(Duration::from_millis(500));
+    let unit = controller.as_au_mut().expect("an Audio Unit");
+    println!(
+        "{:?}: the echo of a push: {:?}",
+        PROCESS.get(),
+        unit.take_edits()
+    );
+
+    push(&mut processor, 0.1);
     controller
         .set(mix, Normalized::new(0.6).unwrap())
         .expect("a set");
-    block(&mut processor, Some(0.0));
     let notices = told(&mut controller);
+    assert!(!processor.in_gesture(mix), "{notices:?}");
     assert_edits_are_the_values(&mut controller, &notices);
     near(controller.value(mix).expect("a value"), 0.6);
+    controller.close(processor).expect("closed");
+}
+
+/// The factory preset `number`, loaded behind the host's back, as a unit changes itself.
+fn move_itself(controller: &mut Controller, number: isize) {
+    let unit = controller.as_au_mut().expect("an Audio Unit");
+    let preset = unit
+        .factory_presets()
+        .into_iter()
+        .find(|preset| preset.number == number)
+        .expect("the reverb has it");
+    unit.set_current_preset(&preset).expect("it loads");
+}
+
+/// A change of the unit's own to a value the host pushed a while ago is still its news.
+fn a_unit_that_moves_itself_back_to_a_pushed_value_says_so() {
+    let (mut controller, mut processor) = activate(load(REVERB));
+    let load = |controller: &mut Controller, key| {
+        controller
+            .load_preset(PresetLocation::Plugin, Some(key))
+            .expect("a factory preset");
+        told(controller);
+        values(controller)
+    };
+    let first = load(&mut controller, "1");
+    let second = load(&mut controller, "0");
+    let (id, pushed, set) = first
+        .iter()
+        .zip(&second)
+        .find_map(|(&(id, one), &(_, other))| {
+            ((one.get() - other.get()).abs() > 0.05).then_some((id, one, other))
+        })
+        .expect("two presets differ");
+    let at = Timed::new(Samples::ZERO, ParamChange { id, value: pushed });
+    processor.push_param(at).expect("room");
+    block(&mut processor, Some(0.0));
+    controller.set(id, set).expect("a set");
+    told(&mut controller);
+
+    move_itself(&mut controller, 1);
+    let notices = told(&mut controller);
+    let is_told = notices.iter().any(|notice| {
+        matches!(notice, Notice::Edit { id: edited, kind: EditKind::Value(value) }
+            if *edited == id && (value.get() - pushed.get()).abs() < 1e-3)
+    });
+    assert!(is_told, "{pushed:?} of {id:?}: {notices:?}");
     controller.close(processor).expect("closed");
 }

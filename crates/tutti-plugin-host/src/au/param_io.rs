@@ -13,9 +13,8 @@ use tutti_au::tutti_events::Timed;
 use tutti_au::{Active, Event, ParameterAddress, ParameterEvent};
 use tutti_plugin_types::turn_table::TurnTable;
 use tutti_plugin_types::{
-    Closed, ControlPage, ControllerCounts, Deactivated, EditKind, Error, Failed, MenuAction,
-    MenuItem, NoteName, Notice, ParamId, ParamInfo, PresetLocation, ProgramList, State,
-    StatePurpose, TrackInfo,
+    Closed, ControlPage, ControllerCounts, Deactivated, Error, Failed, MenuAction, MenuItem,
+    NoteName, ParamId, ParamInfo, PresetLocation, ProgramList, State, StatePurpose, TrackInfo,
 };
 use tutti_units::{Losses, Normalized, SampleRate, Samples, Tail};
 
@@ -24,6 +23,7 @@ use crate::au::plugin::unsupported;
 use crate::au::{AuPlugin, activate, events_in, notices, state};
 use crate::bypass::no_bypass;
 use crate::controller::{ControllerBinding, ValueDelivery, ValueReading};
+use crate::echo::PushedValues;
 use crate::editor::EditorBinding;
 use crate::edits::Edits;
 use crate::format::Loaded;
@@ -42,10 +42,6 @@ pub(crate) struct AuControllerBinding {
     /// Which parameters the user has in hand, by slot. The processor reads it.
     gestures: Arc<[AtomicBool]>,
     rate: SampleRate,
-    /// By slot, the value set on the unit's parameter and not replaced by an edit since, as an
-    /// edit would have it. The system can tell the unit's observers of a value the audio brought,
-    /// which is the app's own set and no edit.
-    given: Box<[Option<Normalized>]>,
 }
 
 /// What a block needs of one parameter.
@@ -62,6 +58,8 @@ pub(crate) struct ProcessorParams {
     /// By slot, shared with the controller, which follows the unit's.
     ranges: Arc<[BlockRange]>,
     gestures: Arc<[AtomicBool]>,
+    /// By slot, what the blocks were given, which the controller reads.
+    pushed: Arc<[(ParamId, PushedValues)]>,
 }
 
 /// What a block's list has.
@@ -75,7 +73,7 @@ pub(crate) struct Listed {
 
 /// The two halves of an activation.
 pub(crate) fn split(
-    plugin: AuPlugin<Active>,
+    mut plugin: AuPlugin<Active>,
     table: Table,
     rate: SampleRate,
 ) -> (AuControllerBinding, ParamSender, ProcessorParams) {
@@ -86,21 +84,21 @@ pub(crate) fn split(
         address: p.address,
     });
     let ranges: Arc<[BlockRange]> = table.0.iter().map(BlockRange::new).collect();
+    let pushed = plugin.about.given.activate(table.0.iter().map(|p| p.id));
     let audio = ProcessorParams {
         receiver,
         has_unplayed_value: false,
         params: params.collect(),
         ranges: Arc::clone(&ranges),
         gestures: Arc::clone(&gestures),
+        pushed,
     };
-    let given = vec![None; table.0.len()].into();
     let main = AuControllerBinding {
         plugin,
         table,
         ranges,
         gestures,
         rate,
-        given,
     };
     (main, sender, audio)
 }
@@ -123,7 +121,8 @@ impl ProcessorParams {
         for (slot, value) in self.receiver.waiting(input.params.value_room()) {
             listed.values += 1;
             let (param, range) = (&self.params[slot], &self.ranges[slot]);
-            push_value(list, param, range, value, Samples::ZERO);
+            let pushed = &self.pushed[slot].1;
+            push_value(list, param, range, pushed, value, Samples::ZERO);
         }
         let mut changes = input.params.changes().iter().peekable();
         let mut events = input.events().iter().peekable();
@@ -132,7 +131,15 @@ impl ProcessorParams {
             if let Some(change) = changes.next_if(|p| event_at.is_none_or(|at| p.offset <= at)) {
                 let slot = change.value.slot;
                 let (param, range) = (&self.params[slot], &self.ranges[slot]);
-                push_value(list, param, range, change.value.value, change.offset);
+                let pushed = &self.pushed[slot].1;
+                push_value(
+                    list,
+                    param,
+                    range,
+                    pushed,
+                    change.value.value,
+                    change.offset,
+                );
             } else if let Some(timed) = events.next() {
                 if !events_in.push(list, timed, input) {
                     listed.events_lost += Losses::refused(1);
@@ -185,6 +192,7 @@ fn push_value(
     list: &mut Vec<Timed<Event>>,
     param: &BlockParam,
     range: &BlockRange,
+    pushed: &PushedValues,
     value: Normalized,
     offset: Samples,
 ) {
@@ -198,6 +206,7 @@ fn push_value(
         ramp: Samples::ZERO,
     };
     if list.len() < list.capacity() {
+        pushed.record(event.value);
         list.push(Timed::new(offset, event.into()));
     }
 }
@@ -206,7 +215,8 @@ impl ControllerBinding for AuControllerBinding {
     fn deactivate(
         self: Box<Self>,
     ) -> Result<Deactivated<Loaded>, Failed<Box<dyn ControllerBinding>>> {
-        let plugin = self.plugin.with_unit(|unit| unit.deactivate());
+        let mut plugin = self.plugin.with_unit(|unit| unit.deactivate());
+        plugin.about.given.deactivate();
         Ok(Deactivated::new(Loaded::Au(plugin)))
     }
 
@@ -251,7 +261,6 @@ impl ControllerBinding for AuControllerBinding {
     }
 
     fn load_preset(&mut self, location: &PresetLocation, key: Option<&str>) -> Result<(), Error> {
-        self.given.fill(None);
         self.plugin.load_preset(location, key)
     }
 
@@ -292,7 +301,6 @@ impl ControllerBinding for AuControllerBinding {
     }
 
     fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
-        self.given.fill(None);
         self.plugin.load_state(state, purpose)
     }
 
@@ -304,39 +312,24 @@ impl ControllerBinding for AuControllerBinding {
             for (shared, param) in self.ranges.iter().zip(&self.table.0) {
                 shared.store(param.range);
             }
-            self.given.fill(None);
+            self.plugin.about.given.forget_all();
         }
         raised
     }
 
     fn forget_sent_value(&mut self, slot: usize) {
-        self.given[slot] = None;
+        self.plugin.about.given.forget_set(self.table.0[slot].id);
     }
 
     fn take_edits(&mut self) -> Edits {
-        let mut edits = notices::edits(self.plugin.unit.take_edits(), &self.table);
-        edits.notices.retain(|notice| {
-            if let Notice::Edit { id, kind } = notice
-                && let Ok(slot) = self.table.0.binary_search_by_key(id, |p| p.id)
-            {
-                match kind {
-                    EditKind::Begin => self.gestures[slot].store(true, Ordering::Release),
-                    EditKind::End => self.gestures[slot].store(false, Ordering::Release),
-                    EditKind::Value(value) => {
-                        // An echo: outside a gesture, and of what the parameter was last given.
-                        if !self.gestures[slot].load(Ordering::Acquire)
-                            && self.given[slot] == Some(*value)
-                        {
-                            return false;
-                        }
-                        self.given[slot] = None;
-                        edits.taken.push((*id, *value));
-                    }
-                }
+        let reported = self.plugin.unit.take_edits();
+        let gestures = &self.gestures;
+        self.plugin.edits(reported, &self.table, |slot, is_held| {
+            if let Some(is_held) = is_held {
+                gestures[slot].store(is_held, Ordering::Release);
             }
-            true
-        });
-        edits
+            gestures[slot].load(Ordering::Acquire)
+        })
     }
 
     fn tail(&mut self) -> Tail {
@@ -361,7 +354,8 @@ impl ControllerBinding for AuControllerBinding {
         let param = &self.table.0[slot];
         param.set(value)?;
         let plain = param.range("set")?.unnormalize(value) as f32;
-        self.given[slot] = param.clamped(plain).map(|echo| echo.value);
+        let echo = param.clamped(plain).map(|echo| echo.value);
+        self.plugin.about.given.set(param.id, echo);
         Ok(ValueDelivery::Applied)
     }
 

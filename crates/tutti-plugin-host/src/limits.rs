@@ -102,6 +102,12 @@
 //!   [`ProcessStatus`](crate::ProcessStatus) of a block follows its tail, as for VST 3.
 //! - The system closes a version 2 unit a quarter of a second after you close it, while the main
 //!   thread's run loop turns. One that still waits when your app ends is never closed.
+//! - A unit tells of a value a block brought, or a state or a preset loaded, as it does of a
+//!   change in its window, and later. Such a report with no gesture around it is no
+//!   [`Notice::Edit`](crate::Notice::Edit) when it only repeats what you gave: the last value, or
+//!   an earlier one of the last 32 pushed to blocks that the parameter no longer reads. An older
+//!   one comes to you as an edit. After a state or a preset,
+//!   [`Notice::ParamsChanged`](crate::Notice::ParamsChanged) says to read the values again.
 //! - ARA is for version 2 units. One of version 3, or one the system runs in a process of its own,
 //!   has no ARA factory.
 //!
@@ -113,10 +119,6 @@
 //!   process does not either. For both, a state or preset that names another unit is refused here,
 //!   also one the unit would have taken from a related unit. One that names none, has damaged
 //!   contents, or is turned down for another reason is answered with success and changes nothing.
-//! - After a state a version 2 unit gives [`Notice::ParamsChanged`](crate::Notice::ParamsChanged)
-//!   and no edit of each parameter: read the values again.
-//! - A value you push to a block can come back to you as a [`Notice::Edit`](crate::Notice::Edit),
-//!   with no gesture around it.
 //! - The system may refuse to activate it with a short largest block, so it is activated with one
 //!   of 512 frames at least. Your blocks are still checked against your
 //!   [`Setup::max_block`](crate::Setup::max_block).

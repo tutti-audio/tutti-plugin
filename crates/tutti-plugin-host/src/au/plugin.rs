@@ -5,14 +5,14 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Waker;
 
-use tutti_au::{Component, ComponentFlags, Inactive, Plugin, State as Activity};
+use tutti_au::{Component, ComponentFlags, Inactive, ParameterEdit, Plugin, State as Activity};
 use tutti_buffers::Float;
 use tutti_plugin_db::non_blank;
 use tutti_plugin_db::{AuId, Format};
 use tutti_plugin_types::{
-    Closed, ControlPage, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem, NoteName, ParamId,
-    ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation, ProgramList, Setup, State,
-    StatePurpose, TrackInfo,
+    Closed, ControlPage, EditKind, Error, ErrorKind, Failed, Layout, MenuAction, MenuItem,
+    NoteName, Notice, ParamId, ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation,
+    ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_units::Normalized;
 
@@ -21,6 +21,7 @@ use crate::au::editor::AuEditorSlot;
 use crate::au::params::{Defaults, Table};
 use crate::au::{activate, notices, ports, presets, state};
 use crate::controller::ValueReading;
+use crate::echo::GivenValues;
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded};
 use crate::menu::Menus;
@@ -44,6 +45,8 @@ pub(crate) struct About {
     pub(crate) is_elsewhere: bool,
     /// The host looks whose a state is: the unit does not say that it did not take one.
     pub(crate) is_state_checked: bool,
+    /// What the host gave the unit's parameters, to know an edit that only repeats it.
+    pub(crate) given: GivenValues,
     /// Wakes the reply that waits for the unit.
     pub(crate) waker: CompletionWaker,
 }
@@ -106,6 +109,7 @@ impl AuPlugin {
                 defaults: Defaults::read(&unit.parameters()),
                 is_elsewhere,
                 is_state_checked: is_elsewhere || is_version_3,
+                given: GivenValues::default(),
                 waker,
             }),
             unit,
@@ -139,7 +143,12 @@ impl<S: Activity> AuPlugin<S> {
 
     pub(crate) fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {
         let owner = self.state_owner();
-        state::load(&mut self.unit, owner, state, purpose)
+        state::load(&mut self.unit, owner, state, purpose)?;
+        // An empty state loads nothing.
+        if !state.component.is_empty() {
+            self.record_loaded();
+        }
+        Ok(())
     }
 
     pub(crate) fn load_preset(
@@ -148,7 +157,64 @@ impl<S: Activity> AuPlugin<S> {
         key: Option<&str>,
     ) -> Result<(), Error> {
         let owner = self.state_owner();
-        presets::load(&mut self.unit, owner, location, key)
+        presets::load(&mut self.unit, owner, location, key)?;
+        self.record_loaded();
+        Ok(())
+    }
+
+    /// Records the values a state or a preset loaded: a report of them is no edit.
+    fn record_loaded(&mut self) {
+        for param in &self.table().0 {
+            let value = param.reading().ok().map(|reading| reading.value);
+            self.about.given.load(param.id, value);
+        }
+    }
+
+    /// The edits in `reported`, without those that only repeat what the host gave: no gesture is
+    /// around such a one, and it says nothing of the user.
+    ///
+    /// `is_held` marks the start or end of a gesture, when there is one, and answers whether the
+    /// parameter in a slot of `table` is in one.
+    pub(crate) fn edits(
+        &mut self,
+        reported: Vec<ParameterEdit>,
+        table: &Table,
+        mut is_held: impl FnMut(usize, Option<bool>) -> bool,
+    ) -> Edits {
+        let mut edits = notices::edits(reported, table);
+        let given = &mut self.about.given;
+        edits.notices.retain(|notice| {
+            let Notice::Edit { id, kind } = notice else {
+                return true;
+            };
+            let Ok(slot) = table.0.binary_search_by_key(id, |p| p.id) else {
+                return true;
+            };
+            let param = &table.0[slot];
+            match kind {
+                EditKind::Begin => {
+                    is_held(slot, Some(true));
+                    given.forget(*id);
+                }
+                EditKind::End => {
+                    is_held(slot, Some(false));
+                }
+                EditKind::Value(value) => {
+                    if is_held(slot, None) {
+                        given.forget(*id);
+                    } else {
+                        let standing = param.reading().ok().map(|reading| reading.value);
+                        let normalize = |plain| param.clamped(plain).map(|echo| echo.value);
+                        if given.is_repeated_by(*id, *value, standing, normalize) {
+                            return false;
+                        }
+                    }
+                    edits.taken.push((*id, *value));
+                }
+            }
+            true
+        });
+        edits
     }
 
     /// The unit is told the name alone: Apple's interface has no color for a track.
@@ -230,11 +296,16 @@ impl FormatPlugin for AuPlugin {
     }
 
     fn finish_take(&mut self, _: &mut PendingNotices) -> Edits {
-        let edits = self.unit.take_edits();
-        if edits.is_empty() {
+        let reported = self.unit.take_edits();
+        if reported.is_empty() {
             return Edits::default();
         }
-        notices::edits(edits, &self.table())
+        // No block runs, and no gesture is kept of an inactive unit.
+        let table = self.table();
+        let mut edits = self.edits(reported, &table, |_, _| false);
+        // The unit has the values, and no processor is to be told them.
+        edits.taken.clear();
+        edits
     }
 
     fn port_configs(&mut self) -> Result<Vec<PortConfig>, Error> {

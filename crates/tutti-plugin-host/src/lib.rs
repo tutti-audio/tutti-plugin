@@ -171,6 +171,8 @@ mod clap;
 mod control_pages;
 mod controller;
 mod convert;
+#[cfg(any(test, all(feature = "au", target_os = "macos")))]
+mod echo;
 mod editor;
 mod edits;
 mod error_map;
