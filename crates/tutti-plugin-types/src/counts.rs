@@ -19,7 +19,8 @@ pub struct ProcessorCounts {
     /// block are `refused`.
     pub input_events_lost: Losses,
     /// Parameter changes and modulations you pushed that did not reach the plugin, because they
-    /// were refused or their block failed.
+    /// were refused or their block failed. So is a change pushed by name that a block left out
+    /// for a load asked since the push: it stays lost if that load then fails.
     pub input_params_lost: Losses,
     /// Notes that started while [`Capacity::notes`](crate::Capacity::notes) notes were already
     /// sounding.

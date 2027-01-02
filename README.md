@@ -130,10 +130,11 @@ The minimum Rust version is in `Cargo.toml` (`rust-version`).
 
 ## The crates
 
-Your app needs only `tutti-plugin`. It is made of smaller crates, which are in this repository too:
+Your app needs only `tutti-plugin`, and `tutti-plugin-slot` if it keeps plugins in places. `tutti-plugin` is made of smaller crates, which are in this repository too:
 
 | Crate | What it does |
 |---|---|
+| [`tutti-plugin-slot`](crates/tutti-plugin-slot) | keeps one place for a plugin while it is loaded, replaced, restarted and saved |
 | [`tutti-plugin-host`](crates/tutti-plugin-host) | runs plugins in your app's process |
 | [`tutti-plugin-client`](crates/tutti-plugin-client) | runs plugins in a server process: the app's side |
 | [`tutti-plugin-server`](crates/tutti-plugin-server) | runs plugins in a server process: the server's side |

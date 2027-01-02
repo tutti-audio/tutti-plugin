@@ -1333,6 +1333,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-splice"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c2ac4ad0af99f2e3c8b54750eaa492eb61c13caf#c2ac4ad0af99f2e3c8b54750eaa492eb61c13caf"
+dependencies = [
+ "tutti-buffers",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-events"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-buffers?rev=b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2#b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2"
@@ -1629,10 +1638,12 @@ dependencies = [
  "tutti-plugin-db",
  "tutti-plugin-host",
  "tutti-plugin-server",
+ "tutti-plugin-slot",
  "tutti-plugin-types",
  "tutti-plugin-ump",
  "tutti-plugin-wire",
  "tutti-rt-main-thread",
+ "tutti-rt-notify",
  "tutti-rt-scope",
  "tutti-shared-plugin",
  "tutti-units",
@@ -1751,6 +1762,25 @@ dependencies = [
  "x11rb",
  "zbus",
  "zruntime",
+]
+
+[[package]]
+name = "tutti-plugin-slot"
+version = "0.1.0"
+dependencies = [
+ "loom",
+ "serde",
+ "serde_json",
+ "tutti-buffers",
+ "tutti-dsp-splice",
+ "tutti-events",
+ "tutti-param",
+ "tutti-plugin-client",
+ "tutti-plugin-db",
+ "tutti-plugin-host",
+ "tutti-plugin-types",
+ "tutti-rt-notify",
+ "tutti-units",
 ]
 
 [[package]]

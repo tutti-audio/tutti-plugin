@@ -363,6 +363,30 @@ impl<F: Float> Processor<F> {
         self.input.push_modulation(modulation)
     }
 
+    /// Forgets everything [pushed](Self::push_param) and not yet processed: events, parameter
+    /// changes and modulations.
+    ///
+    /// Use it when you have pushed for a block that will not run. What you pushed would otherwise
+    /// go with the next one, and then count as newer than what you have done since. A note-off
+    /// forgotten here leaves its note sounding. Values you [set](Self::set_value) are not
+    /// forgotten. Nothing is counted as lost.
+    ///
+    /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_host::Processor;
+    ///
+    /// fn skip_block(processor: &mut Processor<f32>) {
+    ///     processor.clear_input();
+    /// }
+    /// ```
+    pub fn clear_input(&mut self) {
+        self.counts_and_turns.pushed_at = None;
+        self.input.clear();
+    }
+
     /// Sets a parameter to a value from the audio thread.
     ///
     /// The plugin is given the value at the start of the next block or [`flush`](Self::flush),
@@ -508,8 +532,13 @@ impl<F: Float> Processor<F> {
         // Drawn before the block takes anything, so that a value set from now on is the newer.
         let pushed_at = self.counts_and_turns.pushed_at.take();
         if !self.input.params.changes().is_empty() {
-            self.input.params.turn =
-                pushed_at.unwrap_or_else(|| self.counts_and_turns.turn_table.draw());
+            let turn = pushed_at.unwrap_or_else(|| self.counts_and_turns.turn_table.draw());
+            // A load asked since they were pushed, which did not wait for this block: a plugin
+            // server's client pushed them before the server began it.
+            if self.counts_and_turns.blocks.is_replaced(turn) {
+                self.input.drop_replaced_changes();
+            }
+            self.input.params.turn = turn;
         }
         let binding = &mut *self.binding;
         let input = &mut self.input;

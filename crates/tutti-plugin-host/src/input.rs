@@ -233,6 +233,21 @@ impl BlockParams {
         }
     }
 
+    /// Forgets the changes pushed by name, and keeps those of controllers. Returns how many it
+    /// forgot.
+    pub(crate) fn drop_named_changes(&mut self) -> usize {
+        let before = self.changes.len();
+        for change in &self.changes {
+            self.changed.remove(change.value.slot);
+        }
+        self.changes
+            .retain(|change| change.value.source == Source::Controller);
+        for change in &self.changes {
+            self.changed.insert(change.value.slot);
+        }
+        before - self.changes.len()
+    }
+
     fn clear(&mut self) {
         for change in &self.changes {
             self.changed.remove(change.value.slot);
@@ -562,6 +577,12 @@ impl BlockInput {
         })
     }
 
+    /// Leaves out the changes pushed by name before a load that replaces them, and counts them
+    /// as refused.
+    pub(crate) fn drop_replaced_changes(&mut self) {
+        self.counts.params_lost += lost(self.params.drop_named_changes());
+    }
+
     /// Makes the block of `frames` frames: its events are put in order. On an error there is
     /// nothing to deliver, and [`end`](Self::end) still ends the block.
     pub(crate) fn begin(&mut self, frames: Samples) -> Result<(), &'static str> {
@@ -601,6 +622,11 @@ impl BlockInput {
             self.counts.params_lost +=
                 lost(self.params.changes.len() - controllers + self.params.modulations.len());
         }
+        self.clear();
+    }
+
+    /// Forgets what was pushed for the next block. The notes that sound stay as they are.
+    pub(crate) fn clear(&mut self) {
         self.params.clear();
         self.last_event = None;
         self.pushed.clear();

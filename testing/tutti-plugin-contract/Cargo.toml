@@ -78,6 +78,9 @@ tutti-plugin-server = { path = "../../crates/tutti-plugin-server", features = [
     "ara",
 ] }
 libtest-mimic.workspace = true
+# The slot's own cases, which need the server and the test plugin as the contract does.
+tutti-plugin-slot = { path = "../../crates/tutti-plugin-slot", features = ["server", "clap", "vst3"] }
+tutti-rt-notify.workspace = true
 # The server the ARA order cases load into reads the test plugin's log, and a case speaks to a server itself.
 libloading.workspace = true
 tutti-ipc-channel.workspace = true
@@ -88,6 +91,10 @@ tutti-ara-test-shell.workspace = true
 # One trial per (format, case) and one per format's gap ratchet: a data-driven list, so the harness is libtest-mimic's.
 [[test]]
 name = "contract"
+harness = false
+
+[[test]]
+name = "slot"
 harness = false
 
 # An Audio Unit in this process wants the program's main thread, which libtest does not give a test.

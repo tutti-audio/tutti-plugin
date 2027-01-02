@@ -241,8 +241,12 @@ impl Controller {
         self.binding.check_state(state)?;
         // No block that starts during the load gives an earlier value over the restored one, and none gives the
         // state's values before all of them are written.
+        let replaced = self.inner.sender.begin_load(turn);
         let loading = self.loading_without_late_values();
-        self.binding.load_state(state, purpose)?;
+        if let Err(error) = self.binding.load_state(state, purpose) {
+            self.inner.sender.fail_load(replaced);
+            return Err(error);
+        }
         let before = self.begin_load(turn);
         self.inner.sender.new_epoch();
         let told = self.inner.edits.len();

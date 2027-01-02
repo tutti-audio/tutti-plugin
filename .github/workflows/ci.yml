@@ -119,7 +119,12 @@ jobs:
       # The server without ARA, which `--all-features` builds in: what it answers an ARA request.
       - run: cargo nextest run -p tutti-plugin-server --features clap,vst3 --locked
       # The orderings between a block and a load, over loom's model of the atomics.
-      - run: cargo test -p tutti-plugin-types --lib --release --locked applied
+      - run: cargo test -p tutti-plugin-types --lib --release --locked loom_tests
+        if: runner.os == 'Linux'
+        env:
+          RUSTFLAGS: --cfg loom
+      # The orderings between a slot's blocks and its control side, likewise.
+      - run: cargo test -p tutti-plugin-slot --lib --release --locked loom_tests
         if: runner.os == 'Linux'
         env:
           RUSTFLAGS: --cfg loom

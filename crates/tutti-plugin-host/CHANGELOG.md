@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `tutti-plugin-client`: `Processor::process_deadline` sends a block and receives it in one call,
+  and checks the output views before it sends. With `send` and `recv_deadline` apart, a block
+  refused for its views still waits, and every later `send` fails with `Busy`.
+- A preset or a restore stands over a value pushed to a plugin in a server before it was asked,
+  also when the server had not yet begun that block. Before, the block gave the older value to the
+  plugin over the loaded one.
+- `Processor::clear_input` forgets what was pushed for a block that does not run. The processor of
+  `tutti-plugin-client` has it too, for a block that is not sent.
 - A deactivation flushes a CLAP plugin that asked for a flush while it was active, in this process
   and in a server, whatever has run since and whether or not a take has told the app of the request.
   Before, the edits of it were not reported once a take had: in a server, where every request is

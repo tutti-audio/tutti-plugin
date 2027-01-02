@@ -231,6 +231,8 @@ impl PushedReader {
 #[derive(Debug, Default)]
 pub struct Blocks {
     count: AtomicU64,
+    /// The turn of the newest load asked of the plugin, or 0.
+    load: AtomicU64,
 }
 
 /// A block or flush that runs. Dropping it ends it, in a panic too.
@@ -270,6 +272,29 @@ impl Blocks {
 }
 
 impl Blocks {
+    /// A load of the act of `turn` begins: it replaces what was pushed before it, so a block that
+    /// enters from here on leaves that out ([`is_replaced`](Self::is_replaced)). Returns what
+    /// [`fail_load`](Self::fail_load) is given if it fails. Call it before
+    /// [`wait_for_running`](Self::wait_for_running).
+    pub fn begin_load(&self, turn: u64) -> u64 {
+        // Relaxed: the fences of `wait_for_running` and `enter` order it.
+        self.load.swap(turn, Ordering::Relaxed)
+    }
+
+    /// The load failed, and what was pushed before it stands again, save what a block that
+    /// entered during the load has left out: that is gone. `before` is what its
+    /// [`begin_load`](Self::begin_load) returned.
+    pub fn fail_load(&self, before: u64) {
+        self.load.store(before, Ordering::Relaxed);
+    }
+
+    /// Whether a value pushed as the act of `turn` is from before the newest load, which
+    /// replaces it. A block that has [entered](Self::enter) asks.
+    #[must_use]
+    pub fn is_replaced(&self, turn: u64) -> bool {
+        turn < self.load.load(Ordering::Relaxed)
+    }
+
     /// The block or flush that runs now, to ask [`has_ended`](Self::has_ended) of later.
     #[must_use]
     pub fn running(&self) -> Option<u64> {
@@ -349,6 +374,17 @@ mod tests {
     }
 
     #[test]
+    fn a_load_replaces_what_was_pushed_before_it_until_it_fails() {
+        let blocks = Blocks::default();
+        assert!(!blocks.is_replaced(4));
+        let before = blocks.begin_load(8);
+        assert!(blocks.is_replaced(4));
+        assert!(!blocks.is_replaced(12));
+        blocks.fail_load(before);
+        assert!(!blocks.is_replaced(4));
+    }
+
+    #[test]
     fn a_wait_gives_up_on_a_block_that_does_not_end() {
         let blocks = Blocks::default();
         assert!(blocks.wait_for_running(|| false));
@@ -398,6 +434,33 @@ mod loom_tests {
                 assert!(turn == 8 || (given > 8 && turn == given), "{turn}");
             });
         }
+    }
+
+    /// A load that does not wait for a block is seen by it: what was pushed before the load is
+    /// not given over what is loaded.
+    #[test]
+    fn a_block_a_load_does_not_wait_for_sees_the_load() {
+        loom::model(|| {
+            let blocks = LoomArc::new(Blocks::default());
+            let table = TurnTable::new(1);
+            let audio = {
+                let (blocks, table) = (blocks.clone(), table.clone());
+                thread::spawn(move || {
+                    let _running = blocks.enter();
+                    if !blocks.is_replaced(4) {
+                        table.advance(0, 4);
+                    }
+                })
+            };
+            blocks.begin_load(8);
+            blocks.wait_for_running(|| {
+                thread::yield_now();
+                true
+            });
+            table.replace_all(8);
+            audio.join().expect("the block");
+            assert_eq!(table.turn_of(0), 8);
+        });
     }
 
     /// The block thread and the main thread advance one parameter: the newer turn stays.

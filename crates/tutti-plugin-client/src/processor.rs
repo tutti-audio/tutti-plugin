@@ -360,6 +360,28 @@ impl<F: Float> Processor<F> {
             })
     }
 
+    /// Forgets everything [pushed](Self::push_param) and not yet sent: events, parameter changes
+    /// and modulations.
+    ///
+    /// Use it when you have pushed for a block that you will not [send](Self::send). What you
+    /// pushed would otherwise go with the next one, and then count as newer than what you have
+    /// done since. A note-off forgotten here leaves its note sounding. Nothing is counted as lost.
+    ///
+    /// Like [`send`](Self::send) it never allocates, frees, locks or waits.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_plugin_client::Processor;
+    ///
+    /// fn skip_block(processor: &mut Processor<f32>) {
+    ///     processor.clear_input();
+    /// }
+    /// ```
+    pub fn clear_input(&mut self) {
+        self.input.clear();
+    }
+
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays, before its
     /// next block. All notes get a note-off.
     ///
@@ -410,9 +432,7 @@ impl<F: Float> Processor<F> {
             self.send_request(header, block.audio_in)
         });
         if sent.is_err() {
-            self.counts.client.blocks_lost += Losses::refused(1);
-            self.counts.client.input_events_lost += lost(self.input.events());
-            self.counts.client.input_params_lost += lost(self.input.param_values());
+            self.count_refused_block();
         }
         self.input.clear();
         sent
@@ -604,6 +624,59 @@ impl<F: Float> Processor<F> {
             Some(status) => Ok(Some(status)),
             None => Err(self.unreadable_answer(flush)),
         }
+    }
+
+    /// Plays a block: [`send`](Self::send) and [`recv_deadline`](Self::recv_deadline) in one,
+    /// for a thread that has nothing to do in between.
+    ///
+    /// Put the input audio in [`Process::audio_in`] and one view per active output port in
+    /// [`Process::audio_out`]. The views are checked before anything is sent, so a block that is
+    /// refused leaves nothing to wait for and the next one can be a good one. With the two calls
+    /// apart, a block whose views `recv_deadline` refuses still waits for you.
+    ///
+    /// # Errors
+    ///
+    /// Those of the two calls. [`ErrorKind::InvalidInput`] also when `audio_out` does not match
+    /// the block and the active ports; nothing was sent then, what you pushed is lost and the
+    /// block is counted, as for a block `send` refuses.
+    pub fn process_deadline(
+        &mut self,
+        block: Process<'_, '_, '_, F>,
+        deadline: Instant,
+        out: &mut Output,
+    ) -> Result<ProcessStatus, ProcessError> {
+        out.clear();
+        let Process {
+            frames,
+            steady_time,
+            transport,
+            audio_in,
+            audio_out,
+            ..
+        } = block;
+        let views = audio_out.iter().map(|view| view.as_planes());
+        if !has_port_shape(views, &self.shape.outputs, frames.get()) {
+            self.count_refused_block();
+            self.input.clear();
+            return Err(ProcessError::new(
+                ErrorKind::InvalidInput,
+                "process: the outputs are not one view per active output port, each of the block's frames",
+            ));
+        }
+        let mut sent = Process::new(frames);
+        sent.steady_time = steady_time;
+        sent.transport = transport;
+        sent.audio_in = audio_in;
+        self.send(sent)?;
+        self.recv_deadline(deadline, audio_out, out)?
+            .ok_or_else(|| ProcessError::new(ErrorKind::Malformed, "the answer has no status"))
+    }
+
+    /// Counts a block that is not sent, with what was pushed for it.
+    fn count_refused_block(&mut self) {
+        self.counts.client.blocks_lost += Losses::refused(1);
+        self.counts.client.input_events_lost += lost(self.input.events());
+        self.counts.client.input_params_lost += lost(self.input.param_values());
     }
 
     /// Counts a block that has no answer; a flush is no block.
