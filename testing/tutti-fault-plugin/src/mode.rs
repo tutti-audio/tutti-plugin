@@ -51,7 +51,8 @@ pub enum Mode {
     /// Enters, and makes an instance that writes through an invalid address in `process` (CLAP).
     SegfaultInProcess,
     /// Enters, and makes an instance whose `process` blocks until the file exists, then writes one note on and ones to
-    /// its output (CLAP). A file that is never made is a hang.
+    /// its output (CLAP). A file that is never made is a hang. The block makes the file with the extension
+    /// `entered` as it begins to wait.
     WaitInProcess(PathBuf),
     /// Enters, and makes an instance that writes ones to its output while its thread is in an audio workgroup, and zeros
     /// while it is in none (CLAP, macOS).

@@ -115,6 +115,15 @@ impl Release {
         std::fs::write(&self.0, b"").expect("the file");
     }
 
+    /// Until the plugin of [`waiting`] is in a block.
+    fn wait_until_entered(&self) {
+        let start = Instant::now();
+        while !self.0.with_extension("entered").exists() {
+            assert!(start.elapsed() < LIMIT, "no block came");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Whether the plugin of [`waiting`] has been destroyed.
     fn is_destroyed(&self) -> bool {
         self.0.with_extension("destroyed").exists()
@@ -331,6 +340,7 @@ fn a_block_that_runs_when_its_controller_is_dropped_is_answered() {
     let (plugin_files, server) = (PluginFiles::new(), server());
     let (controller, mut processor, release) = waiting(&server, &plugin_files, "abandon");
     audio_thread(|| send(&mut processor)).expect("sent");
+    release.wait_until_entered();
     drop(controller);
     // The server answers in order, so it has taken the drop once this is loaded.
     drop(load(&server, &plugin_files.shared(Format::Clap)));

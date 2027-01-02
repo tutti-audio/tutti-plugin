@@ -6,12 +6,12 @@ use std::time::Instant;
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_plugin_client::futures_core::Stream;
-use tutti_plugin_client::{Activate, Controller, Deactivate, Plugin, Processor, Reports};
+use tutti_plugin_client::{Activate, Controller, Deactivate, Loaded, Plugin, Processor, Reports};
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::ProcessorCounts;
 use tutti_plugin_types::{
-    Accepts, Activation, Error, Event, Failed, Output, ParamChange, ParamId, ParamInfo,
-    ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
+    Accepts, Activation, Error, Event, Exit, Failed, Output, ParamChange, ParamId, ParamInfo,
+    ParamModulation, Ports, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
     Report, Setup, State, StatePurpose, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Notifiers;
@@ -82,9 +82,15 @@ impl sealed::Sealed for (Plugin, Reports) {}
 impl Instance for (Plugin, Reports) {
     type Controller = Controller;
     type Processor<F: Float> = Processor<F>;
+    type Loaded = Loaded;
     type Control = (Controller, Reports);
     type Activating<F: Float> = WithReports<Activate<F>, Activated<Self, F>>;
     type Deactivating<F: Float> = WithReports<Deactivate<F>, Deactivation<Self, F>>;
+
+    fn take_loaded(loaded: Loaded) -> (Self, Result<Ports, Error>) {
+        // The plugin keeps its server running, so the handle of it can go.
+        ((loaded.plugin, loaded.reports), Ok(loaded.ports))
+    }
 
     fn plugin_id(&self) -> PluginId {
         self.0.plugin_id()
@@ -109,6 +115,17 @@ impl Instance for (Plugin, Reports) {
 
     fn controller(control: &mut Self::Control) -> &mut Controller {
         &mut control.0
+    }
+
+    fn server_exit(control: &Self::Control) -> Option<Exit> {
+        control.0.server_exit()
+    }
+
+    fn has_open_editor(control: &mut Self::Control) -> bool {
+        control
+            .0
+            .editor()
+            .is_some_and(|mut editor| editor.is_open())
     }
 
     fn poll_report(control: &mut Self::Control, cx: &mut Context<'_>) -> Poll<Report> {

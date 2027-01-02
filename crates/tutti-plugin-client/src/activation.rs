@@ -12,8 +12,8 @@ use tutti_ipc_exchange::{Layout as Slots, Requester};
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_types::{
     Activation, AutomationState, Closed, ControlMapping, ControlPage, ControllerCounts,
-    Deactivated, EditKind, Error, ErrorKind, Failed, InstanceId, MenuAction, MenuItem, NoteName,
-    Notice, ParamId, ParamInfo, PluginSource, PresetLocation, ProgramList, Setup, State,
+    Deactivated, EditKind, Error, ErrorKind, Exit, Failed, InstanceId, MenuAction, MenuItem,
+    NoteName, Notice, ParamId, ParamInfo, PluginSource, PresetLocation, ProgramList, Setup, State,
     StatePurpose, TrackInfo,
 };
 use tutti_units::{Normalized, Tail};
@@ -380,6 +380,25 @@ impl Controller {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.identity.name
+    }
+
+    /// Returns how the server ended, once it has. It never waits.
+    ///
+    /// It is there from the moment a block fails because the server ended, which can be before
+    /// [`Report::Ended`](crate::Report::Ended) comes.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(controller: &tutti_plugin_client::Controller) {
+    /// if let Some(exit) = controller.server_exit() {
+    ///     println!("the server ended: {:?}", exit.cause());
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn server_exit(&self) -> Option<Exit> {
+        self.connection.server_exit()
     }
 
     /// Returns who made the plugin, the same as [`Plugin::vendor`](crate::Plugin::vendor).
