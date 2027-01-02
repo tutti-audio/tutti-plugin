@@ -291,7 +291,9 @@ fn set_level(window: &NSWindow, level: NSWindowLevel) {
 }
 
 /// A plugin's own windows at the normal level, a dialog or a list it draws itself, would be behind
-/// a floating editor: they float too while one of ours does, and go back after.
+/// a floating editor: they float too while one of ours does, and go back after, behind the other
+/// app's when ours are hidden. They are not ordered out with ours: nothing says when a plugin
+/// dismisses a window that is already out, which would then come back with them.
 fn keep_others_above(app: &NSApplication) {
     let place = PLACE.get();
     let floats = place == Place::Floating && ours().iter().any(|window| window.isVisible());
@@ -310,12 +312,19 @@ fn keep_others_above(app: &NSApplication) {
                 if window.isVisible() && window.level() == NSNormalWindowLevel {
                     window.setLevel(NSFloatingWindowLevel);
                     window.orderFrontRegardless();
-                    RAISED.with_borrow_mut(|raised| raised.push(number));
+                    RAISED.with_borrow_mut(|raised| {
+                        if !raised.contains(&number) {
+                            raised.push(number);
+                        }
+                    });
                 }
             } else if RAISED.with_borrow(|raised| raised.contains(&number)) {
-                set_level(&window, NSNormalWindowLevel);
-                // Behind the app that came in front, not on top of it.
-                if place == Place::Hidden {
+                let is_floating = window.level() == NSFloatingWindowLevel;
+                let lowering = floating::lower(place, is_floating, window.isVisible());
+                if lowering.sets_level {
+                    window.setLevel(NSNormalWindowLevel);
+                }
+                if lowering.orders_back {
                     window.orderBack(None);
                 }
             }

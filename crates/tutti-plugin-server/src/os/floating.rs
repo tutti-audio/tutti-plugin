@@ -19,6 +19,25 @@ pub(crate) enum Place {
     Hidden,
 }
 
+/// What is done to a plugin's own window that was raised, once the server's no longer float.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Lowering {
+    /// It goes back to the normal level.
+    pub(crate) sets_level: bool,
+    /// It is put behind the other windows of its level.
+    pub(crate) orders_back: bool,
+}
+
+/// What is done to a raised window, `is_floating` saying whether it is still at the level it was
+/// given and `is_on_screen` whether it is there to be seen. Ordering a window shows it, so one that
+/// is not on the screen, which the plugin or its user has closed or hidden, is not ordered.
+pub(crate) fn lower(place: Place, is_floating: bool, is_on_screen: bool) -> Lowering {
+    Lowering {
+        sets_level: is_floating,
+        orders_back: place == Place::Hidden && is_on_screen,
+    }
+}
+
 /// Where the windows of the server `server`, which the process `app` started, go while `front` is
 /// in front. `app_comes_to_front` says whether a user can bring the app in front: when not, no
 /// window is hidden, as none could come back.
@@ -44,7 +63,7 @@ pub(crate) fn place(
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, Process, place};
+    use super::{Lowering, Place, Process, lower, place};
 
     const APP: u32 = 100;
     const SERVER: u32 = 200;
@@ -92,6 +111,31 @@ mod tests {
                 "{front:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_raised_window_that_is_off_the_screen_is_never_ordered() {
+        for place in [Place::Hidden, Place::Ordinary, Place::Floating] {
+            assert!(!lower(place, true, false).orders_back, "{place:?}");
+        }
+    }
+
+    #[test]
+    fn a_raised_window_on_the_screen_goes_behind_only_when_ours_are_hidden() {
+        assert_eq!(
+            lower(Place::Hidden, true, true),
+            Lowering {
+                sets_level: true,
+                orders_back: true
+            }
+        );
+        // Every editor closed, the app still in front.
+        assert!(!lower(Place::Floating, true, true).orders_back);
+    }
+
+    #[test]
+    fn a_level_the_plugin_has_set_since_is_left() {
+        assert!(!lower(Place::Hidden, false, true).sets_level);
     }
 
     #[test]

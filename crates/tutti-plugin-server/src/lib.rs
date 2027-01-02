@@ -107,6 +107,12 @@
 //! activation policy (one with a Dock icon): the window of any other is an ordinary one, as it could
 //! be hidden with no way for the user to bring it back.
 //!
+//! A window the plugin opens at the normal level, a dialog or a list it draws, floats with the
+//! server's. While the app is behind it stays on the screen, behind the other app's windows. A click
+//! in an editor gives the server's process the keyboard, so the app's shortcuts do not work until a
+//! window of the app's is clicked. The server asks the system which process started the one in
+//! front; where that is refused, as a sandbox may, another server's window counts as another app's.
+//!
 //! # ARA
 //!
 //! ARA (Audio Random Access) is for plugins that work on a whole recording, such as pitch editors.
