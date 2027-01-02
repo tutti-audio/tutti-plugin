@@ -92,13 +92,19 @@ impl EventQueue {
 
     /// Ends the gestures and the groups of edits that are open, for an instance that goes: the
     /// app was told that they began, and no other will say that they ended.
+    ///
+    /// These ends go past the bound on markers, as one that was dropped would leave its gesture
+    /// open for good. What is open has bounds of its own: a gesture for each parameter told of,
+    /// and [`MOST`] groups.
     pub(crate) fn end_edits(&mut self) {
-        for id in mem::take(&mut self.gestures) {
+        let gestures = mem::take(&mut self.gestures).into_iter().map(|id| {
             let kind = EditKind::End;
-            self.push_back(SlotEvent::Notice(Notice::Edit { id, kind }));
-        }
-        for _ in 0..mem::take(&mut self.groups) {
-            self.push_back(SlotEvent::Notice(Notice::EditGroupEnd));
+            Notice::Edit { id, kind }
+        });
+        let groups = std::iter::repeat_n(Notice::EditGroupEnd, mem::take(&mut self.groups));
+        for notice in gestures.chain(groups) {
+            self.pushed += 1;
+            self.append(SlotEvent::Notice(notice));
         }
     }
 
@@ -113,7 +119,7 @@ impl EventQueue {
                 id,
                 kind: EditKind::End,
             } => self.gestures.retain(|open| open != id),
-            Notice::EditGroupBegin => self.groups += 1,
+            Notice::EditGroupBegin => self.groups = (self.groups + 1).min(MOST),
             Notice::EditGroupEnd => self.groups = self.groups.saturating_sub(1),
             _ => {}
         }
@@ -170,7 +176,7 @@ impl EventQueue {
 
     fn push_notice(&mut self, notice: Notice) {
         if is_marker(&notice) {
-            if self.markers == MOST {
+            if self.markers >= MOST {
                 self.lose(Losses::lost(1));
             } else {
                 self.follow_edits(&notice);
@@ -300,6 +306,29 @@ mod tests {
         assert_eq!(taken(&mut queue), said(&expected));
         queue.end_edits();
         assert_eq!(taken(&mut queue), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_is_open_is_ended_also_in_a_full_queue() {
+        let marker = |notice| SlotEvent::Notice(notice);
+        let mut queue = EventQueue::default();
+        queue.push_back(marker(Notice::EditGroupBegin));
+        queue.push_back(edit(1, EditKind::Begin));
+        // Markers nobody takes, until no more are kept.
+        for _ in 0..MOST {
+            queue.push_back(edit(2, EditKind::Begin));
+            queue.push_back(edit(2, EditKind::End));
+        }
+        queue.end_edits();
+        // A marker after them is still refused.
+        queue.push_back(edit(3, EditKind::Begin));
+        let events = taken(&mut queue);
+        let expected = [edit(1, EditKind::End), marker(Notice::EditGroupEnd)];
+        let ends = said(&expected);
+        for end in &ends {
+            assert!(events.contains(end), "no {end}");
+        }
+        assert!(!events.contains(&said(&[edit(3, EditKind::Begin)])[0]));
     }
 
     #[test]
