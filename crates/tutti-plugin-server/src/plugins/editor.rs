@@ -215,6 +215,15 @@ impl EditorPlace {
         !matches!(self, EditorPlace::Window(_))
     }
 
+    /// Whether it is in a view of the app's whose window is closing and has not been attended to.
+    fn is_closing(&self) -> bool {
+        match self {
+            EditorPlace::Window(_) => false,
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) => view.is_closing(),
+        }
+    }
+
     /// Before the editor in it is closed.
     fn begin_close(&self) {
         match self {
@@ -425,6 +434,12 @@ impl Plugins {
         for mut opening in std::mem::take(&mut self.pending_opens) {
             let id = opening.id;
             let answer = match self.window(id) {
+                // The unit's view may be there at once, before a close of the window is attended
+                // to: the open is left to that close, which fails it.
+                Some(window) if window.is_closing() || self.editors_to_close.contains(&id) => {
+                    self.pending_opens.push(opening);
+                    continue;
+                }
                 Some(window) => match window.within(|| opening.reply.try_wait()) {
                     Err(TryWaitError::Pending) => {
                         self.pending_opens.push(opening);

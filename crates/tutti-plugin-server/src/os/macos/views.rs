@@ -374,6 +374,12 @@ pub(crate) struct ContainerView {
 }
 
 impl ContainerView {
+    /// Whether its window is closing, and [`Views::poll`] has yet to say so.
+    pub(crate) fn is_closing(&self) -> bool {
+        let ivars = self.container.ivars();
+        ivars.closing.windows.borrow().contains(&ivars.id)
+    }
+
     pub(crate) fn id(&self) -> WindowId {
         self.container.ivars().id
     }
