@@ -530,8 +530,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// Makes the slot what it was when `saved` was made of it. It answers with the values the
     /// plugin takes none of.
     ///
-    /// With a plugin, the plugin gets the state and the knob values of `saved`, over what it has,
-    /// and the knobs show what it then reads. With none, the slot is what `from_saved` makes of
+    /// With a plugin, the plugin gets the state of `saved`, over what it has, with the values
+    /// turned after that state over it (of a save with no state it gets those alone, the ones
+    /// [`is_newer`](crate::SavedParam::is_newer) marks), and the knobs show what it then reads.
+    /// With none, the slot is what `from_saved` makes of
     /// `saved`: its state and its knobs and no others, for the next plugin.
     /// [`ParamsReplaced`](SlotEvent::ParamsReplaced) says that the handles of
     /// [`params`](Self::params) from before are not the slot's any more.
