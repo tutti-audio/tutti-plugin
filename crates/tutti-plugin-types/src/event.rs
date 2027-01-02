@@ -121,6 +121,77 @@ pub enum Event<'a> {
     },
 }
 
+impl Event<'_> {
+    /// For a plugin host, which keeps events beyond the bytes they borrow: every event but
+    /// [`SysEx`](Event::SysEx), which has bytes.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn without_data(self) -> Option<Event<'static>> {
+        Some(match self {
+            Event::NoteOn {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            } => Event::NoteOn {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            },
+            Event::NoteOff {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            } => Event::NoteOff {
+                port,
+                channel,
+                key,
+                velocity,
+                id,
+            },
+            Event::NoteChoke {
+                port,
+                channel,
+                key,
+                id,
+            } => Event::NoteChoke {
+                port,
+                channel,
+                key,
+                id,
+            },
+            Event::NoteExpression {
+                port,
+                channel,
+                key,
+                id,
+                expression,
+            } => Event::NoteExpression {
+                port,
+                channel,
+                key,
+                id,
+                expression,
+            },
+            Event::Midi {
+                port,
+                channel,
+                message,
+            } => Event::Midi {
+                port,
+                channel,
+                message,
+            },
+            Event::SysEx { .. } => return None,
+        })
+    }
+}
+
 /// Sets a parameter to a value.
 ///
 /// # Examples

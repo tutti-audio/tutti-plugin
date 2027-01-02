@@ -50,6 +50,8 @@ pub struct Shape {
     /// The channels of each active output port.
     pub outputs: Vec<usize>,
     pub events: usize,
+    /// The places for Note Offs beyond `events`.
+    pub notes: usize,
     /// The parameter changes and modulations of a block together, and the values beside them.
     pub param_changes: usize,
     pub out_events: usize,
@@ -77,6 +79,7 @@ impl Shape {
             inputs: active(setup.layout.inputs()),
             outputs: active(setup.layout.outputs()),
             events: size(setup.capacity.events),
+            notes: size(setup.capacity.notes),
             param_changes: size(setup.capacity.param_changes),
             out_events: size(setup.capacity.out_events),
             out_sysex_bytes: size(setup.capacity.out_sysex_bytes),
@@ -100,7 +103,7 @@ impl Shape {
             HEAD_ROOM,
             self.param_changes.saturating_mul(VALUE),
             self.param_changes.saturating_mul(CHANGE),
-            self.events.saturating_mul(EVENT),
+            self.events.saturating_add(self.notes).saturating_mul(EVENT),
             MAX_SYSEX_BYTES,
             self.audio_len(&self.inputs, self.max_block),
         ]

@@ -13,6 +13,8 @@ pub struct Header {
     pub flush: bool,
     /// The plugin is reset first.
     pub reset: bool,
+    /// Every note that sounds is ended first, and its sound left.
+    pub end_notes: bool,
     pub frames: u32,
     /// The turn of the changes pushed to this block, or 0 with none.
     pub pushed_at: u64,
@@ -27,6 +29,7 @@ const FLUSH: u8 = 1;
 const RESET: u8 = 2;
 const STEADY: u8 = 4;
 const TRANSPORT: u8 = 8;
+const END_NOTES: u8 = 16;
 
 const PLAYING: u8 = 1;
 const RECORDING: u8 = 2;
@@ -40,6 +43,7 @@ impl Header {
     pub fn put(&self, put: &mut Put<'_>) {
         put.u8(flag(self.flush, FLUSH)
             | flag(self.reset, RESET)
+            | flag(self.end_notes, END_NOTES)
             | flag(self.steady_time.is_some(), STEADY)
             | flag(self.transport.is_some(), TRANSPORT));
         put.u32(self.frames);
@@ -59,6 +63,7 @@ impl Header {
         Some(Header {
             flush: is(FLUSH),
             reset: is(RESET),
+            end_notes: is(END_NOTES),
             frames: get.u32()?,
             pushed_at: get.u64()?,
             mark: get.u64()?,

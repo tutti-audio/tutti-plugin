@@ -127,7 +127,7 @@ fn at_one_offset(context: &CaseContext<'_>) {
     reset(&mut processor);
     run(&mut processor);
     assert_eq!(given(&mut controller, 8), [("off", k, 2, 0)]);
-    // A note-off of the sounding note goes first, wherever it was pushed.
+    // A note-off pushed after the choke of its note goes where it was pushed, naming no note.
     push(&mut processor, 0, on(60, Some(5)));
     run(&mut processor);
     push(&mut processor, 8, choke(60, None));
@@ -139,8 +139,8 @@ fn at_one_offset(context: &CaseContext<'_>) {
     assert_eq!(
         given(&mut controller, 10),
         [
-            ("off", k, 5, 8),
             ("choke", k, -1, 8),
+            ("off", k, -1, 8),
             ("on", k, 6, 8),
             ("off", k, 6, 0),
         ]

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- A Note Off has `Capacity::notes` places of a block beyond `Capacity::events`, also in
+  `tutti-plugin-client`: a full block no longer loses one and leaves the note hanging.
+- A block of a VST 3 plugin or an Audio Unit answers `ProcessStatus::Tail` when its tail ends, and
+  `Continue` for an endless or unknown one. Before, it always answered `Continue`.
+- **Breaking:** events of one frame reach the plugin in the order pushed, but that a note-off of a
+  note already sounding goes ahead of the note-ons of its key, and MIDI and SysEx messages for no
+  one note go ahead of the note-ons pushed before them. Before, they were grouped by kind, so that
+  a key struck, released and struck again in one frame ended silent. A channel mode message that
+  ends notes (controllers 120 and 123 to 127) stays where it was pushed.
+- `tutti-plugin-client`: a block that fails after its deadline resets the plugin before its next
+  block. Before, the failure was dropped.
+- `tutti-plugin-client`: events of a block that is not sent, and that a plugin slot keeps, are not
+  counted as lost.
+- `Processor::end_notes` releases every sounding note at the next block and cuts no sound. The
+  processor of `tutti-plugin-client` has it too.
+- `Processor::end_notes` and `Processor::reset` lift the sustain, sostenuto and soft pedals that
+  were pushed down, in both hostings. Before, a held pedal sustained the notes on after their Note
+  Offs, and a VST 3 plugin kept the pedal's parameter down over a reset.
 - `tutti-plugin-client`: `Processor::process_deadline` sends a block and receives it in one call,
   and checks the output views before it sends. With `send` and `recv_deadline` apart, a block
   refused for its views still waits, and every later `send` fails with `Busy`.

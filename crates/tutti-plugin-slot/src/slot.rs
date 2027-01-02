@@ -10,8 +10,8 @@ use std::task::{Context, Poll, Waker};
 use tutti_buffers::Float;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Activation, Deactivated, Error, ErrorKind, Notice, ParamId, PresetLocation, Reply, Report,
-    RestartReasons, Setup, State, TrackInfo, ValueMark,
+    Accepts, Activation, Deactivated, Error, ErrorKind, Notice, ParamId, PresetLocation, Reply,
+    Report, RestartReasons, Setup, State, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Listener;
 use tutti_rt_notify::Notifiers;
@@ -22,6 +22,7 @@ use crate::fade::Joint;
 use crate::handover::{Handover, PlayingProcessor, ProcessorPlace};
 use crate::hosting::{Activated, Deactivation};
 use crate::knobs::{Knobs, Moment, SlotParams};
+use crate::queue::EventQueue;
 use crate::saved::{SavedParam, SavedSlot};
 use crate::{Instance, SlotProcessor};
 
@@ -238,12 +239,14 @@ pub struct PluginSlot<P: Instance, F: Float = f32> {
     life: Life<P, F>,
     setup: Setup,
     settings: Settings,
-    pub(crate) events: VecDeque<SlotEvent>,
+    pub(crate) events: EventQueue,
     params: SlotParams,
     knobs: Arc<Mutex<Knobs>>,
     last: KeptState,
     /// Of the newest activation, or what `SavedSlot` says.
     activation: Option<Activation>,
+    /// Of the newest activation.
+    accepts: Option<Accepts>,
     pub(crate) slot: Arc<Handover<P::Processor<F>>>,
     /// A `wait` runs: a block that is in the way may be waited for.
     pub(crate) may_wait: bool,
@@ -320,11 +323,12 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             life: Life::Empty,
             setup,
             settings: Settings::default(),
-            events: VecDeque::new(),
+            events: EventQueue::default(),
             params,
             knobs: Arc::new(Mutex::new(knobs)),
             last,
             activation: saved.activation,
+            accepts: None,
             slot: Arc::new(Handover::new(notifier)),
             may_wait: false,
             has_dead_processor: false,
@@ -580,8 +584,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             });
         } else {
             // No state holds any of them, so each enters as a knob does.
+            let accepts = self.accepts.as_ref();
             for saved in &saved.params {
-                if let Some(param) = self.params.param(saved.id) {
+                // One that takes no value keeps its own.
+                let takes = accepts.is_none_or(|accepts| accepts.check_change(saved.id).is_ok());
+                if let Some(param) = self.params.param(saved.id).filter(|_| takes) {
                     param.store(saved.value);
                 }
             }
@@ -698,6 +705,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         drop(knobs);
         // A bypass asked for while it had no plugin is older than what is restored.
         self.settings.bypass = None;
+        if self.plugin != saved.plugin {
+            self.accepts = None;
+        }
         self.plugin.clone_from(&saved.plugin);
         let has_other_shape = match (&self.activation, &saved.activation) {
             (Some(old), Some(new)) => old.ports() != new.ports() || old.layout() != new.layout(),
@@ -878,6 +888,20 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.activation.as_ref()
     }
 
+    /// What the plugin of the newest activation takes of what is pushed to it, kept as
+    /// [`activation`](Self::activation) is. A slot made from what was saved has none until a
+    /// plugin is there.
+    #[must_use]
+    pub fn accepts(&self) -> Option<&Accepts> {
+        self.accepts.as_ref()
+    }
+
+    /// The setup the plugin is activated with, or the next one will be.
+    #[must_use]
+    pub fn setup(&self) -> &Setup {
+        &self.setup
+    }
+
     /// The active plugin itself, for what the slot has no door for: its window, its texts. `None`
     /// with no plugin and during a move.
     pub fn instance_mut(&mut self) -> Option<&mut P::Controller> {
@@ -897,6 +921,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             Arc::clone(&self.knobs),
             self.processors,
             Joint::new(self.activation.as_ref().map(Activation::layout)),
+            self.setup.capacity,
         )
     }
 
@@ -984,7 +1009,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     fn give_knobs(
         knobs: &mut Knobs,
         control: &mut P::Control,
-        events: &mut VecDeque<SlotEvent>,
+        events: &mut EventQueue,
         slot: &Handover<P::Processor<F>>,
     ) {
         // Looked at first: who sees no value on its way also sees one that was dropped.
@@ -1235,6 +1260,16 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 }
             }
             _ => {}
+        }
+        if let Notice::TailChanged(tail) = &notice {
+            self.slot.set_tail(*tail);
+        }
+        // What a block is to answer, or to be told: a host that rests the slot hears of it.
+        if matches!(
+            notice,
+            Notice::ProcessRequested | Notice::FlushRequested | Notice::TailChanged(_)
+        ) {
+            self.slot.wake_blocks();
         }
         self.events.push_back(SlotEvent::Notice(notice));
         asks
@@ -1671,7 +1706,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             From::New {
                 replacement: None, ..
             } => {
-                let mut over = self.last.over.clone();
+                let mut over = Vec::new();
+                // With no state, the knobs are all there is of what the slot had.
+                if self.last.state.is_none() {
+                    let accepts = P::accepts::<F>(&processor);
+                    let settable = knobs.ids().filter(|&id| accepts.check_change(id).is_ok());
+                    over.extend(settable.filter_map(|id| Some((id, knobs.value(id)?))));
+                }
+                over.extend(self.last.over.clone());
                 over.extend(knobs.newer(self.last.at));
                 over
             }
@@ -1858,11 +1900,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         if has_other_shape {
             self.change_shape();
         }
+        self.accepts = Some(P::accepts::<F>(&processor).clone());
+        slot.set_tail(activation.tail());
         let last_processor = slot.put(
             &mut place,
             Some(PlayingProcessor {
                 processor,
                 latency: activation.latency(),
+                max_block: self.setup.max_block,
                 steady_time: Frame::ZERO,
             }),
         );
@@ -1925,6 +1970,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             self.settings.bypass = None;
         }
         let latency = P::activation(&live.control).latency();
+        // It was not deactivated: its setup is still the slot's.
+        let max_block = self.setup.max_block;
         let slot = Arc::clone(&self.slot);
         // Nothing is in the place, so no block has the lock for longer than it takes to see it.
         let mut place = slot.lock();
@@ -1933,6 +1980,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             Some(PlayingProcessor {
                 processor,
                 latency,
+                max_block,
                 steady_time: Frame::ZERO,
             }),
         );

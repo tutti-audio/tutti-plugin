@@ -55,3 +55,7 @@ loom = "0.7"
 
 [dev-dependencies]
 serde_json.workspace = true
+
+# The chapter on ARA has an example of it. The client does not build over loom's atomics.
+[target.'cfg(not(loom))'.dev-dependencies]
+tutti-plugin-client = { version = "0.1.0", path = "../tutti-plugin-client", features = ["ara"] }

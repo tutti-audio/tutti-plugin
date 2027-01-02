@@ -6,6 +6,7 @@ use std::task::{Context, Poll};
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_plugin_db::PluginId;
+use tutti_plugin_types::ProcessorCounts;
 use tutti_plugin_types::{
     Accepts, Activation, Deactivated, Error, Event, Failed, Output, ParamChange, ParamId,
     ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
@@ -112,6 +113,16 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
     fn has_pending_values<F: Float>(processor: &mut Self::Processor<F>) -> bool;
     #[doc(hidden)]
     fn reset<F: Float>(processor: &mut Self::Processor<F>);
+    /// Says that the events of a block the plugin is not given are pushed again.
+    #[doc(hidden)]
+    fn keep_events<F: Float>(processor: &mut Self::Processor<F>);
+    /// Whether a block failed after its deadline, since the last call.
+    #[doc(hidden)]
+    fn take_late_failure<F: Float>(processor: &mut Self::Processor<F>) -> bool;
+    #[doc(hidden)]
+    fn counts<F: Float>(processor: &Self::Processor<F>) -> ProcessorCounts;
+    #[doc(hidden)]
+    fn end_notes<F: Float>(processor: &mut Self::Processor<F>);
     #[doc(hidden)]
     fn process<F: Float>(
         processor: &mut Self::Processor<F>,

@@ -284,9 +284,9 @@ fn an_expression_finds_its_note(context: &CaseContext<'_>) {
     end(controller, processor);
 }
 
-/// Pushed in the reverse of the layer's order at one offset, a block's events reach the plugin in it: SysEx, the
-/// messages for no one note, the note-off of a sounding note, the note-on, what is for one note, and the note-off of a
-/// note that starts there. An expression with no id finds the note that starts at its offset.
+/// At one offset a block's events reach the plugin in the order pushed, but for the note-off of a note that sounds
+/// already, which goes ahead of the note-on of its key, and the messages for no one note, which go ahead of the note-ons
+/// pushed before them. An expression pushed before its note-on follows it.
 fn the_order_at_one_offset(context: &CaseContext<'_>) {
     let (mut controller, mut processor) = start(context, 0);
     push(&mut processor, 0, on(60, Some(1)));
@@ -301,11 +301,10 @@ fn the_order_at_one_offset(context: &CaseContext<'_>) {
         },
     };
     let brightness = Expression::Brightness(n(0.5));
-    push(&mut processor, 37, expression(62, None, brightness));
-    push(&mut processor, 37, off(62, None));
-    push(&mut processor, 37, on(62, Some(2)));
+    push(&mut processor, 37, on(60, Some(3)));
     push(&mut processor, 37, off(60, Some(1)));
-    push(&mut processor, 37, pressure);
+    push(&mut processor, 37, expression(62, None, brightness));
+    push(&mut processor, 37, on(62, Some(2)));
     if matches!(context.format, Format::Clap | Format::Au) {
         let message = Message::ControlChange {
             controller: ControllerNumber::new(1).expect("a controller"),
@@ -329,10 +328,13 @@ fn the_order_at_one_offset(context: &CaseContext<'_>) {
             data: &[0xf0, 0xf7],
         },
     );
+    push(&mut processor, 37, pressure);
+    push(&mut processor, 37, off(62, None));
     push_value(&mut processor, 37, spec::id::GAIN, 0.25);
     run(&mut processor);
     let sysex = Seen::SysEx(0, 2, vec![0xf0, 0xf7], 37);
     let old_off = Seen::Note(false, address(60), 1, 37, 0.25);
+    let again = Seen::Note(true, address(60), 3, 37, 0.5);
     let note_on = Seen::Note(true, address(62), 2, 37, 0.5);
     let new_off = Seen::Note(false, address(62), 2, 37, 0.25);
     let all = heard(&mut controller).split_off(before);
@@ -343,9 +345,10 @@ fn the_order_at_one_offset(context: &CaseContext<'_>) {
                 all,
                 [
                     Seen::Param(spec::id::GAIN, gain, 37),
-                    sysex,
-                    Seen::Midi(0, [0xb0, 1, 2], 37),
                     old_off,
+                    Seen::Midi(0, [0xb0, 1, 2], 37),
+                    sysex,
+                    again,
                     note_on,
                     Seen::Expression(5, 0.5, address(62), 2, 37),
                     Seen::Midi(0, [0xa0, 62, 127], 37),
@@ -362,9 +365,10 @@ fn the_order_at_one_offset(context: &CaseContext<'_>) {
             assert_eq!(
                 all,
                 [
-                    sysex,
-                    Seen::Ump(0x40B0_0100, 2 << 25, 37),
                     Seen::Note(false, address(60), -1, 37, 0.25),
+                    Seen::Ump(0x40B0_0100, 2 << 25, 37),
+                    sysex,
+                    Seen::Note(true, address(60), -1, 37, 0.5),
                     Seen::Note(true, address(62), -1, 37, 0.5),
                     Seen::Ump(0x4000_3E4A, 0x8000_0000, 37),
                     Seen::Ump(0x40A0_3E00, u32::MAX, 37),
@@ -380,8 +384,9 @@ fn the_order_at_one_offset(context: &CaseContext<'_>) {
             assert_eq!(
                 all,
                 [
-                    sysex,
                     old_off,
+                    sysex,
+                    again,
                     note_on,
                     Seen::Expression(5, 0.5, note_address(0, 0, 0), 2, 37),
                     Seen::Pressure(address(62), 1.0, -1, 37),

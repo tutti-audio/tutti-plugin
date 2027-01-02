@@ -113,10 +113,14 @@ pub(crate) fn activate<F: Float>(
     })
 }
 
-/// The most events one block gives the plugin: every pushed event, and a note-off for every note a
-/// reset stopped.
+/// The most events one block gives the plugin: every pushed event, the Note Offs that
+/// [`Capacity::notes`](crate::Capacity::notes) keeps room for, and a note-off for every note a reset
+/// stopped.
 fn input_events(setup: &Setup) -> usize {
-    size(setup.capacity.events).saturating_add(size(setup.capacity.notes))
+    let notes = size(setup.capacity.notes);
+    size(setup.capacity.events)
+        .saturating_add(notes)
+        .saturating_add(notes)
 }
 
 /// What one block can carry to the plugin, as the app's [`Capacity`](crate::Capacity) says. A queue

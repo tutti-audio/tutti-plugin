@@ -40,6 +40,7 @@ use tutti_units::{Normalized, SampleRate, Samples};
 mod app;
 
 /// What a block does to the slot, and the slot does between blocks.
+mod ara;
 mod turns;
 
 /// Only a hang runs this out.
@@ -606,7 +607,38 @@ fn a_restore_of_no_state_gives_every_knob<P: Instance>(
     let call = slot.restore(&saved).expect("asked");
     assert!(slot.wait(call).expect("restored").is_empty());
     assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.125);
+    let mut said = std::iter::from_fn(|| slot.try_next_event());
+    assert!(!said.any(|event| matches!(event, SlotEvent::Refused(..))));
     assert_eq!(saved_value(&mut slot, spec::id::MODE), 1.0);
+}
+
+/// With no state, the values are all a save has: the next plugin gets each of them, marked newer
+/// or not, and none it takes no value of is said to be refused.
+fn a_save_with_no_state_gives_the_next_plugin_every_knob<P: Instance>(
+    mut load: impl FnMut() -> P,
+    mut make: impl FnMut(SavedSlot) -> PluginSlot<P>,
+) {
+    let mut first = make(SavedSlot::default());
+    install(&mut first, load());
+    let mut saved = first.to_saved();
+    assert!(saved.state.is_none(), "nothing asked for a state");
+    for param in &mut saved.params {
+        param.is_newer = false;
+        if param.id == id(spec::id::GAIN) {
+            param.value = n(0.125);
+        }
+    }
+    let mut from_saved = make(saved.clone());
+    let mut restored = make(SavedSlot::default());
+    let call = restored.restore(&saved).expect("asked");
+    restored.wait(call).expect("restored");
+    for slot in [&mut from_saved, &mut restored] {
+        install(slot, load());
+        assert_eq!(saved_value(slot, spec::id::GAIN), 0.125);
+        let mut said = std::iter::from_fn(|| slot.try_next_event());
+        let refused = said.find(|event| matches!(event, SlotEvent::Refused(..)));
+        assert!(refused.is_none(), "{refused:?}");
+    }
 }
 
 /// A VST 3 plugin in a server gets a value through its controller, on the server's main thread.
@@ -628,13 +660,10 @@ fn the_first_block_has_the_knobs() {
         knob(&slot, spec::id::GAIN, 0.25);
         install(&mut slot, in_server(&server, &files, Format::Vst3));
         let mut processor = slot.processor();
-        // What a processor plays first is faded in, from nothing to the knob's -9 dB.
-        let faded_in: Vec<_> = (0..FRAMES)
-            .map(|frame| -9.0 * frame as f32 / FRAMES as f32)
-            .collect();
+        // Nothing was heard from the place yet, so its first block is whole, at the knob's -9 dB.
         assert_eq!(
             heard(&mut processor, &setup.layout),
-            faded_in,
+            vec![-9.0; FRAMES],
             "round {round}"
         );
     }
@@ -872,6 +901,21 @@ fn main() {
             }),
         );
         trial(
+            &format!("{format}::a_save_with_no_state_gives_the_next_plugin_every_knob"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let (notifiers, tick) = Notifiers::new();
+                std::thread::spawn(move || tick.expect("a tick").run());
+                let make = |saved| {
+                    let setup = setup.clone();
+                    PluginSlot::in_process_from_saved(saved, setup, &notifiers, test_host()).0
+                };
+                let load = || in_process(&files, format, &test_host());
+                a_save_with_no_state_gives_the_next_plugin_every_knob(load, make);
+            }),
+        );
+        trial(
             &format!("{format}::server::a_restore_with_no_plugin_is_from_saved"),
             Box::new(move || {
                 let files = PluginFiles::new();
@@ -893,6 +937,18 @@ fn main() {
                     |saved| PluginSlot::<Served>::from_saved(saved, setup.clone(), notifiers());
                 let load = || in_server(&server, &files, format);
                 a_restore_of_no_state_gives_every_knob(load, make);
+            }),
+        );
+        trial(
+            &format!("{format}::server::a_save_with_no_state_gives_the_next_plugin_every_knob"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let server = server();
+                let make =
+                    |saved| PluginSlot::<Served>::from_saved(saved, setup.clone(), notifiers());
+                let load = || in_server(&server, &files, format);
+                a_save_with_no_state_gives_the_next_plugin_every_knob(load, make);
             }),
         );
         trial(
@@ -976,6 +1032,72 @@ fn main() {
             }
         };
     }
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::ara::a_bound_plugin_stays_in_its_slot"),
+            Box::new(move || ara::a_bound_plugin_stays_in_its_slot(format)),
+        );
+        trial(
+            &format!("{format}::server::ara::a_bound_plugin_stays_in_its_slot"),
+            Box::new(move || ara::a_bound_plugin_stays_in_its_slot_in_a_server(format)),
+        );
+    }
+    over_hostings!(a_knob_no_block_has_played_is_saved);
+    over_hostings!(a_waiting_value_of_no_parameter_does_not_fail_the_install);
+    over_hostings!(events_that_are_not_taken_are_merged);
+    over_hostings!(events_of_a_busy_gap_reach_the_plugin);
+    over_hostings!(blocks_that_never_fit_end_at_full);
+    over_hostings!(one_frame_goes_as_pushed);
+    trial(
+        "clap::end_notes_lifts_the_pedals",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::end_notes_lifts_the_pedals(slot, load, &setup);
+        }),
+    );
+    trial(
+        "clap::a_pedal_up_of_a_busy_gap_arrives",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::a_pedal_up_of_a_busy_gap_arrives(slot, load, &setup);
+        }),
+    );
+    #[cfg(target_os = "linux")]
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::server::late_blocks_do_not_end_the_notes"),
+            Box::new(move || turns::late_blocks_do_not_end_the_notes(format)),
+        );
+        trial(
+            &format!("{format}::server::a_late_block_that_fails_resets"),
+            Box::new(move || turns::a_late_block_that_fails_resets(format)),
+        );
+        trial(
+            &format!("{format}::server::a_late_failure_is_read_as_a_block_begins"),
+            Box::new(move || turns::a_late_failure_is_read_as_a_block_begins(format)),
+        );
+    }
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::server::a_knob_turned_after_a_save_reaches_the_next_instance"),
+            Box::new(move || turns::a_knob_turned_after_a_save_reaches_the_next_instance(format)),
+        );
+        trial(
+            &format!("{format}::server::every_call_is_answered_when_the_server_ends"),
+            Box::new(move || turns::every_call_is_answered_when_the_server_ends(format)),
+        );
+        #[cfg(target_os = "linux")]
+        trial(
+            &format!("{format}::server::a_stopped_server_holds_nobody_up"),
+            Box::new(move || turns::a_stopped_server_holds_nobody_up(format)),
+        );
+    }
     over_hostings!(a_knob_turned_while_a_block_runs_wins);
     over_hostings!(a_later_turn_wins_over_a_set_not_yet_answered);
     over_hostings!(an_app_that_turns_a_knob_without_pause_reaches_the_plugin);
@@ -985,6 +1107,54 @@ fn main() {
     over_hostings!(a_restore_goes_over_what_a_block_has);
     over_hostings!(a_removed_plugin_leaves_its_knobs);
     over_hostings!(a_refused_block_is_followed_by_good_ones);
+    over_hostings!(a_new_processor_goes_on_without_a_fade);
+    over_hostings!(end_notes_releases_without_a_cut);
+    over_hostings!(a_full_block_has_room_for_a_note_off);
+    over_hostings!(a_block_says_what_drives_it_has_to_know);
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::the_status_of_a_block_follows_the_tail"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+                let load = || in_process(&files, format, &test_host());
+                turns::the_status_of_a_block_follows_the_tail(slot, load, &setup, format);
+            }),
+        );
+        trial(
+            &format!("{format}::server::the_status_of_a_block_follows_the_tail"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let server = server();
+                let slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+                let load = || in_server(&server, &files, format);
+                turns::the_status_of_a_block_follows_the_tail(slot, load, &setup, format);
+            }),
+        );
+    }
+    trial(
+        "clap::what_a_plugin_asks_for_is_work",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::what_a_plugin_asks_for_is_work(slot, load, &setup);
+        }),
+    );
+    trial(
+        "clap::server::what_a_plugin_asks_for_is_work",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let server = server();
+            let slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+            let load = || in_server(&server, &files, Format::Clap);
+            turns::what_a_plugin_asks_for_is_work(slot, load, &setup);
+        }),
+    );
     over_hostings!(a_block_does_not_stop_the_control_side);
     over_hostings!(the_old_plugin_plays_until_the_new_one_is_ready);
     trial(

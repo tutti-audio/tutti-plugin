@@ -95,6 +95,18 @@ impl<F: Float> Joint<F> {
         self.is_away = true;
     }
 
+    /// The instance it plays next was heard at the last block, by this processor or another: it
+    /// goes on, without a fade in.
+    pub(crate) fn go_on(&mut self) {
+        self.is_away = false;
+        self.waits = None;
+    }
+
+    /// Whether the plugin is heard whole: not away, and not on its way in.
+    pub(crate) fn is_in(&self) -> bool {
+        !self.is_away && self.waits.is_none() && !self.is_fading()
+    }
+
     /// Whether the last block had a plugin that was heard, so a block without one would fade.
     pub(crate) fn is_sounding(&self) -> bool {
         !self.is_away && self.outputs.iter().any(OutputFade::is_heard)

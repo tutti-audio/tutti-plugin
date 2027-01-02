@@ -539,6 +539,9 @@ impl<F: Float> BlockRunner<F> {
             true => processor.reset().map_err(BlockFailure::Reset),
             false => Ok(()),
         };
+        if header.end_notes {
+            processor.end_notes();
+        }
         // The processor counts what it refuses.
         for _ in 0..get.count().ok_or(BlockFailure::Request)? {
             let change = block::get_point(&mut get).ok_or(BlockFailure::Request)?;

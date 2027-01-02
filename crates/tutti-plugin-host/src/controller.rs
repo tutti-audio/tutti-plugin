@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::turn_table::{Blocks, TurnTable};
 
@@ -27,6 +28,7 @@ use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
 use crate::param_sender::{Param, ParamSender};
+use crate::processor::encode_tail;
 use crate::run_loop::RunLoopBinding;
 use crate::{Plugin, Processor};
 
@@ -270,6 +272,8 @@ pub(crate) struct Inner {
     /// The notices dropped for want of room since the plugin was loaded, but for those still
     /// counted in [`notices`](Self::notices).
     pub(crate) notices_lost: Losses,
+    /// The tail the processor answers its blocks by, where the format says nothing.
+    pub(crate) tail: Arc<AtomicU64>,
     /// The flags taken and not yet returned.
     pub(crate) notices: PendingNotices,
     /// The plugin has asked for a flush in this activation, which the deactivation then runs: a
@@ -304,6 +308,7 @@ impl Controller {
             binding,
             resize,
             inner: Box::new(Inner {
+                tail: Arc::new(AtomicU64::new(encode_tail(activation.tail()))),
                 menus,
                 reporting: Reporting::new(ValueProgress::new(identity.notify.clone()), queued),
                 is_value_sync_pending: notices.values,
@@ -640,11 +645,12 @@ impl Controller {
     }
 
     /// The table and the block count the processor shares with this controller.
-    pub(crate) fn ordering(&self) -> (TurnTable, Arc<Blocks>, Arc<ValueProgress>) {
+    pub(crate) fn ordering(&self) -> (TurnTable, Arc<Blocks>, Arc<ValueProgress>, Arc<AtomicU64>) {
         (
             self.inner.sender.turn_table().clone(),
             self.inner.sender.blocks(),
             Arc::clone(&self.inner.reporting.progress),
+            Arc::clone(&self.inner.tail),
         )
     }
 

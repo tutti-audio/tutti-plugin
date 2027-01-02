@@ -19,7 +19,7 @@ use std::ops::{Add, Mul};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use self::script::{Mode, Script};
+use self::script::{Mode, Script, Tail};
 use self::transcript_rec::Recorder;
 use crate::transcript::{self, Farewell, Kind, SYSEX_RECORDED, Saved, note_address};
 
@@ -119,6 +119,16 @@ struct Keys {
     now: u128,
     changes: [(u32, u8, bool); NOTES],
     len: usize,
+    /// The release that runs at the block's start, and the one that runs at its end.
+    release: Option<Release>,
+    left: Option<Release>,
+}
+
+/// A key that went up, and the frames since.
+#[derive(Clone, Copy, Debug)]
+struct Release {
+    key: u32,
+    frames: u32,
 }
 
 /// The note changes of one block that [`Mode::Notes`] follows.
@@ -333,6 +343,7 @@ impl Core {
         inner.level.len = 0;
         inner.keys.start = inner.keys.now;
         inner.keys.len = 0;
+        inner.keys.release = inner.keys.left;
     }
 
     /// The host gave a text to show on a parameter, or none.
@@ -632,23 +643,39 @@ impl Core {
             }
             Mode::Notes => {
                 let keys = inner.keys;
+                let releases = inner.script.tail == Tail::Release;
                 let (mut down, mut next) = (keys.start, 0);
+                let mut release = keys.release;
                 for (i, out) in out.iter_mut().enumerate() {
                     while next < keys.len && keys.changes[next].0 as usize <= i {
                         let (_, key, on) = keys.changes[next];
                         if on {
                             down |= 1 << key;
+                            release = None;
                         } else {
+                            let highest = down.checked_ilog2();
                             down &= !(1 << key);
+                            if let Some(key) = highest.filter(|_| releases && down == 0) {
+                                release = Some(Release { key, frames: 0 });
+                            }
                         }
                         next += 1;
                     }
-                    // The highest key down, plus 1000 for each channel after the first; zero with none down.
-                    let value = down
-                        .checked_ilog2()
-                        .map_or(0.0, |key| f64::from(key) + 1000.0 * channel as f64);
+                    // The highest key down, plus 1000 for each channel after the first; zero with
+                    // none down, but for a release, which fades from the last one.
+                    let sound = |key: u32| f64::from(key) + 1000.0 * channel as f64;
+                    let value = match (down.checked_ilog2(), &mut release) {
+                        (Some(key), _) => sound(key),
+                        (None, Some(gone)) if gone.frames < Tail::RELEASE_FRAMES => {
+                            let left = Tail::RELEASE_FRAMES - gone.frames;
+                            gone.frames += 1;
+                            sound(gone.key) * f64::from(left) / f64::from(Tail::RELEASE_FRAMES)
+                        }
+                        _ => 0.0,
+                    };
                     *out = S::from_f64(value);
                 }
+                inner.keys.left = release;
             }
             Mode::Silent | Mode::Emit | Mode::MidiNotes | Mode::Echo => {}
             Mode::Hang => loop {
@@ -807,8 +834,8 @@ mod tests {
     fn a_refused_state_changes_nothing() {
         let core = Core::new();
         core.restore(&blob(0x01, [0.25; 6])).unwrap();
-        // Mode 10 and tail 3 are each unknown to the word.
-        for word in [0x0A, 0x30, u32::MAX] {
+        // Modes 10 and 15 are unknown to the word.
+        for word in [0x0A, u32::MAX] {
             assert!(
                 core.restore(&blob(word, [0.75; 6])).is_err(),
                 "word {word:#x}"
@@ -831,6 +858,7 @@ mod tests {
         let past = Script::from_word(0x20).unwrap();
         assert_eq!((past.latency(), past.tail_frames()), (0, 61 * 48_000));
         assert_eq!(Script::default().tail_frames(), 8191);
+        assert_eq!(Script::from_word(0x33).unwrap().tail_frames(), 0);
         assert!(Script::from_word(0x40).unwrap().refuse_activate);
         for word in [
             0x00,

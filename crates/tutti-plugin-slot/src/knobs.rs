@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tutti_param::{Param, ParamBank, ParamWrites, Stamp};
+use tutti_param::{Controls, Param, ParamBank, ParamList, ParamWrites, Stamp};
 use tutti_plugin_types::ParamId;
 use tutti_units::Normalized;
 
@@ -18,6 +18,20 @@ pub struct SlotParams {
     /// Where each parameter's cell is.
     index: Arc<HashMap<ParamId, usize>>,
     bank: ParamBank,
+}
+
+/// Each knob under its parameter's id, as a number, so that a value of the app's controls with
+/// this in it can derive [`Controls`].
+impl Controls for SlotParams {
+    fn list(&self, list: &mut ParamList) {
+        let mut knobs: Vec<_> = self.index.iter().collect();
+        knobs.sort_unstable_by_key(|&(_, &at)| at);
+        for (&id, &at) in knobs {
+            if let Some(param) = self.bank.param::<Normalized>(at) {
+                list.field(&id.get().to_string(), &param);
+            }
+        }
+    }
 }
 
 impl SlotParams {

@@ -185,6 +185,7 @@ mod notices;
 mod param_receiver;
 mod param_sender;
 mod params;
+mod pedals;
 mod plugin;
 mod port_configs;
 mod presets;

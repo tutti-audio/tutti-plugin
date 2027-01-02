@@ -75,7 +75,7 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
         block: Process<'_, '_, '_, F>,
         input: &mut BlockInput,
         output: &mut Output,
-    ) -> Result<ProcessStatus, ProcessError> {
+    ) -> Result<Option<ProcessStatus>, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -148,7 +148,7 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
         self.params.follow(&self.changes);
         events_out::take(&self.events, &self.changes, &self.params, output);
         // `IAudioProcessor::process` answers only whether the block ran.
-        Ok(ProcessStatus::Continue)
+        Ok(None)
     }
 
     /// The binding's flush, with processing on for the call: see

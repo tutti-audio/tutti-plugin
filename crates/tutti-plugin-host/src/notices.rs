@@ -4,6 +4,8 @@
 //! and turns them into [`Notice`]s. The layer keeps nothing but the flags an activation took and
 //! could not satisfy.
 
+use crate::processor::encode_tail;
+use std::sync::atomic::Ordering;
 use tutti_plugin_types::Report;
 use tutti_plugin_types::turn_table;
 use tutti_plugin_types::{
@@ -390,6 +392,9 @@ impl Controller {
             self.drop_answer_if_editor_closed();
         }
         let tail = raised.tail.then(|| self.binding.tail());
+        if let Some(tail) = tail {
+            self.inner.tail.store(encode_tail(tail), Ordering::Relaxed);
+        }
         // Those gathered for the stream and not given came first.
         let mut notices = self.inner.reporting.drain_notices();
         notices.append(&mut raised.notices(tail));

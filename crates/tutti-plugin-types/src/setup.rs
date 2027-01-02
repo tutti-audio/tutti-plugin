@@ -39,7 +39,8 @@ pub enum ProcessMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Capacity {
-    /// Events you send to the plugin in one block. The default is 2048.
+    /// Events you send to the plugin in one block. The default is 2048. Note Offs have
+    /// [`notes`](Self::notes) more places, so one is not lost to a full block.
     pub events: NonZeroU32,
     /// Parameter changes you send in one block. MIDI messages that change a parameter of a VST 3
     /// plugin count too.
@@ -55,6 +56,10 @@ pub struct Capacity {
     /// Parameter values the plugin sends back in one block.
     pub out_param_changes: NonZeroU32,
     /// Notes that can sound at the same time with an id. The default is 256.
+    ///
+    /// So many places of a block are also kept for Note Offs, beyond [`events`](Self::events): a
+    /// Note Off for a note the plugin was given has room, as long as no more than this many Note
+    /// Offs are pushed to a block that is full.
     pub notes: NonZeroU32,
 }
 
