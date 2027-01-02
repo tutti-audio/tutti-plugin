@@ -287,6 +287,17 @@ impl Core {
         (self.lock().values[index(spec::SCRIPT)] * 255.0).round() as u8
     }
 
+    /// The latency the plugin reports: its script's, and with [`trigger::LATENCY_KNOB`] what `Tone` adds away from
+    /// its default.
+    pub(crate) fn latency(&self) -> u32 {
+        let tone = &spec::PARAMS[index(spec::TONE)];
+        // Within a hertz: a host may give the default back through a normalized value.
+        let is_turned = self.trigger() == trigger::LATENCY_KNOB
+            && (tone.plain(self.lock().values[index(spec::TONE)]) - tone.default).abs() > 1.0;
+        let added = if is_turned { trigger::LATENCY_STEP } else { 0 };
+        self.script().latency() + added
+    }
+
     /// The trigger the processor was given since the last call.
     pub(crate) fn arrived(&self) -> Option<u8> {
         let triggered = std::mem::take(&mut self.lock().triggered);

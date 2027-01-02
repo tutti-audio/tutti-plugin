@@ -362,8 +362,12 @@ impl IEditControllerTrait for Controller {
                 if id == spec::TONE {
                     gate::at("set");
                 }
+                let latency = self.core.latency();
                 self.core.set_normalized(id, value);
                 let told = self.core.trigger();
+                if self.core.latency() != latency {
+                    self.tell(trigger::LATENCY);
+                }
                 if id == spec::MODE && matches!(told, trigger::EDIT_AT_SET | trigger::EDIT_TWICE) {
                     self.tell(told);
                 }
