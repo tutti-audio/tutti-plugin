@@ -321,7 +321,8 @@ fn while_it_plays(context: &CaseContext<'_>) {
     end(controller, processor);
 }
 
-/// An edit the unit made before a state is restored, and that no take has read, is still told.
+/// An edit the unit made before a state is restored, and that the app has not taken, is not
+/// lost: in this process it is told, and through a server the newest of its parameter is.
 fn edit_not_read_before_a_restore(context: &CaseContext<'_>) {
     let (mut controller, mut processor) = start(context, 0);
     let plain = controller.save(StatePurpose::Project).expect("a save");
@@ -336,7 +337,18 @@ fn edit_not_read_before_a_restore(context: &CaseContext<'_>) {
         .restore(&plain, StatePurpose::Project)
         .expect("a restore");
     let notices = controller.take_notices();
-    assert!(notices.contains(&value(id::GAIN, 0.125)), "{notices:?}");
+    let told: Vec<&Notice> = notices
+        .iter()
+        .filter(|notice| matches!(notice, Notice::Edit { id, .. } if id.get() == id::GAIN))
+        .collect();
+    // The unit reports what the state loaded too, and a server's client keeps the newest edit of a
+    // parameter alone: what an app relies on is that the edits end in what the parameter reads.
+    let reads = controller.value(ParamId::new(id::GAIN)).expect("a value");
+    let newest = value(id::GAIN, reads.get());
+    assert_eq!(told.last(), Some(&&newest), "{notices:?}");
+    if matches!(controller, Controller::Local(..)) {
+        assert!(told.contains(&&value(id::GAIN, 0.125)), "{notices:?}");
+    }
     end(controller, processor);
 }
 

@@ -46,6 +46,7 @@ trials!(
     a_short_largest_block_activates_and_is_still_the_limit,
     a_state_of_another_unit_is_refused,
     a_restore_while_active_tells_of_the_new_values,
+    the_echo_of_a_push_from_before_a_restore_is_no_edit,
     a_preset_while_active_tells_of_its_values,
     a_value_set_after_a_preset_outlasts_the_units_edits_of_it,
     a_pushed_value_is_no_gesture,
@@ -603,6 +604,33 @@ fn values(controller: &mut Controller) -> Vec<(ParamId, Normalized)> {
         .into_iter()
         .map(|id| (id, controller.value(id).expect("a value")))
         .collect()
+}
+
+/// The report of a pushed value that is still unread when a state is restored is told from the
+/// user's edits by what was given before the state, also where the state has that same value.
+fn the_echo_of_a_push_from_before_a_restore_is_no_edit() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, mut processor) = activate(plugin);
+    let push = |processor: &mut Processor<f32>, value| {
+        let at = Timed::new(Samples::new(10), change(mix, value));
+        processor.push_param(at).expect("room");
+        block(processor, Some(0.0));
+    };
+    push(&mut processor, 0.3);
+    told(&mut controller);
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    push(&mut processor, 0.7);
+    told(&mut controller);
+    // Reported, and read by no take before the restore.
+    push(&mut processor, 0.3);
+    turn_for(Duration::from_millis(500));
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    let notices = told(&mut controller);
+    assert!(!notices.iter().any(is_edit), "{notices:?}");
+    controller.close(processor).expect("closed");
 }
 
 fn a_restore_while_active_tells_of_the_new_values() {
