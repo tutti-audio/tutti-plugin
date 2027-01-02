@@ -33,10 +33,10 @@ pub(crate) fn check_unit(
     let Some(component) = owner else {
         return Ok(());
     };
-    let named = ComponentId::from_state(bytes).map_err(|e| error_map::au(refused, e))?;
-    match named {
-        Some(id) if id != component.id() => Err(Error::new(ErrorKind::Refused, refused)),
-        // The unit's own, or one that does not say.
+    match ComponentId::from_state(bytes) {
+        Ok(Some(id)) if id != component.id() => Err(Error::new(ErrorKind::Refused, refused)),
+        // The unit's own, or one that does not say. Bytes that cannot be read name no unit, and
+        // are the load's to refuse.
         _ => Ok(()),
     }
 }
