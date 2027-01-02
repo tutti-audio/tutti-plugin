@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ErrorKind::LoadedInProcess`: the system loaded an Audio Unit in your process, though a separate
+  one was asked for.
 - A thread that runs a plugin server in the app never blocks: there `Reply::wait`, `wait_timeout`
   and `wait_deadline` return an answer that is there, and with none fail at once with
   `ErrorKind::WrongThread`. In the hidden module `hosting`, `never_block` marks a thread so and

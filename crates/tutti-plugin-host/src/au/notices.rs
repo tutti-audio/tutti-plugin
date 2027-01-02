@@ -18,10 +18,20 @@ pub(crate) fn take_raised<S: State>(plugin: &mut AuPlugin<S>) -> PendingNotices 
         RestartReasons::RELOAD,
         notices.contains(Notices::INVALIDATED),
     );
+    let has_new_values = notices.intersects(Notices::PARAMETER_VALUES | Notices::CURRENT_PRESET);
+    let has_loaded = plugin.take_load();
+    let info = notices.contains(Notices::PARAMETERS);
+    // The unit made new objects for its parameters: what was given is read on other scales.
+    if info {
+        plugin.about.given.forget_all();
+    }
+    if has_new_values {
+        plugin.note_new_values();
+    }
     PendingNotices {
         reasons,
-        values: notices.intersects(Notices::PARAMETER_VALUES | Notices::CURRENT_PRESET),
-        info: notices.contains(Notices::PARAMETERS),
+        values: has_new_values || has_loaded,
+        info,
         tail: notices.contains(Notices::TAIL_TIME),
         // The view has the size, or asks for it: the app resizes its window and sets it.
         editor_resize: notices

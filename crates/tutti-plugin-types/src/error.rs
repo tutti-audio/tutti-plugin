@@ -54,6 +54,9 @@ pub enum ErrorKind {
     OutOfMemory,
     /// There was no answer in time. The work may still be going on.
     TimedOut,
+    /// The system loaded the plugin in your process, though you asked for another one. The
+    /// plugin is not kept.
+    LoadedInProcess,
 }
 
 impl fmt::Display for ErrorKind {
@@ -72,6 +75,7 @@ impl fmt::Display for ErrorKind {
             ErrorKind::Io => "operating system error",
             ErrorKind::OutOfMemory => "out of memory",
             ErrorKind::TimedOut => "timed out",
+            ErrorKind::LoadedInProcess => "loaded in this process",
         })
     }
 }

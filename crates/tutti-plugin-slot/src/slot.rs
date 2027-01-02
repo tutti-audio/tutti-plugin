@@ -1151,15 +1151,21 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     }
 
     /// Starts the restart that is kept for the spacing between restarts, if one is, and returns
-    /// whether a restart began. Call it before an export, or anything else that must not begin
-    /// with a plugin about to restart.
+    /// whether this call began a restart that is still on its way. Call it before an export, or
+    /// anything else that must not begin with a plugin about to restart.
     ///
     /// A restart that the plugin asks for less than a second after one is done when the second is
-    /// over, which by a clock that runs faster than the sound falls anywhere. After `true`,
+    /// over: an export runs faster than real time, so it could fall anywhere in it. After `true`,
     /// [`is_moving`](Self::is_moving) is `true` until the plugin plays again: wait as for any move.
-    /// It changes nothing for the spacing of the next restart, so a plugin that asks with each
-    /// activation has its next one kept again, and plays on as it is. Call this once, not until
-    /// it returns `false`.
+    /// `false` says that this call left none on its way: while the plugin moves already, also with
+    /// a restart, it does nothing. One whose second was over can have been done within this call,
+    /// so read the [events](Self::try_next_event) either way. The next restart
+    /// is spaced from it as usual, so a plugin that asks with each activation has its next one
+    /// kept again, and plays on as it is. Call this once, not until it returns `false`.
+    ///
+    /// It starts what the slot has heard of by now. A plugin in a server may still be sending
+    /// what it asks for, and a CLAP plugin asks only once a block has given it a knob: after a knob
+    /// turned right before an export, such a plugin asks in the export's first block.
     ///
     /// Returns `false` for a plugin that is loading or moving, that failed or ended, and for an
     /// empty slot.
@@ -1168,16 +1174,20 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///
     /// ```
     /// use tutti_plugin_slot::{Instance, PluginSlot};
+    /// use tutti_plugin_slot::tutti_plugin_types::Error;
     ///
-    /// fn before_an_export<P: Instance>(slot: &mut PluginSlot<P>) -> bool {
+    /// fn before_an_export<P: Instance>(slot: &mut PluginSlot<P>) -> Result<(), Error> {
+    ///     // A move that runs first: one that fails leaves the old plugin with its kept restart.
+    ///     slot.wait_while_moving()?;
     ///     slot.start_kept_restart();
-    ///     !slot.is_moving()
+    ///     slot.wait_while_moving()
     /// }
     /// ```
     pub fn start_kept_restart(&mut self) -> bool {
         if self.is_moving() {
             return false;
         }
+        let pushed = self.events.pushed();
         // What the plugin has asked for by now, which starts a restart that is due.
         self.go_on();
         if let Life::Live(live) = &self.life
@@ -1190,12 +1200,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 call: None,
             };
         }
-        let is_started = self.is_moving();
-        if is_started {
-            // The work of it is done at the next poll.
+        // The work of a move is done at the next poll, and what was said here is there to take.
+        if self.is_moving() || self.events.pushed() > pushed {
             self.waker.wake_by_ref();
         }
-        is_started
+        self.is_moving()
     }
 
     /// A move that could have ended does so before a call, so that only one that still runs
