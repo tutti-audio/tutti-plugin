@@ -307,7 +307,7 @@ pub(super) struct PendingOpen {
     since: Instant,
     /// When to look at the reply although nothing has woken the server.
     look_again: Option<Instant>,
-    /// Whether the plugin may be asked a second time, as only one whose open wants a look is.
+    /// Whether the plugin may be asked again, as only one whose open wants a look is.
     can_ask_again: bool,
 }
 
@@ -319,7 +319,7 @@ const OPEN_LIMIT: Duration = Duration::from_secs(30);
 /// [`OPEN_LIMIT`], or what a trial has put in its place.
 static OPEN_LIMIT_MILLIS: AtomicU64 = AtomicU64::new(OPEN_LIMIT.as_millis() as u64);
 
-/// The opens of this program's servers that asked their plugin a second time for its editor.
+/// The opens of this program's servers that asked their plugin more than once for its editor.
 static OPENS_ASKED_AGAIN: AtomicU64 = AtomicU64::new(0);
 
 /// [`OPENS_ASKED_AGAIN`], for a trial to print.
@@ -497,20 +497,22 @@ impl Plugins {
         let mut any = false;
         for mut opening in std::mem::take(&mut self.pending_opens) {
             let id = opening.id;
-            // The look below is the one that was due, if its time has come. The time is taken
-            // first, so that one coming meanwhile still wakes.
-            if opening.look_again.is_some_and(|at| at <= Instant::now()) {
-                opening.look_again = None;
-            }
             let answer = match self.window(id) {
                 // The unit's view may be there at once, before a close of the window is attended
                 // to: the open is left to that close, which fails it.
                 Some(window) if window.is_closing() || self.editors_to_close.contains(&id) => {
+                    // No look follows: a time that has come would keep the loop awake.
+                    opening.look_again = None;
                     self.pending_opens.push(opening);
                     continue;
                 }
                 Some(window) => match window.within(|| opening.reply.try_wait()) {
                     Err(TryWaitError::Pending) if opening.since.elapsed() < open_limit() => {
+                        if opening.can_ask_again {
+                            opening.look_again = self
+                                .editor(id)
+                                .and_then(|mut editor| editor.look_again_at());
+                        }
                         self.pending_opens.push(opening);
                         continue;
                     }
@@ -524,7 +526,7 @@ impl Plugins {
             if opening.can_ask_again
                 && self
                     .editor(id)
-                    .is_some_and(|mut editor| editor.has_asked_again())
+                    .is_some_and(|mut editor| editor.request_count() > 1)
             {
                 OPENS_ASKED_AGAIN.fetch_add(1, Ordering::Relaxed);
             }
