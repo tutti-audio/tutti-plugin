@@ -103,7 +103,7 @@ fn edit(body: EventBody<'_>, params: &mut ProcessorParams, output: &mut Output) 
                 Some(change) => {
                     // The plugin has a value of its own, newer than what was set before this block.
                     params.plugin_wrote(slot);
-                    if params.edits.open(slot) {
+                    if params.edits.takes_values(slot) {
                         params.edits.value(slot, change.value);
                         return true;
                     }

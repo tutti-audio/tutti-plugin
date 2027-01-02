@@ -466,9 +466,9 @@ impl<F: Float> BlockRunner<F> {
         block::put_output(&mut put, &self.out);
         let gestures = &mut self.gestures;
         let mut has_gesture = false;
-        self.processor.take_gestures(|id, open| {
+        self.processor.take_numbered_gestures(|id, number, open| {
             has_gesture = true;
-            gestures.changed(id, open);
+            gestures.changed(id, number, open);
         });
         gestures.put(&mut put, self.shape.param_changes);
         let samples = self.shape.outputs.iter().sum::<usize>() * frames;

@@ -1329,9 +1329,16 @@ fn handle_message(shared: &Shared, message: Message) {
                 plugin.counts = counts;
             }
         }
-        Message::Editor { plugin, open } => {
+        Message::Editor {
+            plugin,
+            open,
+            ended,
+        } => {
             if let Some(plugin) = shared.state().plugins.get_mut(&plugin) {
                 plugin.is_editor_open = open;
+                if let Some(tracker) = &plugin.tracker {
+                    tracker.editor_ended(&ended);
+                }
             }
         }
     }

@@ -50,9 +50,9 @@ fn a_requests_values_are_read_with_their_turns() {
 fn gestures_past_a_replys_room_go_with_the_next() {
     let mut waiting = Gestures::new(2);
     let (a, b) = (ParamId::new(1), ParamId::new(2));
-    waiting.changed(a, true);
-    waiting.changed(b, true);
-    waiting.changed(b, false);
+    waiting.changed(a, 1, true);
+    waiting.changed(b, 1, true);
+    waiting.changed(b, 1, false);
     let mut said = || {
         let mut reply = [0; 64];
         let mut put = Put::new(&mut reply);
@@ -62,7 +62,7 @@ fn gestures_past_a_replys_room_go_with_the_next() {
             .map(|_| block::get_gesture(&mut get).expect("a gesture"))
             .collect::<Vec<_>>()
     };
-    assert_eq!(said(), [(a, true)]);
-    assert_eq!(said(), [(b, false)]);
+    assert_eq!(said(), [(a, 1, true)]);
+    assert_eq!(said(), [(b, 1, false)]);
     assert_eq!(said(), []);
 }

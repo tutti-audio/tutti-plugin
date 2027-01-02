@@ -28,6 +28,16 @@ impl NoticeTracker {
         }
     }
 
+    /// The end of the plugin's editor ended these CLAP gestures, by parameter and number. A CLAP
+    /// gesture is kept up by the answers to blocks, and none may come for a while; an answer on its
+    /// way may still say one of them open, and does not open it again. A VST 3 plugin's and an
+    /// Audio Unit's ends are among the notices.
+    pub(crate) fn editor_ended(&self, gestures: &[(ParamId, u32)]) {
+        for &(id, number) in gestures {
+            self.gestures.hear(id, number, false);
+        }
+    }
+
     fn edit(&self, id: ParamId, kind: EditKind, turn: u64) -> bool {
         match kind {
             EditKind::Begin | EditKind::End => {
