@@ -9,6 +9,18 @@
 #![cfg_attr(feature = "server", doc = "```")]
 #![cfg_attr(not(feature = "server"), doc = "It needs the `server` feature.")]
 //!
+//! # Sample types
+//!
+//! A slot is of `f32` or of `f64`, the samples of your graph, and plays every plugin either way. A
+//! plugin that takes the slot's type is given it. One that does not, as most plugins in an `f64`
+//! graph (Audio Units all), is activated for the other type, and the slot converts each block's
+//! inputs on the way in and outputs on the way out, with buffers made at the activation, so the
+//! audio thread allocates nothing. Fades, silence, the tail and the latency are as without it; an
+//! `f64` graph gets from such a plugin what an `f32` plugin can play. Nothing is to be set up:
+//! [`is_converting`](PluginSlot::is_converting) says which it is, and a restart or another
+//! plugin can change it. Through `tutti-plugin-host` or `tutti-plugin-client` alone, an
+//! activation for a type the plugin does not take is an error.
+//!
 //! # ARA
 //!
 //! With ARA, a plugin such as a pitch editor reads and edits your project's audio. The slot needs
@@ -132,6 +144,7 @@ mod processor;
 mod queue;
 mod saved;
 mod slot;
+mod width;
 
 pub use calls::{Call, CallId, InstallError, Setting, SlotEvent};
 pub use hosting::Instance;

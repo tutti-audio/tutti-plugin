@@ -619,7 +619,8 @@ impl Plugin {
     /// those of a plugin in your own process, and:
     ///
     /// - [`ErrorKind::Unsupported`](tutti_plugin_types::ErrorKind::Unsupported): also if the blocks
-    ///   would be too large to send between the processes.
+    ///   would be too large to send between the processes. A slot of `tutti-plugin-slot` plays a
+    ///   plugin that does not take `F`, by converting.
     /// - [`ErrorKind::Gone`](tutti_plugin_types::ErrorKind::Gone): the server has ended. There is
     ///   no plugin to give back then.
     ///

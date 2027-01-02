@@ -112,7 +112,8 @@ pub(crate) struct Script {
     pub(crate) nan_value: bool,
     /// Bit 26: the text of `Tone` and, in VST 3, the plain value at 0.5 are read as 40000, past its range.
     pub(crate) wild_tone: bool,
-    /// Bit 27, CLAP only (VST 3 has no plain range): `Hidden` is declared from 0.5 to 0.5.
+    /// Bit 27. CLAP: `Hidden` is declared from 0.5 to 0.5. VST 3 (it has no plain range): the plugin does not
+    /// process 32-bit samples.
     pub(crate) flat_hidden: bool,
     /// Bit 28: `Gain` is not automatable.
     pub(crate) manual_gain: bool,

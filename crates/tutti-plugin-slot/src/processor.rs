@@ -18,6 +18,7 @@ use crate::fade::Joint;
 use crate::handover::{Handover, NOT_YET, PlayingProcessor, ProcessorPlace};
 use crate::kept::Kept;
 use crate::knobs::Knobs;
+use crate::width::AnyProcessor;
 
 /// Differs from an earlier one if something changed in between. It has no order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,7 +37,7 @@ pub struct Epoch(u64);
 /// Dropping one frees memory, so drop it outside the audio callback: send an old one back to the
 /// thread that made it.
 pub struct SlotProcessor<P: Instance, F: Float = f32> {
-    slot: Arc<Handover<P::Processor<F>>>,
+    slot: Arc<Handover<AnyProcessor<P, F>>>,
     knobs: Arc<Mutex<Knobs>>,
     number: u64,
     shape: u64,
@@ -86,7 +87,7 @@ pub enum Away {
 
 impl<P: Instance, F: Float> SlotProcessor<P, F> {
     pub(crate) fn new(
-        slot: Arc<Handover<P::Processor<F>>>,
+        slot: Arc<Handover<AnyProcessor<P, F>>>,
         knobs: Arc<Mutex<Knobs>>,
         number: u64,
         joint: Joint<F>,
@@ -175,8 +176,8 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
     }
 
     fn enter<'a>(
-        mut place: MutexGuard<'a, ProcessorPlace<P::Processor<F>>>,
-        slot: &'a Handover<P::Processor<F>>,
+        mut place: MutexGuard<'a, ProcessorPlace<AnyProcessor<P, F>>>,
+        slot: &'a Handover<AnyProcessor<P, F>>,
         knobs: &'a Mutex<Knobs>,
         (number, shape): (u64, u64),
         (seen, instance): (&'a mut Option<u64>, &mut Option<u64>),
@@ -199,8 +200,8 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             return Err(silent_gap(slot, joint, Away::Empty));
         };
         // A block that failed after its deadline ends the notes as one that failed in time.
-        if P::take_late_failure::<F>(&mut now.processor) {
-            P::reset::<F>(&mut now.processor);
+        if now.processor.take_late_failure() {
+            now.processor.reset();
             slot.begin_epochs();
         }
         let has_changed = instance
@@ -221,11 +222,11 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         kept.follow(Epoch(slot.notes_epoch.load(Ordering::Relaxed)));
         // The hosting may still have what a refused block left.
         if kept.len() > 0 {
-            P::clear_input::<F>(&mut now.processor);
-            kept.replay(|event| P::push_event::<F>(&mut now.processor, event).is_ok());
+            now.processor.clear_input();
+            kept.replay(|event| now.processor.push_event(event).is_ok());
         }
         let carried = kept.len();
-        P::keep_events::<F>(&mut now.processor);
+        now.processor.keep_events();
         // From here a value can be out of its cell and not in the plugin, until a block has played.
         *seen = None;
         slot.flags.begin_block();
@@ -314,11 +315,11 @@ fn busy_gap<'a, B, F: Float>(
 fn push_knobs<P: Instance, F: Float>(
     knobs: &mut Knobs,
     is_value_dropped: bool,
-    processor: &mut P::Processor<F>,
+    processor: &mut AnyProcessor<P, F>,
 ) -> bool {
     knobs.take_for_block(is_value_dropped, |id, value| {
         let change = Timed::new(Samples::ZERO, ParamChange { id, value });
-        P::push_param::<F>(processor, change).is_ok()
+        processor.push_param(change).is_ok()
     })
 }
 
@@ -420,8 +421,8 @@ impl<'a, F: Float> Gap<'a, F> {
 /// go with a later one.
 pub struct SlotBlock<'a, P: Instance, F: Float = f32> {
     /// `None` only while it is dropped.
-    place: Option<MutexGuard<'a, ProcessorPlace<P::Processor<F>>>>,
-    slot: &'a Handover<P::Processor<F>>,
+    place: Option<MutexGuard<'a, ProcessorPlace<AnyProcessor<P, F>>>>,
+    slot: &'a Handover<AnyProcessor<P, F>>,
     knobs: &'a Mutex<Knobs>,
     epochs: (Epoch, Epoch),
     raised: Option<u64>,
@@ -456,7 +457,7 @@ impl<P: Instance, F: Float> Drop for SlotBlock<'_, P, F> {
         if self.has_input
             && let Some(now) = self.place.as_mut().and_then(|place| place.playing.as_mut())
         {
-            P::clear_input::<F>(&mut now.processor);
+            now.processor.clear_input();
         }
         let mut has_news = false;
         if self.has_values_on_way {
@@ -483,14 +484,14 @@ impl<P: Instance, F: Float> Drop for SlotBlock<'_, P, F> {
     reason = "a block is only made on a plugin, and the guard keeps it there"
 )]
 impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
-    fn place_processor(&self) -> &PlayingProcessor<P::Processor<F>> {
+    fn place_processor(&self) -> &PlayingProcessor<AnyProcessor<P, F>> {
         self.place
             .as_ref()
             .and_then(|place| place.playing.as_ref())
             .expect("a block is begun on a plugin")
     }
 
-    fn playing(&mut self) -> &mut PlayingProcessor<P::Processor<F>> {
+    fn playing(&mut self) -> &mut PlayingProcessor<AnyProcessor<P, F>> {
         self.place
             .as_mut()
             .and_then(|place| place.playing.as_mut())
@@ -502,7 +503,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
     /// in [`SlotProcessor::events_dropped`].
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        P::counts::<F>(&self.place_processor().processor)
+        self.place_processor().processor.counts()
     }
 
     /// Differs once the plugin's notes have been ended behind your back: another instance, a
@@ -527,7 +528,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
             .as_ref()
             .and_then(|place| place.playing.as_ref())
             .expect("a block is begun on a plugin");
-        P::accepts::<F>(&playing.processor)
+        playing.processor.accepts()
     }
 
     /// The most frames this block can have. [`configure`](crate::PluginSlot::configure) can
@@ -563,7 +564,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
     /// this comes before what the block pushes, wherever in your code you call it. A block
     /// dropped unplayed leaves the note-offs to the next one.
     pub fn end_notes(&mut self) {
-        P::end_notes::<F>(&mut self.playing().processor);
+        self.playing().processor.end_notes();
     }
 
     /// Pushes an event for the next [`process_deadline`](Self::process_deadline).
@@ -582,7 +583,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         event: Timed<Event<'e>>,
     ) -> Result<(), PushError<Timed<Event<'e>>>> {
         self.has_input = true;
-        P::push_event::<F>(&mut self.playing().processor, event)?;
+        self.playing().processor.push_event(event)?;
         // Kept too, until the block is played. There is room for all that a block takes.
         self.kept.record(event)
     }
@@ -601,7 +602,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         change: Timed<ParamChange>,
     ) -> Result<(), PushError<Timed<ParamChange>>> {
         self.has_input = true;
-        P::push_param::<F>(&mut self.playing().processor, change)
+        self.playing().processor.push_param(change)
     }
 
     /// Pushes a modulation.
@@ -614,7 +615,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         modulation: Timed<ParamModulation>,
     ) -> Result<(), PushError<Timed<ParamModulation>>> {
         self.has_input = true;
-        P::push_modulation::<F>(&mut self.playing().processor, modulation)
+        self.playing().processor.push_modulation(modulation)
     }
 
     /// Plays the block and gives the plugin back. The slot counts the instance's `steady_time`
@@ -663,7 +664,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         lent.audio_in = block.audio_in;
         lent.audio_out = &mut *block.audio_out;
         *steady_time += block.frames;
-        let played = P::process::<F>(processor, lent, deadline, out);
+        let played = processor.process(lent, deadline, out);
         let mut is_heard = false;
         if played.is_ok() {
             self.joint.follow(block.audio_out, *latency);
@@ -696,7 +697,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         };
         match &played {
             Ok(_) => {
-                if !P::has_pending_values::<F>(processor) {
+                if !processor.has_pending_values() {
                     *self.seen = self.raised;
                 }
             }
@@ -715,12 +716,12 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
                 // It failed in the block, which may have played in part: nobody knows what it
                 // has sounding.
                 _ => {
-                    P::reset::<F>(processor);
+                    processor.reset();
                     self.slot.begin_epochs();
                 }
             },
         }
-        if P::has_news::<F>(processor) {
+        if processor.has_news() {
             self.slot.notifier.notify();
         }
         played

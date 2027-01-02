@@ -1,6 +1,7 @@
 use tutti_buffers::{Float, FloatWidth};
 use tutti_clap::{
-    Direction as Wire, EventCapacity, Inactive, Plugin as Binding, RenderMode, SampleSize,
+    AudioPortFlags, Direction as Wire, EventCapacity, Inactive, Plugin as Binding, RenderMode,
+    SampleSize,
 };
 use tutti_plugin_types::MAX_SYSEX_BYTES;
 use tutti_plugin_types::{
@@ -123,7 +124,7 @@ fn switch<F: Float>(plugin: &mut Binding<Inactive>, layout: &Layout) -> Result<(
         FloatWidth::F32 => SampleSize::F32,
         FloatWidth::F64 => SampleSize::F64,
     };
-    let Some(view) = plugin.audio_ports_activation() else {
+    if plugin.audio_ports_activation().is_none() {
         return match first_off(layout) {
             None => Ok(()),
             Some((direction, index)) => Err(Error::new(
@@ -133,6 +134,14 @@ fn switch<F: Float>(plugin: &mut Binding<Inactive>, layout: &Layout) -> Result<(
                 ),
             )),
         };
+    }
+    // Before a port is switched with this sample size: a plugin may refuse the switch for it,
+    // and what it cannot do is the sample size.
+    if size == SampleSize::F64 {
+        takes_f64(plugin, layout)?;
+    }
+    let Some(view) = plugin.audio_ports_activation() else {
+        return Ok(());
     };
     for (direction, wire) in [
         (Direction::Input, Wire::Input),
@@ -147,6 +156,34 @@ fn switch<F: Float>(plugin: &mut Binding<Inactive>, layout: &Layout) -> Result<(
                         e,
                     )
                 })?;
+        }
+    }
+    Ok(())
+}
+
+/// Every port the layout has on takes 64-bit samples.
+fn takes_f64(plugin: &mut Binding<Inactive>, layout: &Layout) -> Result<(), Error> {
+    let Some(view) = plugin.audio_ports() else {
+        return Ok(());
+    };
+    for (direction, wire) in [
+        (Direction::Input, Wire::Input),
+        (Direction::Output, Wire::Output),
+    ] {
+        let entries = layout_entries(layout, direction);
+        for (index, (entry, port)) in entries.iter().zip(view.ports(wire)).enumerate() {
+            let port = port.map_err(|e| {
+                error_map::clap(
+                    format!("activate: audio {direction} port {index} could not be read"),
+                    e,
+                )
+            })?;
+            if entry.is_some() && !port.flags.contains(AudioPortFlags::SUPPORTS_64BITS) {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    format!("activate: audio {direction} port {index} does not take 64-bit audio"),
+                ));
+            }
         }
     }
     Ok(())

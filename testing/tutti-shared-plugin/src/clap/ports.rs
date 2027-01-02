@@ -326,10 +326,14 @@ unsafe extern "C" fn set_active(
     is_input: bool,
     index: u32,
     active: bool,
-    _sample_size: u32,
+    sample_size: u32,
 ) -> bool {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
     let core = &unsafe { Instance::of(plugin) }.core;
+    // A picky plugin: one without 64-bit audio takes no switch that names it.
+    if sample_size == 64 && core.script().no_f64 {
+        return false;
+    }
     core.set_port_active(is_input, index, active) && core.trigger() != trigger::REFUSE_PORTS
 }
 
