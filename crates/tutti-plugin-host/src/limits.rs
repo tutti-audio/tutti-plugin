@@ -107,13 +107,19 @@
 //!   [`Notice::Edit`](crate::Notice::Edit) when it only repeats what you gave: the last value, or
 //!   an earlier one of the last 32 pushed to blocks that the parameter no longer reads. An older
 //!   one comes to you as an edit. What the unit changes by itself is an edit, also after it says
-//!   its values are new. In another process a parameter may still read the value from before a
+//!   its values are new. Reports the unit makes before a load of a state or a preset returns,
+//!   also of loaded values, come as edits; repeats after it do not. In another process a parameter may still read the value from before a
 //!   block as the unit says so, and a turn back to just that value is then no edit. After a state
 //!   or a preset,
 //!   [`Notice::ParamsChanged`](crate::Notice::ParamsChanged) says to read the values again. A
 //!   deactivation forgets what was set and pushed, so a late report of it then comes as an edit.
 //!   Telling them apart reads the parameter a report names, and every parameter when the unit has
 //!   new values: for a unit in another process these may be calls to it.
+//! - Around a load three cases are left. Of two loads with no turn of the main thread's run loop
+//!   between them, the late repeats of the first come as edits. In another process a parameter may
+//!   read a value less than a millisecond old as the load returns, which can keep an edit the load
+//!   replaced. A knob turned during a load can lose its edit. In each,
+//!   [`Notice::ParamsChanged`](crate::Notice::ParamsChanged) says to read the values again.
 //! - ARA is for version 2 units. One of version 3, or one the system runs in a process of its own,
 //!   has no ARA factory.
 //!

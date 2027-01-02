@@ -1,7 +1,6 @@
 //! A loaded Audio Unit, and what it does as an inactive plugin.
 
 use crate::au::control_pages;
-use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Waker;
@@ -22,7 +21,7 @@ use crate::au::editor::AuEditorSlot;
 use crate::au::params::{Defaults, Table};
 use crate::au::{activate, notices, ports, presets, state};
 use crate::controller::ValueReading;
-use crate::echo::GivenValues;
+use crate::echo::{GivenValues, keep_made_in_load};
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded};
 use crate::menu::Menus;
@@ -190,23 +189,9 @@ impl<S: Activity> AuPlugin<S> {
             self.about.given.load(id, value);
         }
         self.about.load_edits.extend(reported.notices);
-        let mut last = BTreeMap::new();
-        for notice in &self.about.load_edits {
-            if let Notice::Edit {
-                id,
-                kind: EditKind::Value(value),
-            } = notice
-            {
-                last.insert(*id, *value);
-            }
-        }
-        last.retain(|&id, &mut value| !readings.contains(&(id, Some(value))));
-        self.about.load_edits.retain(|notice| match notice {
-            Notice::Edit {
-                id,
-                kind: EditKind::Value(_),
-            } => !last.contains_key(id),
-            _ => true,
+        keep_made_in_load(&mut self.about.load_edits, |id| {
+            let at = readings.binary_search_by_key(&id, |&(id, _)| id);
+            readings[at.ok()?].1
         });
     }
 

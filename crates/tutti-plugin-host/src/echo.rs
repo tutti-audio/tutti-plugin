@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use tutti_plugin_types::ParamId;
+use tutti_plugin_types::{EditKind, Notice, ParamId};
 use tutti_units::Normalized;
 
 /// How many of the last values pushed to blocks are kept of a parameter.
@@ -281,6 +281,33 @@ fn count_of(pushed: Option<&PushedValues>) -> u32 {
     pushed.map_or(0, PushedValues::count)
 }
 
+/// Of the reports that were there as a load returned, made before it or during it, drops the
+/// values of each parameter whose last one is not what `reading` says it reads now: the load has
+/// replaced them. Gestures are kept.
+pub(crate) fn keep_made_in_load(
+    reports: &mut Vec<Notice>,
+    reading: impl Fn(ParamId) -> Option<Normalized>,
+) {
+    let mut last = BTreeMap::new();
+    for report in reports.iter() {
+        if let Notice::Edit {
+            id,
+            kind: EditKind::Value(value),
+        } = report
+        {
+            last.insert(*id, *value);
+        }
+    }
+    last.retain(|&id, &mut value| reading(id) != Some(value));
+    reports.retain(|report| match report {
+        Notice::Edit {
+            id,
+            kind: EditKind::Value(_),
+        } => !last.contains_key(id),
+        _ => true,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,5 +480,45 @@ mod tests {
         pushed.record(0.125);
         pushed.record(0.25);
         assert!(is_held_back(&mut given, &pushed, 0.125, 0.25));
+    }
+
+    fn value(id: u32, value: f64) -> Notice {
+        Notice::Edit {
+            id: ParamId::new(id),
+            kind: EditKind::Value(Normalized::new(value).expect("a normalized value")),
+        }
+    }
+
+    fn begin(id: u32) -> Notice {
+        Notice::Edit {
+            id: ParamId::new(id),
+            kind: EditKind::Begin,
+        }
+    }
+
+    #[test]
+    fn edits_of_a_load_that_end_where_the_parameter_reads_are_all_kept() {
+        let made = vec![begin(1), value(1, 0.25), value(1, 0.5), value(2, 0.75)];
+        let mut reports = made.clone();
+        keep_made_in_load(&mut reports, |id| {
+            Normalized::new(if id.get() == 1 { 0.5 } else { 0.75 })
+        });
+        assert_eq!(reports, made);
+    }
+
+    #[test]
+    fn values_a_load_has_replaced_are_dropped_for_their_parameter_alone() {
+        let mut reports = vec![begin(1), value(1, 0.5), value(1, 0.25), value(2, 0.75)];
+        keep_made_in_load(&mut reports, |id| {
+            Normalized::new(if id.get() == 1 { 0.5 } else { 0.75 })
+        });
+        assert_eq!(reports, [begin(1), value(2, 0.75)]);
+    }
+
+    #[test]
+    fn a_value_of_a_parameter_that_reads_nothing_is_dropped() {
+        let mut reports = vec![value(1, 0.5)];
+        keep_made_in_load(&mut reports, |_| None);
+        assert_eq!(reports, []);
     }
 }

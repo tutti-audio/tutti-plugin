@@ -58,7 +58,8 @@ impl Plugin {
             each_format!(loaded, Loaded(plugin) => {
                 FormatPlugin::load_preset(plugin, &location, key)
             })
-        })
+        })?;
+        Ok(())
     }
 }
 
@@ -105,6 +106,8 @@ impl Controller {
         turn: u64,
     ) -> Result<(), Error> {
         let location = location.into();
+        // As for a state: what the plugin has said so far is read against what it was given so far.
+        self.collect_edits();
         // No block that starts during the load gives an earlier value over the preset's.
         let replaced = self.inner.sender.begin_load(turn);
         let loading = self.loading_without_late_values();
