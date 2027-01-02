@@ -45,6 +45,8 @@ trials!(
     a_state_of_another_unit_is_refused,
     a_restore_while_active_tells_of_the_new_values,
     a_preset_while_active_tells_of_its_values,
+    a_value_set_after_a_restore_outlasts_the_units_report_of_it,
+    a_restored_pending_value_outlasts_the_units_report_of_the_state,
     a_pushed_value_is_no_gesture,
     a_unit_that_moves_itself_back_to_a_pushed_value_says_so,
 );
@@ -610,6 +612,52 @@ fn a_preset_while_active_tells_of_its_values() {
         _ => false,
     });
     assert!(!is_in_gesture, "{notices:?}");
+    controller.close(processor).expect("closed");
+}
+
+/// A unit tells of a state's values only later. A value set to the processor after the restore is the newer, and
+/// still waits for its block when the report comes.
+fn a_value_set_after_a_restore_outlasts_the_units_report_of_it() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, mut processor) = activate(plugin);
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    controller
+        .set(mix, Normalized::new(0.9).unwrap())
+        .expect("a set");
+    block(&mut processor, Some(0.0));
+    told(&mut controller);
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    processor.set_value(change(mix, 0.75)).expect("room");
+    let notices = told(&mut controller);
+    assert!(has_new_values(&notices), "{notices:?}");
+    assert!(processor.has_pending_values(), "{notices:?}");
+    block(&mut processor, Some(0.0));
+    near(controller.value(mix).expect("a value"), 0.75);
+    controller.close(processor).expect("closed");
+}
+
+/// The same for a value a state keeps for the next activation of an inactive unit.
+fn a_restored_pending_value_outlasts_the_units_report_of_the_state() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (controller, mut processor) = activate(plugin);
+    processor.set_value(change(mix, 0.75)).expect("room");
+    let ended = controller.deactivate(processor).expect("it deactivates");
+    let mut plugin = ended.plugin;
+    let state = plugin.save(StatePurpose::Project).expect("a state");
+    assert_eq!(state.pending.len(), 1, "{:?}", state.pending);
+    plugin
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    turn_for(Duration::from_millis(500));
+    let _ = plugin.take_notices();
+    near(plugin.value(mix).expect("a value"), 0.75);
+    let (mut controller, mut processor) = activate(plugin);
+    block(&mut processor, Some(0.0));
+    near(controller.value(mix).expect("a value"), 0.75);
     controller.close(processor).expect("closed");
 }
 

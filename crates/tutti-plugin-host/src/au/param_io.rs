@@ -317,6 +317,10 @@ impl ControllerBinding for AuControllerBinding {
         raised
     }
 
+    fn reports_values_late(&self) -> bool {
+        true
+    }
+
     fn forget_sent_value(&mut self, slot: usize) {
         self.plugin.about.given.forget_set(self.table.0[slot].id);
     }

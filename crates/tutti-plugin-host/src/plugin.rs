@@ -263,7 +263,7 @@ impl Plugin {
             FormatPlugin::finish_take(plugin, &mut raised)
         });
         raised.callback |= is_work_asked && !with_its_work;
-        if raised.values {
+        if raised.values && !self.loaded.reports_values_late() {
             self.carried.pending.clear();
         }
         self.carried.drop_edited(&edits);
