@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+#[cfg(feature = "in-app")]
+use std::time::Duration;
 
 use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_host::tutti_plugin_db::Format;
@@ -263,14 +265,17 @@ impl Active {
         self.disconnect.disconnect();
     }
 
-    /// Whether the audio thread may never give the processor back.
+    /// Whether the audio thread may never give the processor back: it is gone without saying it
+    /// has stopped, or it has been in one block for `hung_after`.
     #[cfg(feature = "in-app")]
-    pub(super) fn is_stuck(&self, signal: &AudioSignals) -> bool {
+    pub(super) fn is_leaked(&self, signal: &AudioSignals, hung_after: Duration) -> bool {
         !signal.is_stopped()
-            && self
-                .thread
-                .as_ref()
-                .is_some_and(|thread| signal.is_in_block() || thread.is_finished())
+            && self.thread.as_ref().is_some_and(|thread| {
+                thread.is_finished()
+                    || signal
+                        .time_in_current_block()
+                        .is_some_and(|time| time >= hung_after)
+            })
     }
 
     /// Closes the plugin of an activation whose audio thread has stopped, for nobody to hear of.

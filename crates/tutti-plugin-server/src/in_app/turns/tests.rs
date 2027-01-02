@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::thread;
 
@@ -7,6 +8,8 @@ use super::*;
 type Behave = Box<dyn FnMut(bool) -> bool>;
 
 struct Fake {
+    /// Its drop panics.
+    panics_dropped: bool,
     name: &'static str,
     log: Rc<RefCell<Vec<(&'static str, bool)>>>,
     behave: Behave,
@@ -16,6 +19,7 @@ struct Fake {
 impl Drop for Fake {
     fn drop(&mut self) {
         self.dropped.set(true);
+        assert!(!self.panics_dropped, "a plugin's, dropped");
     }
 }
 
@@ -27,11 +31,9 @@ impl Visit for Fake {
             is_gone,
             has_more: false,
             due: None,
+            leaked: 0,
+            is_only_leaked: false,
         }
-    }
-
-    fn stuck(&mut self) -> usize {
-        0
     }
 
     fn give_up(&mut self) -> usize {
@@ -53,6 +55,7 @@ impl Trial {
     ) -> Rc<Cell<bool>> {
         let dropped = Rc::new(Cell::new(false));
         turns.add(Fake {
+            panics_dropped: name == "panics when dropped",
             name,
             log: Rc::clone(&self.log),
             behave: Box::new(behave),
@@ -80,7 +83,9 @@ fn a_run_from_inside_a_visit_reaches_the_others_alone_and_says_they_are_nested()
         false
     });
     trial.add(&turns, "c", |_| false);
-    turns.run(false);
+    let next = turns.run(false);
+    // "a" was visited before the nested run saw what is left for it.
+    assert!(next.is_due_now);
     assert_eq!(
         trial.visits(),
         [
@@ -155,4 +160,16 @@ fn a_panic_forgets_that_connection_and_no_other() {
     assert!(!dropped.get());
     turns.run(false);
     assert_eq!(trial.visits(), [("b", false)]);
+}
+
+#[test]
+fn a_panic_in_a_drop_leaves_no_run_on_the_stack() {
+    let turns = Turns::new();
+    let trial = Trial::default();
+    trial.add(&turns, "panics when dropped", |_| true);
+    assert!(catch_unwind(AssertUnwindSafe(|| turns.run(false))).is_err());
+    trial.visits();
+    trial.add(&turns, "a", |_| false);
+    turns.run(false);
+    assert_eq!(trial.visits(), [("a", false)]);
 }

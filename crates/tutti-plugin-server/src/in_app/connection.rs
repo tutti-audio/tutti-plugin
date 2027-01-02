@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 use tutti_ipc_channel::ShutdownHandle;
 use tutti_plugin_client::Offer;
@@ -18,6 +19,10 @@ use crate::in_app::turns::{Visit, Visited};
 use crate::os::{Waker, Woken};
 use crate::plugins::{Fronted, Loads, Outbox, Plugins};
 use crate::server::{self, Server};
+
+/// How soon an ended connection that still has something to end is looked at again: a hung block
+/// grows old and a panicked thread finishes with no wake of their own.
+const CHECK_AGAIN: Duration = Duration::from_millis(50);
 
 /// What ends a connection from outside its turns, also while a turn of it is on the stack.
 pub(super) struct Line {
@@ -118,6 +123,8 @@ impl Visit for Connection {
             is_gone: false,
             has_more: false,
             due: None,
+            leaked: 0,
+            is_only_leaked: false,
         };
         if !self.server.is_over() {
             if is_nested {
@@ -147,14 +154,16 @@ impl Visit for Connection {
         }
         // Dead: the client is told, and what can be ended is. A thread that stops later wakes the loop.
         self.shutdown.shutdown();
+        let is_gone = self.server.plugins().end_all();
+        let leaked = self.server.plugins().leaked();
+        let is_only_leaked = !is_gone && leaked == self.server.plugins().len();
         Visited {
-            is_gone: self.server.plugins().end_all(),
+            is_gone,
+            due: (!is_gone && !is_only_leaked).then(|| Instant::now() + CHECK_AGAIN),
+            leaked,
+            is_only_leaked,
             ..idle
         }
-    }
-
-    fn stuck(&mut self) -> usize {
-        self.server.plugins().stuck()
     }
 
     fn give_up(&mut self) -> usize {

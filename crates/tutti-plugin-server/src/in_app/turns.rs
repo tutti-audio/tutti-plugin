@@ -23,9 +23,6 @@ pub(super) trait Visit {
     /// Does one step of the connection's work. Nested, a plugin may be on the stack.
     fn visit(&mut self, is_nested: bool) -> Visited;
 
-    /// How many plugins an audio thread may never give back.
-    fn stuck(&mut self) -> usize;
-
     /// Ends a connection whose visit panicked, which is then forgotten with all it has; how many
     /// plugins that is.
     fn give_up(&mut self) -> usize;
@@ -39,6 +36,11 @@ pub(super) struct Visited {
     pub(super) has_more: bool,
     /// When it is next to be visited, woken or not.
     pub(super) due: Option<Instant>,
+    /// How many plugins of an ended connection an audio thread may never give back. A connection
+    /// that has not ended has none.
+    pub(super) leaked: usize,
+    /// The connection has ended, and those are all that is left of it.
+    pub(super) is_only_leaked: bool,
 }
 
 /// When the turns are to be run again, beside a wake.
@@ -52,8 +54,9 @@ struct Slot<C> {
     number: u64,
     /// `None` while it is visited.
     connection: Option<C>,
-    /// As of its last visit.
-    stuck: usize,
+    /// As of its last visit that was not nested.
+    leaked: usize,
+    is_only_leaked: bool,
 }
 
 pub(super) struct Turns<C> {
@@ -87,7 +90,8 @@ impl<C: Visit> Turns<C> {
         self.slots.borrow_mut().push(Slot {
             number,
             connection: Some(connection),
-            stuck: 0,
+            leaked: 0,
+            is_only_leaked: false,
         });
     }
 
@@ -96,9 +100,12 @@ impl<C: Visit> Turns<C> {
     pub(super) fn run(&self, is_loop_nested: bool) -> Next {
         let is_nested = is_loop_nested || self.depth.get() > 0;
         self.has_deferred.set(is_nested);
-        self.depth.set(self.depth.get() + 1);
-        let next = self.visit_each(is_nested);
-        self.depth.set(self.depth.get() - 1);
+        let on_stack = OnStack::enter(&self.depth);
+        let mut next = self.visit_each(is_nested);
+        drop(on_stack);
+        // A nested run has left something behind, perhaps for a connection this one had visited
+        // already, and nothing else may ever wake the thread for it.
+        next.is_due_now |= !is_nested && self.has_deferred.get();
         next
     }
 
@@ -122,12 +129,7 @@ impl<C: Visit> Turns<C> {
             let Some(mut connection) = self.take(number) else {
                 continue;
             };
-            let visit = catch_unwind(AssertUnwindSafe(|| {
-                let visit = connection.visit(is_nested);
-                let stuck = connection.stuck();
-                (visit, stuck)
-            }));
-            let Ok((visit, stuck)) = visit else {
+            let Ok(visit) = catch_unwind(AssertUnwindSafe(|| connection.visit(is_nested))) else {
                 // Dropping what a panic left halfway could run a plugin's code over it.
                 self.forgotten
                     .set(self.forgotten.get() + connection.give_up());
@@ -148,7 +150,11 @@ impl<C: Visit> Turns<C> {
                 .find(|slot| slot.number == number)
             {
                 slot.connection = Some(connection);
-                slot.stuck = stuck;
+                // A nested visit looks at nothing that ends.
+                if !is_nested {
+                    slot.leaked = visit.leaked;
+                    slot.is_only_leaked = visit.is_only_leaked;
+                }
             }
         }
         next
@@ -166,15 +172,33 @@ impl<C: Visit> Turns<C> {
         self.has_deferred.get()
     }
 
-    /// Whether some connection is not yet gone and has no stuck plugin to keep it for good.
-    pub(super) fn has_live_connection(&self) -> bool {
-        self.slots.borrow().iter().any(|slot| slot.stuck == 0)
+    /// Whether some connection is still there with more than what is leaked for good: one that
+    /// serves, or one that is still ending.
+    pub(super) fn has_unended_connection(&self) -> bool {
+        self.slots.borrow().iter().any(|slot| !slot.is_only_leaked)
     }
 
-    /// How many plugins are stuck or forgotten.
+    /// How many plugins are leaked for good: hung or panicked ones of ended connections, and
+    /// those of the connections forgotten.
     pub(super) fn leaked(&self) -> usize {
-        let stuck: usize = self.slots.borrow().iter().map(|slot| slot.stuck).sum();
-        stuck + self.forgotten.get()
+        let leaked: usize = self.slots.borrow().iter().map(|slot| slot.leaked).sum();
+        leaked + self.forgotten.get()
+    }
+}
+
+/// One more run on the stack while this lives, also when what it calls panics.
+struct OnStack<'a>(&'a Cell<usize>);
+
+impl OnStack<'_> {
+    fn enter(depth: &Cell<usize>) -> OnStack<'_> {
+        depth.set(depth.get() + 1);
+        OnStack(depth)
+    }
+}
+
+impl Drop for OnStack<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1);
     }
 }
 

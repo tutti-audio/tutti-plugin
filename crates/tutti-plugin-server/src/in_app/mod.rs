@@ -44,6 +44,12 @@ use tutti_plugin_types::Error;
 /// - **To save as the app quits**, answer `applicationShouldTerminate:` with `NSTerminateLater`,
 ///   and reply once the saves are answered. `terminate:` alone ends the process with nothing saved.
 ///
+/// # While your app is inside a callback
+///
+/// While the app runs the loop from inside one of its own callbacks, as a modal alert run from a
+/// timer does, a plugin's call may be on the stack. Activate, deactivate, close and what is asked
+/// of a plugin behind one of them then wait until the callback returns, with no limit on how long.
+///
 /// # What a plugin can do to your app
 ///
 /// - A unit that hangs in a call (a load, a save, a restore) freezes your app, and no limit helps.
@@ -138,9 +144,9 @@ impl InAppServer {
         match self.never {}
     }
 
-    /// Returns how many units are leaked for good: those whose audio thread hung in a block or
-    /// panicked, of connections that have ended or not. A hung one whose block returns is freed and
-    /// no longer counted. As of the run loop's last turn.
+    /// Returns how many units are leaked for good, of the connections that have ended: those whose
+    /// audio thread panicked, or has been in one block for five seconds. A hung one whose block
+    /// returns after all is freed and no longer counted. As of the run loop's last turn.
     #[must_use]
     pub fn leaked_units(&self) -> usize {
         #[cfg(target_os = "macos")]

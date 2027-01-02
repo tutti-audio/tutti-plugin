@@ -143,7 +143,7 @@ impl Guard {
                 Ok(front)
             })
             .map_err(failed)?;
-        if front.has_server.get() || front.turns.has_live_connection() {
+        if front.has_server.get() || front.turns.has_unended_connection() {
             let what = "in-app server: there is one already, or the last one is still ending";
             return Err(Error::new(ErrorKind::Busy, what));
         }

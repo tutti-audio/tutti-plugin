@@ -1,8 +1,14 @@
 //! Ending every plugin of a connection without waiting, for a front that lives on. A server that
 //! is a process of its own ends with the process instead.
 
+use std::time::Duration;
+
 use super::{Plugins, State};
 use crate::plugins::active::Active;
+
+/// A block that has lasted this long is taken to be hung: no block of a plugin that works comes
+/// near it.
+const HUNG_AFTER: Duration = Duration::from_secs(5);
 
 impl Plugins {
     /// Ends what can be ended now: closes the editors, has each audio thread stop, and drops each
@@ -38,13 +44,13 @@ impl Plugins {
         self.plugins.is_empty()
     }
 
-    /// How many plugins have an audio thread that may never give them back: in a block, or gone by
-    /// a panic.
-    pub(crate) fn stuck(&self) -> usize {
+    /// How many plugins have an audio thread that may never give them back: in a block for
+    /// [`HUNG_AFTER`], or gone by a panic.
+    pub(crate) fn leaked(&self) -> usize {
         self.plugins
             .values()
             .filter(|instance| match &instance.state {
-                State::Active(active) => active.is_stuck(&instance.signal),
+                State::Active(active) => active.is_leaked(&instance.signal, HUNG_AFTER),
                 State::Inactive(_) => false,
             })
             .count()
