@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/plugins/editor.rs b/crates/tutti-plugin-server/src/plugins/editor.rs
+index 9df5579..629420b 100644
+--- a/crates/tutti-plugin-server/src/plugins/editor.rs
++++ b/crates/tutti-plugin-server/src/plugins/editor.rs
+@@ -182,7 +182,7 @@ impl EditorPlace {
+             EditorPlace::Window(_) => {}
+             #[cfg(all(target_os = "macos", feature = "in-app"))]
+             EditorPlace::View(view) => {
+-                view.resize(size);
++                let _ = (view, size);
+             }
+         }
+     }

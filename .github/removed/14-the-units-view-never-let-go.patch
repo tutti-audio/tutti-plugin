@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/app_loop.rs b/crates/tutti-plugin-server/src/os/macos/app_loop.rs
+index 345443f..9935bfd 100644
+--- a/crates/tutti-plugin-server/src/os/macos/app_loop.rs
++++ b/crates/tutti-plugin-server/src/os/macos/app_loop.rs
+@@ -188,7 +188,7 @@ impl AppLoop {
+         let is_nested = self.runs.get() > 1;
+         let due = catch_unwind(AssertUnwindSafe(|| super::pool(|| fired.fire(is_nested))));
+         // After the pool: a view closed in this turn lives on into the pool around it.
+-        super::views::release_closed();
++        
+         let seconds = match due {
+             Ok(Some(due)) => due.saturating_duration_since(Instant::now()).as_secs_f64(),
+             _ => NEVER,

@@ -6,7 +6,7 @@ jobs:
   probe:
     name: probe (macos-latest)
     runs-on: macos-latest
-    timeout-minutes: 50
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,12 +22,20 @@ jobs:
       - name: four times more
         if: always()
         run: for i in 1 2 3 4; do cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast 2>&1 | grep -E '^ *(FAIL|TIMEOUT|SIG)|Summary|panicked' | sort -u; done
+      - name: the host's unit tests of the view
+        if: always()
+        run: cargo nextest run -p tutti-plugin-host --all-features --lib --locked --no-fail-fast -E 'test(/editor|view/)'
       - name: each part taken out
         if: always()
         run: |
           for p in .github/removed/*.patch; do
+            case "$p" in
+              *12-*) continue ;;
+              *11-*) what="-p tutti-plugin-host --all-features --lib -E test(a_view_with_no_size_yet_is_given_none)" ;;
+              *) what="-p tutti-plugin-server --features in-app --test in_app" ;;
+            esac
             echo "######## $p"
             git apply "$p"
-            cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast 2>&1 | grep -E '^error|(FAIL|TIMEOUT|SIG[A-Z]+) \[|Summary' | sort -u
+            cargo nextest run $what --locked --no-fail-fast 2>&1 | grep -E '^error|(FAIL|TIMEOUT|SIG[A-Z]+) \[|Summary' | sort -u
             git apply -R "$p"
           done

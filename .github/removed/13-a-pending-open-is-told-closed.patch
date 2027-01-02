@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/plugins/editor.rs b/crates/tutti-plugin-server/src/plugins/editor.rs
+index 9df5579..c8658c5 100644
+--- a/crates/tutti-plugin-server/src/plugins/editor.rs
++++ b/crates/tutti-plugin-server/src/plugins/editor.rs
+@@ -602,7 +602,7 @@ impl Plugins {
+                 Err(Error::new(ErrorKind::Gone, what)),
+             );
+             slot.is_closing_view.set(false);
+-            return false;
++            return true;
+         }
+         // The ends of the gestures the editor left open, which nothing else may send for a while
+         // when the editor's window or the plugin closed it.

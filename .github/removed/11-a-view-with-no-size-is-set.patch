@@ -1,0 +1,14 @@
+diff --git a/crates/tutti-plugin-host/src/au/editor.rs b/crates/tutti-plugin-host/src/au/editor.rs
+index 6d72105..54c88c4 100644
+--- a/crates/tutti-plugin-host/src/au/editor.rs
++++ b/crates/tutti-plugin-host/src/au/editor.rs
+@@ -118,9 +118,6 @@ fn has_size(size: ViewSize) -> bool {
+ /// size it was said to have is [`UNSIZED`], and setting that would override the unit's own, which
+ /// is yet to come.
+ fn takes_size(size: ViewSize, can_resize: bool, asked: EditorSize) -> Result<bool, Error> {
+-    if !has_size(size) {
+-        return Ok(false);
+-    }
+     // A fixed view that asked for a size is given it.
+     if !can_resize && editor_size("set_size", size)? != asked {
+         return Err(Error::new(

@@ -1,0 +1,18 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/views.rs b/crates/tutti-plugin-server/src/os/macos/views.rs
+index cfe8070..0693930 100644
+--- a/crates/tutti-plugin-server/src/os/macos/views.rs
++++ b/crates/tutti-plugin-server/src/os/macos/views.rs
+@@ -249,7 +249,12 @@ define_class!(
+         #[unsafe(method(viewDidMoveToWindow))]
+         fn did_move_to_window(&self) {
+             self.forget_window();
+-            let Some(window) = self.window() else { return };
++            let Some(window) = self.window() else {
++                let ivars = self.ivars();
++                ivars.closing.windows.borrow_mut().push_back(ivars.id);
++                ivars.closing.waker.wake();
++                return;
++            };
+             let center = NSNotificationCenter::defaultCenter();
+             // SAFETY: the methods take the notification, and `ContainerView`'s drop removes the
+             // observer. The names are AppKit's.
