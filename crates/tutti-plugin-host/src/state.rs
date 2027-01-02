@@ -117,15 +117,20 @@ impl Plugin {
     ) -> Result<Vec<(ParamId, Error)>, Error> {
         // Checked first: a state that is refused here changes nothing.
         each_format!(&mut self.loaded, Loaded(plugin) => FormatPlugin::check_state(plugin, state))?;
-        self.replace_values(|loaded| {
+        let told = self.replace_values(|loaded| {
             each_format!(loaded, Loaded(plugin) => FormatPlugin::load_state(plugin, state, purpose))
         })?;
-        Ok(self.keep_pending(&state.pending))
+        Ok(self.keep_pending(&state.pending, told))
     }
 
     /// Keeps the values of `pending` that the plugin can be set to, for the next activation, and
-    /// returns the others, each with the error a set of it would have.
-    fn keep_pending(&mut self, pending: &[(ParamId, Normalized)]) -> Vec<(ParamId, Error)> {
+    /// returns the others, each with the error a set of it would have. The edit notices after the
+    /// first `told` are of the load.
+    fn keep_pending(
+        &mut self,
+        pending: &[(ParamId, Normalized)],
+        told: usize,
+    ) -> Vec<(ParamId, Error)> {
         if pending.is_empty() {
             return Vec::new();
         }
@@ -148,10 +153,17 @@ impl Plugin {
                 }
             }
         }
-        // An edit the plugin made while it loaded is replaced by the value the state has
-        // pending: its notice is the app's to read, its value is not the plugin's to be given.
+        // What the plugin edited or reported while it loaded of a value the state has pending
+        // is replaced by that one.
         self.edits.values.retain(|(id, _)| !kept.contains_key(id));
         self.edits.taken.retain(|(id, _)| !kept.contains_key(id));
+        let mut index = 0;
+        self.edits.notices.retain(|notice| {
+            index += 1;
+            index <= told
+                || !matches!(*notice, Notice::Edit { id, kind: EditKind::Value(_) }
+                    if kept.contains_key(&id))
+        });
         self.carried.pending = kept.into_iter().collect();
         refused
     }
@@ -238,10 +250,9 @@ impl Controller {
         purpose: StatePurpose,
         turn: u64,
     ) -> Result<Vec<(ParamId, Error)>, Error> {
-        // Edits are read first, so that their values are the state's to replace and their notices are kept.
-        if self.binding.separate_controller() {
-            self.collect_edits();
-        }
+        // Edits are read first, so that their values are the state's to replace and their notices are kept, and what
+        // a plugin reports late of what it was given is told from them before the load replaces that.
+        self.collect_edits();
         self.binding.check_state(state)?;
         // No block that starts during the load gives an earlier value over the restored one, and none gives the
         // state's values before all of them are written.

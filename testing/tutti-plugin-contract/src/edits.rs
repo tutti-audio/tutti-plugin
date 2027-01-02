@@ -6,7 +6,7 @@
 
 use crate::hosting::{Controller, Hosting, Processor};
 use tutti_plugin_host::Output;
-use tutti_plugin_types::{Capacity, EditKind, Notice, ParamChange, ParamId};
+use tutti_plugin_types::{Capacity, EditKind, Notice, ParamChange, ParamId, StatePurpose};
 use tutti_units::Losses;
 
 use crate::cases::{Case, CaseContext, last_given, load, trigger_controller, trigger_plugin};
@@ -40,6 +40,10 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("an_inactive_plugin_is_flushed_for_its_edits", flushed),
     ];
     if format == Format::Au {
+        list.push((
+            "an_edit_not_read_before_a_restore_is_still_told",
+            edit_not_read_before_a_restore as Case,
+        ));
         // The unit's edits are its parameters' already: a block has nothing to leave for the take, and its tree
         // declares every address an edit can have.
         list.retain(|(name, _)| {
@@ -314,6 +318,37 @@ fn while_it_plays(context: &CaseContext<'_>) {
     assert_eq!(controller.pending(), []);
     let has = controller.value(ParamId::new(gain)).expect("a value");
     assert_eq!(has, n(0.125));
+    end(controller, processor);
+}
+
+/// An edit the unit made before a state is restored, and that the app has not taken, is not
+/// lost: in this process it is told, and through a server the newest of its parameter is.
+fn edit_not_read_before_a_restore(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
+    let plain = controller.save(StatePurpose::Project).expect("a save");
+    trigger_controller(&mut controller, 0, trigger::EDIT_AT_SET, None);
+    assert_eq!(controller.take_notices(), []);
+    controller
+        .set(ParamId::new(id::MODE), n(1.0 / 3.0))
+        .expect("a value");
+    controller.wait_for_the_controller();
+    run(&mut processor);
+    controller
+        .restore(&plain, StatePurpose::Project)
+        .expect("a restore");
+    let notices = controller.take_notices();
+    let told: Vec<&Notice> = notices
+        .iter()
+        .filter(|notice| matches!(notice, Notice::Edit { id, .. } if id.get() == id::GAIN))
+        .collect();
+    // The unit reports what the state loaded too, and a server's client keeps the newest edit of a
+    // parameter alone: what an app relies on is that the edits end in what the parameter reads.
+    let reads = controller.value(ParamId::new(id::GAIN)).expect("a value");
+    let newest = value(id::GAIN, reads.get());
+    assert_eq!(told.last(), Some(&&newest), "{notices:?}");
+    if matches!(controller, Controller::Local(..)) {
+        assert!(told.contains(&&value(id::GAIN, 0.125)), "{notices:?}");
+    }
     end(controller, processor);
 }
 
