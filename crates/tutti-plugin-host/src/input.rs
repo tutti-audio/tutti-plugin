@@ -338,6 +338,8 @@ pub(crate) struct BlockInput {
     events: Vec<Timed<BlockEvent>>,
     /// `untracked_notes` stays zero here: the table counts those.
     counts: InputCounts,
+    /// Whoever pushes keeps the block's events if the plugin is not given it.
+    keeps_events: bool,
 }
 
 fn count(n: NonZeroU32) -> usize {
@@ -374,11 +376,12 @@ impl BlockInput {
             most_events: events,
             reserved: notes,
             last_event: None,
-            table: NoteTable::new(notes),
+            table: NoteTable::new(notes, events.saturating_add(notes)),
             pedals: Pedals::new(ports.len()),
             bytes: Vec::with_capacity(MAX_SYSEX_BYTES),
             events: Vec::with_capacity(events.saturating_add(notes).saturating_add(notes)),
             counts: InputCounts::default(),
+            keeps_events: false,
         }
     }
 
@@ -434,7 +437,6 @@ impl BlockInput {
                 key,
                 velocity,
                 id,
-                matched: false,
             })
         };
         let taken = match event.value {
@@ -615,7 +617,7 @@ impl BlockInput {
         {
             return Err("process: a pushed event is at or past the block's frames");
         }
-        self.table.resolve(&mut self.pushed, &mut self.events);
+        self.table.resolve(&self.pushed, &mut self.events);
         self.lift_pedals();
         self.params.sort();
         Ok(())
@@ -678,8 +680,12 @@ impl BlockInput {
         self.counts.events_lost += events;
     }
 
+    pub(crate) fn keep_events(&mut self) {
+        self.keeps_events = true;
+    }
+
     /// Ends the block: what was pushed for it is gone, delivered or not.
-    pub(crate) fn end(&mut self, ran: bool) {
+    pub(crate) fn end(&mut self, ran: bool, is_given: bool) {
         self.pedals.end(ran);
         if ran {
             self.table.commit();
@@ -693,7 +699,10 @@ impl BlockInput {
         } else {
             self.table.roll_back();
             let controllers = self.params.controllers;
-            self.counts.events_lost += lost(self.pushed.len() + controllers);
+            // Events that are pushed again are not lost.
+            if is_given || !self.keeps_events {
+                self.counts.events_lost += lost(self.pushed.len() + controllers);
+            }
             self.counts.params_lost += lost(
                 self.params.changes.len() - controllers - self.params.lifts()
                     + self.params.modulations.len(),
@@ -710,6 +719,7 @@ impl BlockInput {
         self.bytes.clear();
         self.events.clear();
         self.pedals.clear();
+        self.keeps_events = false;
     }
 
     /// The plugin's notes are over: the next block stops every note that was sounding, and lifts
@@ -900,7 +910,7 @@ mod tests {
         input.push_event(control(2)).unwrap();
         let refused = input.push_event(control(3)).unwrap_err();
         assert_eq!(refused.kind(), PushErrorKind::Full);
-        input.end(true);
+        input.end(true, true);
         input.push_event(control(3)).unwrap();
     }
 
@@ -919,7 +929,7 @@ mod tests {
         let refused = input.push_param(change(2)).unwrap_err();
         assert_eq!(refused.kind(), PushErrorKind::Full);
         assert_eq!(refused.into_inner(), change(2));
-        input.end(true);
+        input.end(true, true);
         input.push_param(change(2)).unwrap();
     }
 }

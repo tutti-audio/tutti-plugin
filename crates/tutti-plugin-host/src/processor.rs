@@ -281,10 +281,16 @@ impl<F: Float> Processor<F> {
     ///
     /// - The next call to [`process`](Self::process) uses up what you pushed, even if it fails.
     ///   [`flush`](Self::flush) does not.
-    /// - For events at the same offset, the plugin gets parameter changes first, then modulations,
-    ///   SysEx, MIDI messages that are not for one note, note-offs, note-ons and chokes (in the
-    ///   order you pushed them), and note expressions and key pressure. The note-off of a note that
-    ///   starts at the same offset comes last.
+    /// - Events of one frame go in the order pushed, but a key struck again is released first, and
+    ///   a note starts with the controllers of its frame: a note-off of a note that was sounding
+    ///   already goes ahead of the note-ons of its key, and a MIDI message that is not for one
+    ///   note, or a SysEx message, goes ahead of the note-ons pushed before it, as far as no
+    ///   note-off, choke or other such message stands between. An expression or key pressure
+    ///   pushed before the note-on it is for follows it.
+    /// - A CLAP plugin gets the parameter changes and modulations of an offset before its events.
+    ///   A VST 3 plugin has parameter changes, mapped MIDI controllers and pedals among them, apart
+    ///   from its events, with no order between the two at one offset, and of two values of one
+    ///   parameter at one offset the last alone.
     /// - If [`push_param`](Self::push_param) and a MIDI message change the same VST 3 parameter at
     ///   the same offset, `push_param` wins.
     /// - A choked note is forgotten: [`reset`](Self::reset) sends no note-off for it.
@@ -589,7 +595,11 @@ impl<F: Float> Processor<F> {
             // Relaxed: one number that stands for itself.
             Ok(status.unwrap_or_else(|| status_of_tail(tail.load(Ordering::Relaxed))))
         });
-        self.input.end(result.is_ok());
+        let is_given = !matches!(
+            &result,
+            Err(error) if matches!(error.kind(), ErrorKind::InvalidInput | ErrorKind::WrongThread)
+        );
+        self.input.end(result.is_ok(), is_given);
         drop(running);
         match result {
             Ok(_) => self.say_taken(asked),
@@ -677,6 +687,18 @@ impl<F: Float> Processor<F> {
         drop(running);
         self.say_taken(asked);
         Ok(())
+    }
+
+    /// For a plugin slot, which keeps the events of a block the plugin is not given.
+    #[doc(hidden)]
+    pub fn keep_events(&mut self) {
+        self.input.keep_events();
+    }
+
+    /// For a plugin slot: counts events that it kept and will not push again.
+    #[doc(hidden)]
+    pub fn count_lost_events(&mut self, events: Losses) {
+        self.input.drop_events(events);
     }
 
     /// Ends every note that is sounding, without clearing the sound the plugin still has: the next
