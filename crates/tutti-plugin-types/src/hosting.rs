@@ -16,24 +16,40 @@
 
 use std::any::Any;
 use std::fmt;
+use std::marker::PhantomData;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use futures_channel::oneshot;
 
-use crate::reply::AnswerSource;
+use crate::reply::{self, AnswerSource};
 use crate::{Error, ErrorKind, Failed, Reply};
 
 /// The error of a [`Reply`] whose answer can no longer come.
 pub trait NoAnswer {
     /// That error.
     fn no_answer() -> Self;
+
+    /// The error of a wait that was refused because the thread [never blocks](never_block). It is [`no_answer`](Self::no_answer) unless said otherwise.
+    fn would_block() -> Self
+    where
+        Self: Sized,
+    {
+        Self::no_answer()
+    }
 }
 
 impl NoAnswer for Error {
     fn no_answer() -> Error {
         Error::new(ErrorKind::Gone, "reply: no answer will come")
+    }
+
+    fn would_block() -> Error {
+        Error::new(
+            ErrorKind::WrongThread,
+            "reply: this thread runs a plugin server of the app's, so it never blocks",
+        )
     }
 }
 
@@ -41,6 +57,10 @@ impl NoAnswer for Error {
 impl<T> NoAnswer for Failed<Option<T>> {
     fn no_answer() -> Failed<Option<T>> {
         Failed::new(None, Error::no_answer())
+    }
+
+    fn would_block() -> Failed<Option<T>> {
+        Failed::new(None, Error::would_block())
     }
 }
 
@@ -79,7 +99,9 @@ pub fn channel<T, E>() -> (ReplySender<T, E>, Reply<T, E>)
 where
     E: NoAnswer,
 {
-    channel_or(E::no_answer)
+    let (sender, mut reply) = channel_or(E::no_answer);
+    reply.set_would_block_error(E::would_block);
+    (sender, reply)
 }
 
 /// Returns a reply as [`channel`] does, which fails with `gone` when no answer will come: for an
@@ -131,7 +153,9 @@ pub fn from_poll<T, E>(
 where
     E: NoAnswer,
 {
-    Reply::with_source(AnswerSource::PollFn(Box::new(poll)), E::no_answer)
+    let mut reply = Reply::with_source(AnswerSource::PollFn(Box::new(poll)), E::no_answer);
+    reply.set_would_block_error(E::would_block);
+    reply
 }
 
 /// Returns a reply as [`from_poll`] does, for an answer that comes on the thread that calls this
@@ -166,6 +190,62 @@ pub fn on_this_thread<T>(
         },
     );
     reply
+}
+
+/// Returns `reply` failing with `error` where a wait on it is refused (see [`never_block`]): for
+/// a reply of [`channel_or`], whose error is not [`NoAnswer`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::hosting;
+///
+/// let _never = hosting::never_block();
+/// let (_sender, reply) = hosting::channel_or::<u32, String>(|| "gone".to_owned());
+/// let reply = hosting::with_would_block(reply, || "not here".to_owned());
+/// assert_eq!(reply.wait(), Err("not here".to_owned()));
+/// ```
+pub fn with_would_block<T, E>(mut reply: Reply<T, E>, error: fn() -> E) -> Reply<T, E> {
+    reply.set_would_block_error(error);
+    reply
+}
+
+/// While this lives, no wait of a [`Reply`] on the thread that made it blocks: see
+/// [Threads that never block](Reply#threads-that-never-block).
+///
+/// Made by [`never_block`].
+#[derive(Debug)]
+#[must_use = "the thread may block again once this is dropped"]
+pub struct NeverBlock(PhantomData<*const ()>);
+
+impl Drop for NeverBlock {
+    fn drop(&mut self) {
+        reply::allow_blocking_again();
+    }
+}
+
+/// Keeps the calling thread from blocking in a wait, until the [`NeverBlock`] is dropped. For a
+/// thread that answers come from.
+///
+/// # Examples
+///
+/// ```
+/// use std::time::Duration;
+/// use tutti_plugin_types::{ErrorKind, Reply, WaitTimeoutError, hosting};
+///
+/// let (reply_sender, mut reply): (_, Reply<u32>) = hosting::channel();
+/// let _never = hosting::never_block();
+/// let Err(WaitTimeoutError::Failed(error)) = reply.wait_timeout(Duration::from_secs(60)) else {
+///     panic!("it waited");
+/// };
+/// assert_eq!(error.kind(), ErrorKind::WrongThread);
+/// reply_sender.send(Ok(440));
+/// assert_eq!(reply.wait()?, 440);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn never_block() -> NeverBlock {
+    reply::forbid_blocking();
+    NeverBlock(PhantomData)
 }
 
 /// Returns `reply` keeping `owner` alive as long as itself, beside what it keeps already: the
