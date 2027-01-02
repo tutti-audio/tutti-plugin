@@ -11,10 +11,22 @@ use tutti_plugin_wire::PROTOCOL;
 use crate::fault::example;
 use crate::support::*;
 
+/// The fake server under `name`, which is what it goes by. On Unix a link: a copy is open for
+/// writing in the children that other trials start at that moment, until they run their own
+/// programs, and no one can run it until then.
+fn fake(plugin_files: &PluginFiles, name: &str) -> std::path::PathBuf {
+    let path = plugin_files.path(&format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let program = example("plugin-server-fake");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(program, &path).expect("a link");
+    #[cfg(not(unix))]
+    std::fs::copy(program, &path).expect("a copy");
+    path
+}
+
 /// The fake server run under `name`, which says what it does.
 fn spawn(plugin_files: &PluginFiles, name: &str, limit: Duration) -> (ErrorKind, String) {
-    let path = plugin_files.path(&format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(example("plugin-server-fake"), &path).unwrap();
+    let path = fake(plugin_files, name);
     let error = Server::spawn(path, Timeouts::new().with_spawn(limit))
         .wait()
         .expect_err("not a server");
@@ -79,8 +91,7 @@ fn until(what: &str, mut ready: impl FnMut() -> bool) {
 #[test]
 fn a_server_is_started_without_waiting_and_ends_with_a_reply_dropped_unread() {
     let plugin_files = PluginFiles::new();
-    let path = plugin_files.path(&format!("fake-silent{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(example("plugin-server-fake"), &path).unwrap();
+    let path = fake(&plugin_files, "fake-silent");
     let lock = path.with_extension("lock");
     // Without the limit on a start, so that only the drop can end the server.
     let mut reply = Server::spawn(&path, Timeouts::new().without_spawn());

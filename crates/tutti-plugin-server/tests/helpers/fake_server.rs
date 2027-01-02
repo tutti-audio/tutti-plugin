@@ -1,5 +1,5 @@
 //! A server that is not one, to test what the client makes of it. What it does is the name it is run under (a test
-//! copies it): `fake-other-version`, `fake-other-protocol`, `fake-silent`, `fake-exits` or `fake-deaf`.
+//! links it): `fake-other-version`, `fake-other-protocol`, `fake-silent`, `fake-exits` or `fake-deaf`.
 
 use std::process::ExitCode;
 
@@ -11,8 +11,9 @@ fn main() -> ExitCode {
     std::io::stdin().read_line(&mut line).expect("the handles");
     let handles: Handles = line.trim().parse().expect("handles");
     let (mut sender, _receiver) = open(handles, MAX_MESSAGE).expect("the channel");
-    let name = std::env::current_exe()
-        .expect("a path")
+    // The path it was started by, which for a link is not that of its own file.
+    let program = std::path::PathBuf::from(std::env::args_os().next().expect("a program"));
+    let name = program
         .file_stem()
         .expect("a name")
         .to_string_lossy()
@@ -26,9 +27,7 @@ fn main() -> ExitCode {
         "fake-other-protocol" => hello.protocol += 1,
         // Holds a lock for as long as it runs, for a test to see that it has ended.
         "fake-silent" => {
-            let lock = std::env::current_exe()
-                .expect("a path")
-                .with_extension("lock");
+            let lock = program.with_extension("lock");
             let lock = std::fs::File::create(lock).expect("the lock file");
             lock.lock().expect("locked");
             park()
