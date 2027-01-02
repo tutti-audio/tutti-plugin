@@ -30,7 +30,8 @@
 //! The first restart is done at once. One asked less than a second after a restart that the plugin asked for is kept,
 //! and done once when the second is over, however often it was asked. The slot has no timer: the first block that ends
 //! then wakes [`poll_next_event`](PluginSlot::poll_next_event), and the slot's next call does the restart. With no
-//! audio running, your next call does it.
+//! audio running, your next call does it. Before an export,
+//! [`start_kept_restart`](PluginSlot::start_kept_restart) has a kept one done first.
 //!
 //! # ARA
 //!

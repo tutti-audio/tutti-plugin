@@ -20,6 +20,8 @@ pub(crate) struct EventQueue {
     answered: usize,
     ended: usize,
     param_clears: usize,
+    /// How many events were ever pushed, which says whether a call said anything.
+    pushed: u64,
 }
 
 fn is_marker(notice: &Notice) -> bool {
@@ -47,7 +49,12 @@ fn is_replaced(old: &SlotEvent, new: &SlotEvent) -> bool {
 }
 
 impl EventQueue {
+    pub(crate) fn pushed(&self) -> u64 {
+        self.pushed
+    }
+
     pub(crate) fn push_back(&mut self, event: SlotEvent) {
+        self.pushed += 1;
         match event {
             SlotEvent::Notice(notice) => self.push_notice(notice),
             SlotEvent::Answered { .. } if self.answered == MOST => self.lose(Losses::lost(1)),

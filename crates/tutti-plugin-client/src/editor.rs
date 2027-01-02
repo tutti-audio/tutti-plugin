@@ -277,8 +277,8 @@ impl<'a> Editor<'a> {
     /// [`Notice::Edit`](crate::Notice::Edit) with [`EditKind::End`](crate::EditKind::End) for it.
     /// One that was open before the editor opened is left. Formats do not say where a gesture comes
     /// from, so one that a hardware controller or the plugin's own thread began while the window
-    /// was open ends too, though its knob may still be held; values the plugin gives in it
-    /// afterwards are told still.
+    /// was open ends too, though its knob may still be held. Values the plugin gives in it
+    /// afterwards are still told as edits, until it ends the gesture or begins another.
     ///
     /// # Errors
     ///

@@ -509,8 +509,9 @@ impl<'a> Editor<'a> {
     /// comes later, is not told again. Formats do not say whether a gesture is from the window or
     /// from elsewhere, such as a hardware controller: only one that was open before the editor
     /// opened is left. So a gesture that a hardware controller or the plugin's own thread began
-    /// while the window was open ends with the editor, though its knob may still be held; values
-    /// the plugin gives in it afterwards are told still. The same goes for an editor that a take of the notices ends because the
+    /// while the window was open ends with the editor, though its knob may still be held. Values
+    /// the plugin gives in it afterwards are still told as edits, until it ends the gesture or
+    /// begins another. The same goes for an editor that a take of the notices ends because the
     /// plugin says its window is destroyed.
     pub fn close(&mut self) {
         let was_open = self.is_open();
