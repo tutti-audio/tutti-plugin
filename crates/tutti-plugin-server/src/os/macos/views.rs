@@ -87,6 +87,8 @@ pub(crate) fn keep(
     connection: &Progress,
     _: tutti_plugin_host::MainThreadMarker,
 ) -> Result<u64, Error> {
+    // Before the view is looked at: a program with no application has no window for it to be in.
+    require_application()?;
     let invalid = |why: &str| Error::new(ErrorKind::InvalidInput, format!("open: {why}"));
     let RawWindowHandle::AppKit(handle) = window.as_raw() else {
         return Err(invalid("the window has no AppKit view"));
@@ -195,7 +197,6 @@ impl Views {
 
     /// Puts a container into `view`, at its top left, for an editor to go into.
     pub(crate) fn create_inside(&mut self, view: KeptView) -> Result<ContainerView, Error> {
-        require_application()?;
         let parent = view.0;
         // It may have left its window since it was kept.
         if parent.window().is_none() {

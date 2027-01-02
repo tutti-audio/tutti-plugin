@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use libtest_mimic::Trial;
 use objc2::rc::{Retained, Weak, autoreleasepool};
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{ClassType as _, DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSAutoresizingMaskOptions,
@@ -586,6 +586,21 @@ define_class!(
     }
 );
 
+/// Closes `window` with `action`, `close` or `performClose:`, while the application runs, as an
+/// app's windows are closed.
+fn close_while_running(app: &NSApplication, delegate: &Counting, window: &NSWindow, action: Sel) {
+    // SAFETY: an action of the window's, which takes no argument or a sender that may be nil.
+    let () = unsafe {
+        msg_send![
+            window,
+            performSelector: action,
+            withObject: None::<&AnyObject>,
+            afterDelay: 0.1f64
+        ]
+    };
+    run_app(app, delegate);
+}
+
 /// Runs the application itself for a moment, which is where AppKit counts its windows.
 fn run_app(app: &NSApplication, delegate: &Counting) {
     // SAFETY: a method of the delegate's, with no argument.
@@ -614,29 +629,29 @@ fn a_window_is_not_counted_as_the_apps_last_one() {
     let (control, _) = window(false);
     control.orderFrontRegardless();
     run_app(&app, &delegate);
-    control.close();
-    run_app(&app, &delegate);
+    close_while_running(&app, &delegate, &control, sel!(close));
     let by_the_control = asked();
     assert!(by_the_control > 0, "nothing was asked: this proves nothing");
     // The panel as the only window of the app's.
     autoreleasepool(|_| drop(open_window(&mut loaded)));
     run_app(&app, &delegate);
-    close(&mut loaded);
+    // Closed by the server, which takes the request as the application runs.
+    let mut closing = loaded.plugin.editor().expect("an editor").close();
     run_app(&app, &delegate);
+    drive(&mut closing).expect("closes");
+    assert!(panels().is_empty());
     assert_eq!(asked(), by_the_control, "the panel was counted");
     // And closed by the user.
     let panel = open_window(&mut loaded);
     run_app(&app, &delegate);
-    panel.performClose(None);
-    run_app(&app, &delegate);
+    close_while_running(&app, &delegate, &panel, sel!(performClose:));
     assert_eq!(asked(), by_the_control, "the panel was counted");
     turn_until_no_window();
     // And closed by the app, as the control was.
     let panel = open_window(&mut loaded);
     run_app(&app, &delegate);
     assert!(panel.isVisible(), "nothing to close: this proves nothing");
-    panel.close();
-    run_app(&app, &delegate);
+    close_while_running(&app, &delegate, &panel, sel!(close));
     assert_eq!(asked(), by_the_control, "the panel was counted");
     turn_until_no_window();
     app.setDelegate(None);
@@ -821,8 +836,9 @@ pub(super) fn open_without_an_application() -> ! {
         let server = server();
         let mut loaded = load(&server.connector());
         assert!(!is_there(), "the load made the application");
-        let (_window, view) = window(false);
-        assert!(!is_there(), "a window made the application");
+        // In no window: a window would make the application.
+        let (view, _) = view(false);
+        assert!(!is_there(), "a view made the application");
         let mut editor = loaded.plugin.editor().expect("an editor");
         for (which, answer) in [
             ("open_window", drive(&mut editor.open_window(TITLE))),

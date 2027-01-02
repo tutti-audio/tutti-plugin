@@ -434,14 +434,8 @@ define_class!(
     // SAFETY: the protocol of `NSObject`, which the superclass gives.
     unsafe impl NSObjectProtocol for Delegate {}
 
-    // SAFETY: the methods have the protocol's signatures.
-    unsafe impl NSWindowDelegate for Delegate {
-        #[unsafe(method(windowShouldClose:))]
-        fn should_close(&self, _: &NSWindow) -> bool {
-            self.ivars().tell(Event::Close);
-            false
-        }
-
+    // Not of a protocol: objc2 looks in a protocol's `impl` for the protocol's methods alone.
+    impl Delegate {
         /// Any window of the app's has given up the keyboard, which is how a panel knows where
         /// it was before it came to it.
         #[cfg(feature = "in-app")]
@@ -457,6 +451,15 @@ define_class!(
             let before = had.take();
             *had.borrow_mut() =
                 floating::had_keyboard(before, Weak::from_retained(&window), is_own);
+        }
+    }
+
+    // SAFETY: the methods have the protocol's signatures.
+    unsafe impl NSWindowDelegate for Delegate {
+        #[unsafe(method(windowShouldClose:))]
+        fn should_close(&self, _: &NSWindow) -> bool {
+            self.ivars().tell(Event::Close);
+            false
         }
 
         /// The app may close a window of its process without asking it first.
