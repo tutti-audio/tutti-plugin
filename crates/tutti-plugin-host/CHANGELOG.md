@@ -2,19 +2,20 @@
 
 ## Unreleased
 
-- `tutti-plugin-client`, on macOS: the window of `Editor::open_window` stays above the app's
-  windows while the app is in front, and is hidden while another app is. Before, it was an ordinary
-  window. An app with no Dock icon sees no change.
 - An Audio Unit no longer gives a `Notice::Edit` that only repeats what you gave it: the echo of a
-  value pushed to a block, which could undo a value set after it, and the values a state or a
-  preset loaded, also one the unit took by itself. After those, `Notice::ParamsChanged` says to
-  read the values again, also where the unit says nothing of a load of yours.
+  value pushed to a block, which could undo a value set after it, and a late repeat of a value a
+  state or a preset of yours loaded. Reports the unit makes before the load returns, also of
+  loaded values, come as edits; repeats after it do not. After a load, `Notice::ParamsChanged`
+  says to read the values again, also where the unit says nothing of it.
 - `Plugin::load_in` with `AudioUnitProcess::Separate` loads an Audio Unit in a process other than
   yours, or fails with `ErrorKind::LoadedInProcess`. `Plugin::load` asks for the same process as
   before.
 - An Audio Unit in a process other than yours, also one the system put there, is activated with a
   largest block of 512 frames at least. It, and a unit of version 3 in your process, refuse a state
   or preset that names another unit.
+- `tutti-plugin-client`, on macOS: the window of `Editor::open_window` stays above the app's
+  windows while the app is in front, and is hidden while another app is. Before, it was an ordinary
+  window. An app with no Dock icon sees no change.
 - A block of an Audio Unit scales a value by the range the unit has now. A range that moved, as
   a filter's highest cutoff does with the sample rate, was scaled by the old one for a value
   pushed to a block or set outside one.
