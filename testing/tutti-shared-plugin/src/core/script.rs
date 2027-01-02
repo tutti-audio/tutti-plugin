@@ -1,8 +1,8 @@
 //! The script word: the configuration a state carries.
 //!
 //! One `u32` in the state, bits `0..=3` the render [`Mode`] (0 Tag, 1 Delay, 2 Level, 3 Notes, 4 Silent, 5 Halve, 6 Emit, 7 MidiNotes, 8 Hang, 9 Echo), bits
-//! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap), bit 6 refuses `activate`, bits `7..=11` change
-//! what the plugin declares of itself and bits `12..=28` what it takes and answers (see [`Script`]); bits `29..=30` are CLAP notes (see [`Script`]) and bit 31 is VST 3's second note input (see [`Script`]). A word with an unknown mode or tail is
+//! `4..=5` the [`Tail`] (0 default, 1 infinite, 2 past the cap, 3 none with a release), bit 6 refuses `activate`, bits `7..=11` change
+//! what the plugin declares of itself and bits `12..=28` what it takes and answers (see [`Script`]); bits `29..=30` are CLAP notes (see [`Script`]) and bit 31 is VST 3's second note input (see [`Script`]). A word with an unknown mode is
 //! refused, so a test that scripts the plugin with a word this version does not know fails instead of running
 //! unconfigured.
 
@@ -49,11 +49,15 @@ pub(crate) enum Tail {
     Infinite,
     /// A finite 61 s at 48 kHz.
     PastCap,
+    /// A reported tail of 0, and a release all the same: [`Mode::Notes`] fades out over
+    /// [`Tail::RELEASE_FRAMES`] after the last key goes up, as instruments do.
+    Release,
 }
 
 impl Tail {
     pub(crate) const DEFAULT_FRAMES: u32 = 8191;
     pub(crate) const PAST_CAP_FRAMES: u32 = 61 * 48_000;
+    pub(crate) const RELEASE_FRAMES: u32 = 1024;
 }
 
 /// The decoded script word.
@@ -176,7 +180,7 @@ impl Script {
             0 => Tail::Default,
             1 => Tail::Infinite,
             2 => Tail::PastCap,
-            _ => return None,
+            _ => Tail::Release,
         };
         let bit = |n: u32| word & (1 << n) != 0;
         Some(Script {
@@ -265,6 +269,7 @@ impl Script {
             Tail::Default => Tail::DEFAULT_FRAMES,
             Tail::Infinite => i32::MAX as u32,
             Tail::PastCap => Tail::PAST_CAP_FRAMES,
+            Tail::Release => 0,
         }
     }
 }

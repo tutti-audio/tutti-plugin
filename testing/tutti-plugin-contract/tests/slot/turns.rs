@@ -5,8 +5,11 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 
+use tutti_events::Timed;
+use tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_slot::SlotBlock;
-use tutti_plugin_types::ErrorKind;
+use tutti_plugin_types::{ErrorKind, Event};
+use tutti_units::{Samples, Tail, Velocity};
 
 use super::*;
 
@@ -823,6 +826,82 @@ pub(crate) fn a_new_processor_goes_on_without_a_fade<P: Instance>(
     let (away, first) = sound(&mut after, layout);
     assert_eq!(away, None);
     assert!(first[0].abs() < steady[0].abs() / 2.0, "{first:?}");
+}
+
+/// One block with what `push` gives it first.
+fn block_with<P: Instance>(
+    processor: &mut SlotProcessor<P, f32>,
+    layout: &Layout,
+    push: impl FnOnce(&mut SlotBlock<'_, P, f32>) + Send,
+) -> Vec<f32> {
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            let mut playing = processor.try_begin().expect("a plugin");
+            push(&mut playing);
+            run_block(playing, layout)
+        });
+        audio.join().expect("a block")
+    })
+}
+
+/// `end_notes` releases what sounds, also a note an older processor started, and cuts nothing:
+/// the release runs on, here in an instrument that reports no tail at all.
+pub(crate) fn end_notes_releases_without_a_cut<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    install(&mut slot, load());
+    let instrument = State::new(transcript::encode(&Saved {
+        word: spec::script::NOTES | spec::script::RELEASE_TAIL,
+        values: [0.5, 0.0, 0.0, 0.0, 0.0, 0.5],
+        ..Saved::default()
+    }));
+    let call = slot
+        .restore(&SavedSlot {
+            state: Some(instrument),
+            ..SavedSlot::default()
+        })
+        .expect("asked");
+    slot.wait(call).expect("restored");
+    go_on(&mut slot);
+    // The tail is read as the plugin is activated.
+    let call = slot.configure(setup.clone()).expect("asked");
+    slot.wait(call).expect("configured");
+    go_on(&mut slot);
+    let mut old = slot.processor();
+    block_with(&mut old, layout, |block| {
+        block
+            .push_event(Timed::new(
+                Samples::ZERO,
+                Event::NoteOn {
+                    port: 0,
+                    channel: 0,
+                    key: NoteNumber::new(60).expect("a key"),
+                    velocity: Velocity::new(1.0).expect("a velocity"),
+                    id: None,
+                },
+            ))
+            .expect("room for a note");
+    });
+    assert_eq!(plays_at(&mut old, layout), 60.0);
+
+    let mut new = slot.processor();
+    let released = block_with(&mut new, layout, |block| {
+        assert_eq!(block.tail(), Tail::None);
+        assert_eq!(block.max_block(), setup.max_block);
+        block.end_notes();
+    });
+    assert!(released[0] > 59.0, "cut: {released:?}");
+    assert!(
+        released[FRAMES - 1] < released[0] && released[FRAMES - 1] > 0.0,
+        "{released:?}"
+    );
+    for _ in 0..(spec::RELEASE_FRAMES as usize / FRAMES) {
+        sound(&mut new, layout);
+    }
+    assert_eq!(plays_at(&mut new, layout), 0.0);
 }
 
 /// A block the plugin cannot play costs that block alone, and the knob it took goes with the next.

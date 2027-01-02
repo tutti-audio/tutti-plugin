@@ -97,8 +97,8 @@ fn the_script_refuses_64_bit_samples() {
 fn a_malformed_state_changes_nothing() {
     let pair = Pair::new();
     assert_eq!(pair.set_component_state(&blob(0x01, [0.25; 6])), kResultOk);
-    // Mode 10 and tail 3 are each unknown.
-    for word in [0x0A, 0x30, u32::MAX] {
+    // Modes 10 and 15 are unknown.
+    for word in [0x0A, u32::MAX] {
         assert_eq!(
             pair.set_component_state(&blob(word, [0.75; 6])),
             kResultFalse,

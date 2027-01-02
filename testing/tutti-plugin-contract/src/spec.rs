@@ -405,6 +405,10 @@ pub mod script {
     pub const INFINITE_TAIL: u32 = 1 << 4;
     /// The tail is finite and 61 seconds at 48 kHz.
     pub const PAST_CAP_TAIL: u32 = 2 << 4;
+    /// An instrument that reports a tail of 0 and still has a release: in the render mode
+    /// [`NOTES`], the output fades to silence over [`RELEASE_FRAMES`](super::RELEASE_FRAMES) after
+    /// the last key goes up.
+    pub const RELEASE_TAIL: u32 = 3 << 4;
     /// `activate` (CLAP) and `setActive(true)` (VST 3) are refused.
     pub const REFUSE_ACTIVATE: u32 = 1 << 6;
     /// The plugin does not take 64-bit samples.
@@ -826,6 +830,8 @@ pub const VST3_MAPPING: [(u16, u16, u16, u32); 9] = [
 
 /// The latency the render mode `Delay` reports, in frames.
 pub const LATENCY: u32 = 137;
+/// The frames of the release of [`script::RELEASE_TAIL`].
+pub const RELEASE_FRAMES: u32 = 1024;
 /// The tail the plugin reports unless the script says otherwise, in frames.
 pub const DEFAULT_TAIL: usize = 8191;
 /// The finite tail of [`script::PAST_CAP_TAIL`], in frames: 61 seconds at 48 kHz.
