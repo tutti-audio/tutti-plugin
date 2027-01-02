@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn a_report_of_the_last_push_is_no_edit_even_if_the_reading_lags() {
+    fn a_report_of_the_last_push_is_no_edit_whatever_the_parameter_reads() {
         let pushed = PushedValues::default();
         let mut given = GivenValue::default();
         pushed.record(0.125);
