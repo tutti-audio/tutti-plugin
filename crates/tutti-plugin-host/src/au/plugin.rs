@@ -37,7 +37,7 @@ pub(crate) struct AuPlugin<S: Activity = Inactive> {
 #[derive(Debug)]
 pub(crate) struct About {
     pub(crate) editor: AuEditorSlot,
-    /// Whether the unit has a view, asked at the load: one whose process ended says it has none.
+    /// Whether the unit had a view when it was last asked.
     pub(crate) has_editor: bool,
     pub(crate) name: String,
     pub(crate) vendor: Option<String>,
