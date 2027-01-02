@@ -3,7 +3,9 @@
 //!
 //! `plugin-server-mac-app <what> <server> <format> <file>`, `<what>` being `command-line` (a program
 //! with no `NSApplication`) or `gui` (an ordinary app, with a Dock icon). It ends with a failure when
-//! a window is not where it should be for the app that is in front, and says what it saw.
+//! a window is not where it should be, and says what it saw; the last line of a run that passed is
+//! `passed`. As `gui` it is to be started from an app bundle through `open`, which is what lets it
+//! come to the front and brings it back there.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -15,15 +17,14 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
+    use std::process::{self, Command};
+    use std::thread;
     use std::time::{Duration, Instant};
 
     use core_foundation_sys::runloop::{CFRunLoopRunInMode, kCFRunLoopDefaultMode};
     use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::AnyObject;
-    use objc2_app_kit::{
-        NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEventMask,
-        NSRunningApplication, NSWorkspace,
-    };
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSEventMask, NSWorkspace};
     use objc2_foundation::{
         MainThreadMarker, NSArray, NSDate, NSDefaultRunLoopMode, NSDictionary, NSNumber, NSString,
     };
@@ -34,6 +35,8 @@ mod mac {
     const LIMIT: Duration = Duration::from_secs(60);
     /// How long a window has to move, and an app to come to the front.
     const MOVES: Duration = Duration::from_secs(10);
+    /// A hang guard for the program as an app, which the test that started it cannot kill.
+    const LONGEST: Duration = Duration::from_secs(90);
 
     const NORMAL: i64 = 0;
     const FLOATING: i64 = 3;
@@ -44,6 +47,8 @@ mod mac {
         fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut NSArray<NSDictionary>;
     }
 
+    /// The options of the list: every window, or those on the screen.
+    const ALL: u32 = 0;
     const ON_SCREEN_ONLY: u32 = 1;
 
     /// Runs the thread's run loop and takes the application's events, if it has one.
@@ -83,13 +88,12 @@ mod mac {
         (read == size).then_some(info.pbi_ppid)
     }
 
-    /// The levels of the windows of width `width` that are on the screen and belong to a process
-    /// this one started.
-    fn on_screen(width: i64) -> Vec<i64> {
+    /// The levels of the windows of width `width` that belong to a process this one started: those
+    /// on the screen, or with [`ALL`] every one there is.
+    fn levels(option: u32, width: i64) -> Vec<i64> {
         autoreleasepool(|_| {
             // SAFETY: no window is named, and the array is this caller's to release.
-            let windows =
-                unsafe { Retained::from_raw(CGWindowListCopyWindowInfo(ON_SCREEN_ONLY, 0)) };
+            let windows = unsafe { Retained::from_raw(CGWindowListCopyWindowInfo(option, 0)) };
             let windows = windows.expect("the window server answers");
             let mut levels = Vec::new();
             for index in 0..windows.count() {
@@ -136,17 +140,41 @@ mod mac {
         }
     }
 
-    /// Waits until `windows` editors are where they are to be for who is in front now.
-    fn expect(app: &NSApplication, what: &str, width: i64, windows: usize) {
-        let mut seen = (false, Vec::new());
+    /// Waits until the app is in front or not as `in_front` says, `shown` editors are on the
+    /// screen, all floating, and at least `made` editor windows exist, on the screen or not: a
+    /// hidden one is told from one that was never made.
+    fn expect(
+        app: &NSApplication,
+        what: &str,
+        width: i64,
+        in_front: bool,
+        shown: usize,
+        made: usize,
+    ) {
+        let mut seen = (false, Vec::new(), 0);
         let is_so = until(Some(app), || {
-            seen = (is_in_front(), on_screen(width));
-            let expected = if seen.0 { windows } else { 0 };
-            seen.1.len() == expected && seen.1.iter().all(|&level| level == FLOATING)
+            seen = (
+                is_in_front(),
+                levels(ON_SCREEN_ONLY, width),
+                levels(ALL, width).len(),
+            );
+            seen.0 == in_front
+                && seen.1.len() == shown
+                && seen.1.iter().all(|&level| level == FLOATING)
+                && seen.2 >= made
         });
-        let (in_front, levels) = seen;
-        println!("{what}: the app in front: {in_front}, windows on the screen at {levels:?}");
-        assert!(is_so, "{what}: in front: {in_front}, levels {levels:?}");
+        let said = format!(
+            "{what}: the app in front: {}, on the screen at {:?}, {} windows in all",
+            seen.0, seen.1, seen.2
+        );
+        println!("{said}");
+        assert!(is_so, "{said}");
+    }
+
+    /// Runs `open`, by which the system brings an app to the front.
+    fn open(args: &[&str]) {
+        let status = Command::new("/usr/bin/open").args(args).status();
+        assert!(status.is_ok_and(|status| status.success()), "open {args:?}");
     }
 
     /// A server with the shared plugin, whose editor is open; the editor's width.
@@ -184,6 +212,7 @@ mod mac {
             "gui" => gui(server, &id, file),
             other => panic!("no such app: {other}"),
         }
+        println!("passed");
     }
 
     /// A program no user can bring to the front has its window shown as any window.
@@ -191,7 +220,7 @@ mod mac {
         let (_server, _plugin, width) = opened(server, id, file);
         let mut levels = Vec::new();
         let is_shown = until(None, || {
-            levels = on_screen(width);
+            levels = self::levels(ON_SCREEN_ONLY, width);
             levels == [NORMAL]
         });
         println!("command-line: windows on the screen at {levels:?}");
@@ -199,6 +228,15 @@ mod mac {
     }
 
     fn gui(server: &str, id: &PluginId, file: &str) {
+        thread::spawn(|| {
+            thread::sleep(LONGEST);
+            eprintln!("hang guard: the app takes too long");
+            process::exit(2);
+        });
+        let executable = std::env::current_exe().expect("its own path");
+        // `<bundle>/Contents/MacOS/<executable>`.
+        let bundle = executable.ancestors().nth(3).expect("in a bundle");
+        let bundle = bundle.to_str().expect("a path of text");
         let mtm = MainThreadMarker::new().expect("the main thread");
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
@@ -206,34 +244,30 @@ mod mac {
         // The system has registered the app after a few turns.
         let end = Instant::now() + Duration::from_secs(1);
         until(Some(&app), || Instant::now() >= end);
-
-        // As the system has it: held back while the app is behind.
-        let (_server, mut plugin, width) = opened(server, id, file);
-        expect(&app, "opened", width, 1);
-
-        // Whether an app is let to the front is the system's to say, on a machine with no user.
         #[allow(deprecated)]
         app.activateIgnoringOtherApps(true);
-        until(Some(&app), is_in_front);
-        expect(&app, "activated", width, 1);
+        assert!(
+            until(Some(&app), is_in_front),
+            "the system did not give the app the front: nothing here can be checked"
+        );
+
+        let (_server, mut plugin, width) = opened(server, id, file);
+        expect(&app, "opened", width, true, 1, 1);
 
         // Another server's window is in front of this one's process, which keeps the first shown.
-        let (_second_server, second, _) = opened(server, id, file);
-        expect(&app, "a second server", width, 2);
+        let (second_server, second, _) = opened(server, id, file);
+        expect(&app, "a second server", width, true, 2, 2);
         drop(second);
-        expect(&app, "the second closed", width, 1);
+        drop(second_server);
+        open(&[bundle]);
+        expect(&app, "the second closed", width, true, 1, 1);
 
-        let finder = NSRunningApplication::runningApplicationsWithBundleIdentifier(
-            &NSString::from_str("com.apple.finder"),
-        );
-        if finder.count() > 0 {
-            finder
-                .objectAtIndex(0)
-                .activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
-            until(Some(&app), || !is_in_front());
-            expect(&app, "another app", width, 1);
-            let mut editor = plugin.editor().expect("an editor");
-            assert!(editor.is_open(), "hidden is not closed");
-        }
+        open(&["-a", "Finder"]);
+        expect(&app, "another app", width, false, 0, 1);
+        let mut editor = plugin.editor().expect("an editor");
+        assert!(editor.is_open(), "hidden is not closed");
+
+        open(&[bundle]);
+        expect(&app, "back", width, true, 1, 1);
     }
 }
