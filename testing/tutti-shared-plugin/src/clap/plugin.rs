@@ -192,9 +192,13 @@ unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, min: u32, m
 
 unsafe extern "C" fn deactivate(plugin: *const clap_plugin) {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    unsafe { Instance::of(plugin) }
-        .core
-        .note(Kind::Deactivate, 0, 0.0);
+    let instance = unsafe { Instance::of(plugin) };
+    instance.core.note(Kind::Deactivate, 0, 0.0);
+    // The information changes as it is deactivated, for a script that calls its host.
+    if instance.core.script().call_host && instance.core.trigger() == trigger::INFO {
+        // SAFETY: the host passed at creation is live, and this is its main thread.
+        unsafe { notices::tell(instance.host, trigger::INFO) };
+    }
 }
 
 unsafe extern "C" fn start_processing(plugin: *const clap_plugin) -> bool {
@@ -227,6 +231,8 @@ unsafe extern "C" fn on_main_thread(plugin: *const clap_plugin) {
     unsafe {
         match instance.core.trigger() {
             trigger::CALLBACK => notices::tell(instance.host, trigger::DIRTY),
+            // Again, with no value loading: for a script whose blocks ask for this callback.
+            trigger::INFO => notices::tell(instance.host, trigger::INFO),
             trigger::CALLBACK_AGAIN => notices::tell(instance.host, trigger::CALLBACK),
             _ => {}
         }

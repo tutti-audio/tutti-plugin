@@ -29,7 +29,10 @@ fn is_level(heard: f32, value: f64) -> bool {
 }
 
 /// The first channel of the main output of what `run` makes of the buffers of one block.
-fn output(layout: &Layout, run: impl FnOnce(Process<'_, '_, '_, f32>, &mut Output)) -> Vec<f32> {
+pub(crate) fn output(
+    layout: &Layout,
+    run: impl FnOnce(Process<'_, '_, '_, f32>, &mut Output),
+) -> Vec<f32> {
     let silence = [0.0_f32; FRAMES * 8];
     let inputs: Vec<_> = layout
         .inputs()
@@ -909,7 +912,7 @@ pub(crate) fn end_notes_releases_without_a_cut<P: Instance>(
     assert_eq!(plays_at(&mut new, layout), 0.0);
 }
 
-fn note(key: u8, is_on: bool) -> Timed<Event<'static>> {
+pub(crate) fn note(key: u8, is_on: bool) -> Timed<Event<'static>> {
     let (port, channel, id) = (0, 0, None);
     let key = NoteNumber::new(key).expect("a key");
     let velocity = Velocity::new(1.0).expect("a velocity");
@@ -1314,7 +1317,7 @@ pub(crate) fn events_that_are_not_taken_are_merged<P: Instance>(
     assert_eq!(count(|e| matches!(e, SlotEvent::ValuesRead)), 1, "{said:?}");
 }
 
-fn sustain(value: u8) -> Timed<Event<'static>> {
+pub(crate) fn sustain(value: u8) -> Timed<Event<'static>> {
     Timed::new(
         Samples::ZERO,
         Event::Midi {

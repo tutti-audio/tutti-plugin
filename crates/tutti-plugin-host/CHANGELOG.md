@@ -17,6 +17,8 @@
 - A block of an Audio Unit scales a value by the range the unit has now. A range that moved, as
   a filter's highest cutoff does with the sample rate, was scaled by the old one for a value
   pushed to a block or set outside one.
+- A plugin server could lose a value set just after an activation, when the activation gave the
+  plugin a value that no block had brought before: the value was counted as older.
 - A Note Off has `Capacity::notes` places of a block beyond `Capacity::events`, also in
   `tutti-plugin-client`: a full block no longer loses one and leaves the note hanging.
 - A block of a VST 3 plugin or an Audio Unit answers `ProcessStatus::Tail` when its tail ends, and

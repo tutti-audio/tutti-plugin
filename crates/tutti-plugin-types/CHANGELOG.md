@@ -4,6 +4,7 @@
 
 - `ErrorKind::LoadedInProcess`: the system loaded an Audio Unit in your process, though a separate
   one was asked for.
+- `TurnTable::draw_after`, for a plugin server's table that takes the place of the host's own.
 - `PushErrorKind::NoPlugin`: no plugin takes what is pushed now, as in a gap of a plugin slot.
 - `Capacity::notes` is also the number of places a block keeps for Note Offs beyond
   `Capacity::events`.
