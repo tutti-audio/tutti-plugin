@@ -201,6 +201,10 @@ impl Instance for (Plugin, Reports) {
         processor.has_pending_values()
     }
 
+    fn end_notes<F: Float>(processor: &mut Processor<F>) {
+        processor.end_notes();
+    }
+
     fn reset<F: Float>(processor: &mut Processor<F>) {
         processor.reset();
     }

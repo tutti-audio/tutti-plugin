@@ -5,13 +5,13 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Instant;
 
-use tutti_buffers::{Float, PlanesMut};
+use tutti_buffers::{Float, MaxBlock, PlanesMut};
 use tutti_events::Timed;
 use tutti_plugin_types::{
     Accepts, ErrorKind, Event, Output, ParamChange, ParamModulation, Process, ProcessError,
     ProcessStatus, PushError,
 };
-use tutti_units::Samples;
+use tutti_units::{Samples, Tail};
 
 use crate::Instance;
 use crate::fade::Joint;
@@ -410,6 +410,32 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         P::accepts::<F>(&playing.processor)
     }
 
+    /// The most frames this block can have. [`configure`](crate::PluginSlot::configure) can
+    /// change it while this processor plays on.
+    #[must_use]
+    pub fn max_block(&self) -> MaxBlock {
+        self.place
+            .as_ref()
+            .and_then(|place| place.playing.as_ref())
+            .expect("a block is begun on a plugin")
+            .max_block
+    }
+
+    /// The plugin's tail, as its last activation or
+    /// [`Notice::TailChanged`](tutti_plugin_types::Notice::TailChanged) had it.
+    #[must_use]
+    pub fn tail(&self) -> Tail {
+        self.slot.tail()
+    }
+
+    /// Ends every note that is sounding at the start of this block, and leaves the sound the
+    /// plugin still has: releases and tails go on. For whoever drives a plugin and no longer knows
+    /// which notes were started on it. A block dropped unplayed leaves the note-offs to the next
+    /// one.
+    pub fn end_notes(&mut self) {
+        P::end_notes::<F>(&mut self.playing().processor);
+    }
+
     /// Pushes an event for the next [`process_deadline`](Self::process_deadline).
     ///
     /// # Errors
@@ -477,6 +503,7 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
             processor,
             steady_time,
             latency,
+            max_block: _,
         } = self
             .place
             .as_mut()

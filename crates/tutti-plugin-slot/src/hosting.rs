@@ -113,6 +113,8 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
     #[doc(hidden)]
     fn reset<F: Float>(processor: &mut Self::Processor<F>);
     #[doc(hidden)]
+    fn end_notes<F: Float>(processor: &mut Self::Processor<F>);
+    #[doc(hidden)]
     fn process<F: Float>(
         processor: &mut Self::Processor<F>,
         block: Process<'_, '_, '_, F>,

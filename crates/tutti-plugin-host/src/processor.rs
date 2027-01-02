@@ -2,6 +2,7 @@ use std::fmt;
 
 use flush_denormals::with_no_denormals;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_plugin_types::turn_table::{Blocks, TurnTable};
@@ -9,7 +10,7 @@ use tutti_plugin_types::{
     Accepts, ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation, Process,
     ProcessStatus, ProcessorCounts,
 };
-use tutti_units::{Losses, Normalized, Samples};
+use tutti_units::{Losses, Normalized, Samples, Tail};
 
 use crate::ara;
 use crate::input::BlockInput;
@@ -26,7 +27,7 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
         block: Process<'_, '_, '_, F>,
         input: &mut BlockInput,
         out: &mut Output,
-    ) -> Result<ProcessStatus, ProcessError>;
+    ) -> Result<Option<ProcessStatus>, ProcessError>;
 
     /// Takes `turn_table` as the table of what the parameters' values come from.
     fn share(&mut self, turn_table: &TurnTable);
@@ -78,6 +79,28 @@ struct CountsAndTurns {
     progress: Arc<ValueProgress>,
     /// The mark it has said it got to.
     told: u64,
+    /// The plugin's tail as the controller last read it: see [`encode_tail`].
+    tail: Arc<AtomicU64>,
+}
+
+/// A tail as one number: its frames, with the two that have no length above them all.
+pub(crate) fn encode_tail(tail: Tail) -> u64 {
+    match tail {
+        Tail::None => 0,
+        Tail::Finite(frames) => u64::try_from(frames.get()).unwrap_or(u64::MAX - 2),
+        Tail::Unbounded => u64::MAX - 1,
+        Tail::Unknown => u64::MAX,
+    }
+}
+
+/// What a block of a plugin whose format says nothing answers: that of CLAP which its tail makes
+/// true.
+fn status_of_tail(tail: u64) -> ProcessStatus {
+    match tail {
+        // No end, or none known: to leave it out could cut what it has to say.
+        t if t >= u64::MAX - 1 => ProcessStatus::Continue,
+        _ => ProcessStatus::Tail,
+    }
 }
 
 /// The audio-thread half of an active plugin.
@@ -135,6 +158,7 @@ impl<F: Float> Processor<F> {
         turn_table: TurnTable,
         blocks: Arc<Blocks>,
         progress: Arc<ValueProgress>,
+        tail: Arc<AtomicU64>,
     ) -> Processor<F> {
         Processor {
             counts_and_turns: Box::new(CountsAndTurns {
@@ -144,6 +168,7 @@ impl<F: Float> Processor<F> {
                 pushed_at: None,
                 progress,
                 told: 0,
+                tail,
             }),
             binding,
             input: Box::new(input),
@@ -543,6 +568,7 @@ impl<F: Float> Processor<F> {
         let binding = &mut *self.binding;
         let input = &mut self.input;
         let reads = &mut self.counts_and_turns.counts.ara_reads_refused;
+        let tail = &self.counts_and_turns.tail;
         let result = in_plugin(reads, move || {
             if block.frames == Samples::ZERO {
                 // No format is given an empty block: CLAP activates for one frame or more, and VST 3's flush is a call
@@ -559,7 +585,9 @@ impl<F: Float> Processor<F> {
             for output in &mut *block.audio_out {
                 output.silence();
             }
-            binding.process(block, input, out)
+            let status = binding.process(block, input, out)?;
+            // Relaxed: one number that stands for itself.
+            Ok(status.unwrap_or_else(|| status_of_tail(tail.load(Ordering::Relaxed))))
         });
         self.input.end(result.is_ok());
         drop(running);
@@ -649,6 +677,16 @@ impl<F: Float> Processor<F> {
         drop(running);
         self.say_taken(asked);
         Ok(())
+    }
+
+    /// Ends every note that is sounding, without clearing the sound the plugin still has: the next
+    /// block starts with a note-off for each. Releases and tails go on.
+    ///
+    /// Use it when nobody knows any more which notes you had started, such as a part of your app
+    /// that takes this processor over. [`reset`](Self::reset) does this and cuts the sound too.
+    /// Events you already pushed for the next block are kept.
+    pub fn end_notes(&mut self) {
+        self.input.reset();
     }
 
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays.

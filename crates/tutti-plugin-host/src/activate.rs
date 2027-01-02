@@ -161,7 +161,7 @@ impl Plugin {
                 controller.refuse_kept(id);
             }
         }
-        let (turn_table, blocks, progress) = controller.ordering();
+        let (turn_table, blocks, progress, tail) = controller.ordering();
         Ok((
             controller,
             Processor::new(
@@ -171,6 +171,7 @@ impl Plugin {
                 turn_table,
                 blocks,
                 progress,
+                tail,
             ),
         ))
     }

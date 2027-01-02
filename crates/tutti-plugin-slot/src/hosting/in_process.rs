@@ -130,6 +130,10 @@ impl Instance for Plugin {
         processor.has_pending_values()
     }
 
+    fn end_notes<F: Float>(processor: &mut Processor<F>) {
+        processor.end_notes();
+    }
+
     fn reset<F: Float>(processor: &mut Processor<F>) {
         // A plugin that cannot be reset says so again at its next block.
         let _ = processor.reset();

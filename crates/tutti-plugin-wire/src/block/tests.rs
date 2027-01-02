@@ -124,6 +124,7 @@ fn a_header_reads_back_as_written() {
         Header {
             flush: false,
             reset: true,
+            end_notes: false,
             frames: 512,
             pushed_at: 3,
             mark: 5,
@@ -133,6 +134,7 @@ fn a_header_reads_back_as_written() {
         Header {
             flush: true,
             reset: false,
+            end_notes: true,
             frames: 0,
             pushed_at: 0,
             mark: 5,
@@ -142,6 +144,7 @@ fn a_header_reads_back_as_written() {
         Header {
             flush: false,
             reset: false,
+            end_notes: true,
             frames: 1,
             pushed_at: u64::MAX,
             mark: 5,
@@ -257,6 +260,7 @@ fn no_bytes_panic_a_read() {
     Header {
         flush: false,
         reset: false,
+        end_notes: true,
         frames: 64,
         pushed_at: 1,
         mark: 5,
@@ -347,6 +351,7 @@ fn the_longest_block_fits_its_slots() {
     Header {
         flush: false,
         reset: true,
+        end_notes: false,
         frames: 32,
         pushed_at: 1,
         mark: 5,

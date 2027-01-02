@@ -10,8 +10,8 @@ use std::task::{Context, Poll, Waker};
 use tutti_buffers::Float;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{
-    Activation, Deactivated, Error, ErrorKind, Notice, ParamId, PresetLocation, Reply, Report,
-    RestartReasons, Setup, State, TrackInfo, ValueMark,
+    Accepts, Activation, Deactivated, Error, ErrorKind, Notice, ParamId, PresetLocation, Reply,
+    Report, RestartReasons, Setup, State, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Listener;
 use tutti_rt_notify::Notifiers;
@@ -244,6 +244,8 @@ pub struct PluginSlot<P: Instance, F: Float = f32> {
     last: KeptState,
     /// Of the newest activation, or what `SavedSlot` says.
     activation: Option<Activation>,
+    /// Of the newest activation.
+    accepts: Option<Accepts>,
     pub(crate) slot: Arc<Handover<P::Processor<F>>>,
     /// A `wait` runs: a block that is in the way may be waited for.
     pub(crate) may_wait: bool,
@@ -325,6 +327,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             knobs: Arc::new(Mutex::new(knobs)),
             last,
             activation: saved.activation,
+            accepts: None,
             slot: Arc::new(Handover::new(notifier)),
             may_wait: false,
             has_dead_processor: false,
@@ -698,6 +701,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         drop(knobs);
         // A bypass asked for while it had no plugin is older than what is restored.
         self.settings.bypass = None;
+        if self.plugin != saved.plugin {
+            self.accepts = None;
+        }
         self.plugin.clone_from(&saved.plugin);
         let has_other_shape = match (&self.activation, &saved.activation) {
             (Some(old), Some(new)) => old.ports() != new.ports() || old.layout() != new.layout(),
@@ -876,6 +882,20 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     #[must_use]
     pub fn activation(&self) -> Option<&Activation> {
         self.activation.as_ref()
+    }
+
+    /// What the plugin of the newest activation takes of what is pushed to it, kept as
+    /// [`activation`](Self::activation) is. A slot made from what was saved has none until a
+    /// plugin is there.
+    #[must_use]
+    pub fn accepts(&self) -> Option<&Accepts> {
+        self.accepts.as_ref()
+    }
+
+    /// The setup the plugin is activated with, or the next one will be.
+    #[must_use]
+    pub fn setup(&self) -> &Setup {
+        &self.setup
     }
 
     /// The active plugin itself, for what the slot has no door for: its window, its texts. `None`
@@ -1235,6 +1255,16 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 }
             }
             _ => {}
+        }
+        if let Notice::TailChanged(tail) = &notice {
+            self.slot.set_tail(*tail);
+        }
+        // What a block is to answer, or to be told: a host that rests the slot hears of it.
+        if matches!(
+            notice,
+            Notice::ProcessRequested | Notice::FlushRequested | Notice::TailChanged(_)
+        ) {
+            self.slot.wake_blocks();
         }
         self.events.push_back(SlotEvent::Notice(notice));
         asks
@@ -1858,11 +1888,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         if has_other_shape {
             self.change_shape();
         }
+        self.accepts = Some(P::accepts::<F>(&processor).clone());
+        slot.set_tail(activation.tail());
         let last_processor = slot.put(
             &mut place,
             Some(PlayingProcessor {
                 processor,
                 latency: activation.latency(),
+                max_block: self.setup.max_block,
                 steady_time: Frame::ZERO,
             }),
         );
@@ -1925,6 +1958,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             self.settings.bypass = None;
         }
         let latency = P::activation(&live.control).latency();
+        // It was not deactivated: its setup is still the slot's.
+        let max_block = self.setup.max_block;
         let slot = Arc::clone(&self.slot);
         // Nothing is in the place, so no block has the lock for longer than it takes to see it.
         let mut place = slot.lock();
@@ -1933,6 +1968,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             Some(PlayingProcessor {
                 processor,
                 latency,
+                max_block,
                 steady_time: Frame::ZERO,
             }),
         );

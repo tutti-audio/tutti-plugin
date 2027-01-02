@@ -103,7 +103,7 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
         block: Process<'_, '_, '_, f32>,
         input: &mut BlockInput,
         output: &mut Output,
-    ) -> Result<ProcessStatus, ProcessError> {
+    ) -> Result<Option<ProcessStatus>, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -169,7 +169,7 @@ impl ProcessorBinding<f32> for AuProcessorBinding {
             .map(|timed| Timed::new(timed.offset, (timed.value.cable, timed.value.packet)));
         self.receiver.take(packets, self.sent.losses(), output);
         // The render call answers only whether the block ran.
-        Ok(ProcessStatus::Continue)
+        Ok(None)
     }
 
     /// A unit takes a scheduled value only when it renders: the values wait for the next block.

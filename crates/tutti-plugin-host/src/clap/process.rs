@@ -78,7 +78,7 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
         block: Process<'_, '_, '_, F>,
         input: &mut BlockInput,
         output: &mut Output,
-    ) -> Result<ProcessStatus, ProcessError> {
+    ) -> Result<Option<ProcessStatus>, ProcessError> {
         let frames = block.frames;
         if frames.get() > self.max_block {
             return Err(invalid(
@@ -157,7 +157,7 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
         self.params
             .delivered(delivered, input.params.changes(), input.params.turn);
         events_out::take(&self.out, &mut self.params, input.note_table(), output);
-        Ok(status(answer))
+        Ok(Some(status(answer)))
     }
 
     /// CLAP's `params.flush`: see [`Processor::flush`](crate::Processor::flush). Nothing here

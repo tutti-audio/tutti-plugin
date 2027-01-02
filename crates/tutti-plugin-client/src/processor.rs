@@ -173,6 +173,8 @@ pub struct Processor<F: Float> {
     /// Where the tail the server reports is.
     reports: Arc<ReportQueue>,
     reset: bool,
+    /// It asked for its notes to be ended.
+    end_notes: bool,
     pending_block: Option<PendingBlock>,
     late_output: LateOutput,
     counts: BlockCounts,
@@ -210,6 +212,7 @@ impl<F: Float> Processor<F> {
             mark: 0,
             reports,
             reset: false,
+            end_notes: false,
             pending_block: None,
             late_output: LateOutput {
                 out: Output::new(&late_output_capacity(&shape)),
@@ -382,6 +385,15 @@ impl<F: Float> Processor<F> {
         self.input.clear();
     }
 
+    /// Ends every note that is sounding, without clearing the sound the plugin still has: the next
+    /// block starts with a note-off for each. Releases and tails go on.
+    ///
+    /// Use it when nobody knows any more which notes you had started, such as a part of your app
+    /// that takes this processor over. [`reset`](Self::reset) does this and cuts the sound too.
+    pub fn end_notes(&mut self) {
+        self.end_notes = true;
+    }
+
     /// Asks the plugin to clear the sound it still has, such as reverb tails and delays, before its
     /// next block. All notes get a note-off.
     ///
@@ -422,6 +434,7 @@ impl<F: Float> Processor<F> {
             let header = Header {
                 flush: false,
                 reset: self.reset,
+                end_notes: self.end_notes,
                 // Checked to be no longer than the largest block.
                 frames: u32::try_from(block.frames.get()).unwrap_or(u32::MAX),
                 pushed_at: 0,
@@ -458,6 +471,7 @@ impl<F: Float> Processor<F> {
         let header = Header {
             flush: true,
             reset: self.reset,
+            end_notes: self.end_notes,
             frames: 0,
             pushed_at: 0,
             mark: 0,
@@ -908,6 +922,7 @@ impl<F: Float> Processor<F> {
             }
         };
         let reset = std::mem::take(&mut self.reset);
+        self.end_notes = false;
         self.values.mark_sent(values);
         self.is_every_value_taken &= values == 0;
         self.pending_block = Some(PendingBlock {

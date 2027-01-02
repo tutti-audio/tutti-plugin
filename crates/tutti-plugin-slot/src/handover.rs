@@ -7,8 +7,9 @@ use loom::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 #[cfg(not(loom))]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 
+use tutti_buffers::MaxBlock;
 use tutti_rt_notify::Notifier;
-use tutti_units::{Frame, Latency};
+use tutti_units::{Frame, Latency, Samples, Tail};
 
 /// A number of the calling thread that no other thread has, and that is not 0. It never
 /// allocates.
@@ -111,6 +112,7 @@ impl BlockFlags {
 pub(crate) struct PlayingProcessor<B> {
     pub(crate) processor: B,
     pub(crate) latency: Latency,
+    pub(crate) max_block: MaxBlock,
     pub(crate) steady_time: Frame,
 }
 
@@ -121,6 +123,9 @@ pub(crate) struct ProcessorPlace<B> {
     /// Differs for each instance that was put here.
     pub(crate) instance: u64,
 }
+
+/// [`Tail::Unbounded`] as [`Handover::set_tail`] has it.
+const FOREVER: u64 = u64::MAX - 1;
 
 pub(crate) struct Handover<B> {
     place: Mutex<ProcessorPlace<B>>,
@@ -134,6 +139,8 @@ pub(crate) struct Handover<B> {
     /// Raised when a restore or a preset has *answered*, also with an error: until then it
     /// overwrites what a block pushes.
     pub(crate) values_epoch: AtomicU64,
+    /// The tail of the instance that plays: see [`Handover::tail`].
+    tail: AtomicU64,
     /// An instance is in the place and plays. It is also cleared without the lock, so that a
     /// block in the way does not keep an instance that is gone.
     pub(crate) is_there: AtomicBool,
@@ -155,6 +162,7 @@ impl<B> Handover<B> {
             shape: AtomicU64::new(0),
             notes_epoch: AtomicU64::new(0),
             values_epoch: AtomicU64::new(0),
+            tail: AtomicU64::new(u64::MAX),
             is_there: AtomicBool::new(false),
             raised: AtomicU64::new(1),
             notifier,
@@ -199,6 +207,27 @@ impl<B> Handover<B> {
     /// After what a block is to find is there: a block that sees this finds it.
     pub(crate) fn wake_blocks(&self) {
         self.raised.fetch_add(1, Ordering::Release);
+    }
+
+    /// The tail as the control side last heard it.
+    pub(crate) fn tail(&self) -> Tail {
+        // Relaxed: one number that stands for itself.
+        match self.tail.load(Ordering::Relaxed) {
+            u64::MAX => Tail::Unknown,
+            FOREVER => Tail::Unbounded,
+            0 => Tail::None,
+            frames => Tail::Finite(Samples::new(usize::try_from(frames).unwrap_or(usize::MAX))),
+        }
+    }
+
+    pub(crate) fn set_tail(&self, tail: Tail) {
+        let number = match tail {
+            Tail::None => 0,
+            Tail::Finite(frames) => u64::try_from(frames.get()).unwrap_or(FOREVER - 1),
+            Tail::Unbounded => FOREVER,
+            Tail::Unknown => u64::MAX,
+        };
+        self.tail.store(number, Ordering::Relaxed);
     }
 
     pub(crate) fn values_answered(&self) {

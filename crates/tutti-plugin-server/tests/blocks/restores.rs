@@ -102,6 +102,7 @@ fn flush(exchange: &mut Requester, shape: &Shape, turn: u64, value: Normalized) 
         mark: 0,
         flush: true,
         reset: false,
+        end_notes: false,
         frames: 0,
         pushed_at: 0,
         steady_time: None,
