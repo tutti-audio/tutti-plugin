@@ -115,7 +115,8 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
 
     /// The events that were kept for a later block and then dropped, in all, by every processor
     /// of the slot: the notes ended before there was one, the plugin left, or another processor
-    /// played the plugin first. It only grows.
+    /// played the plugin first. It only grows. Those of a processor that is gone are counted when
+    /// the next one has a block or a gap.
     #[must_use]
     pub fn events_dropped(&self) -> Losses {
         Losses::refused(self.slot.unsent.dropped())
@@ -411,6 +412,10 @@ impl<'a, F: Float> Gap<'a, F> {
 
     /// [`SlotBlock::notes_epoch`], as it is for what is pushed to this gap: where the notes have
     /// ended, it differs already here. Read it before you push a note.
+    ///
+    /// What you push comes after the plugin is put at rest for those. It can still be lost: where
+    /// an older processor's block ends after your push and leaves events not given, the next
+    /// block drops them and yours, counted, and the epoch moves again.
     #[must_use]
     pub fn notes_epoch(&self) -> Epoch {
         self.notes_epoch

@@ -2038,3 +2038,42 @@ pub(crate) fn a_gap_sees_the_notes_end_before_it_takes_a_note<P: Instance>(
     });
     assert_eq!(plays_at(&mut next, layout), 0.0);
 }
+
+/// A gap of before the notes last ended pushes late, after a newer processor kept a Note Off:
+/// what is then left is still known to be for a note that sounds.
+pub(crate) fn a_late_gap_does_not_hide_that_notes_sound<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    playing_notes(&mut slot, &mut load, setup);
+    let mut holder = slot.processor();
+    let mut early = slot.processor();
+    let (is_waiting, waits) = mpsc::channel();
+    let (go, goes) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let held = holder.try_begin().expect("a plugin");
+            let mut gap = early.try_begin().expect_err("the plugin is taken");
+            drop(held);
+            is_waiting.send(()).expect("the test");
+            // The notes end, and another processor plays, while the gap is still held.
+            goes.recv().expect("the test");
+            gap.push_event(note(70, true)).expect("room");
+        });
+        waits.recv().expect("the gap");
+        let call = slot.configure(setup.clone()).expect("asked");
+        slot.wait(call).expect("configured");
+        go_on(&mut slot);
+        let mut playing = slot.processor();
+        block_with(&mut playing, layout, |block| {
+            block.push_event(note(60, true)).expect("room");
+        });
+        assert_eq!(plays_at(&mut playing, layout), 60.0);
+        kept_by(&mut playing, layout, note(60, false));
+        go.send(()).expect("the gap");
+    });
+    let mut next = slot.processor();
+    assert_eq!(plays_at(&mut next, layout), 0.0);
+}

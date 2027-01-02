@@ -1057,6 +1057,7 @@ fn main() {
     over_hostings!(one_frame_goes_as_pushed);
     over_hostings!(events_left_by_a_processor_end_the_notes);
     over_hostings!(a_gap_sees_the_notes_end_before_it_takes_a_note);
+    over_hostings!(a_late_gap_does_not_hide_that_notes_sound);
     trial(
         "clap::events_left_by_a_processor_lift_the_pedals",
         Box::new(|| {
