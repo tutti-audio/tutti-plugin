@@ -303,8 +303,8 @@ pub struct PluginSlot<P: Instance, F: Float = f32> {
     lost: Option<Error>,
     /// A notice that the parameters are described anew, told once they are.
     renamed: Option<Notice>,
-    /// When the plugin in the slot last played again after it was deactivated.
-    restarted: Option<Instant>,
+    /// When the plugin in the slot last played again after a restart that it asked for.
+    restarted_at: Option<Instant>,
     /// The parameters the app pushes by itself, kept over a change of knobs.
     driven: Vec<ParamId>,
     /// How often the app has changed a setting.
@@ -395,7 +395,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             saves: Vec::new(),
             lost: None,
             renamed: None,
-            restarted: None,
+            restarted_at: None,
             driven: Vec::new(),
             changes: 0,
             processors: 0,
@@ -1293,7 +1293,6 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         if let Some(error) = found.ended {
             return (self.gone(live.open, None, error), false);
         }
-        live.is_restart_kept |= found.wants_restart;
         if live.is_restart_kept && self.is_restart_due() {
             let life = Life::Moving {
                 old: Some(live),
@@ -1311,7 +1310,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// has the slot looked at again.
     fn is_restart_due(&self) -> bool {
         let is_due = self
-            .restarted
+            .restarted_at
             .is_none_or(|at| at.elapsed() >= RESTART_SPACING);
         if !is_due {
             self.slot.flags.wait_for_block();
@@ -1326,6 +1325,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         loop {
             self.answers(live, cx);
             let told = self.reports(live, cx);
+            // Kept with the instance that asked: one that plays on after a move that failed is
+            // still to be restarted.
+            live.is_restart_kept |= told.wants_restart;
             found = InstanceNews {
                 ended: told.ended,
                 wants_restart: found.wants_restart || told.wants_restart,
@@ -2121,7 +2123,15 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         if !is_same {
             place.pedals.clear();
         }
-        self.restarted = is_same.then(Instant::now);
+        match &from {
+            From::New { .. } => self.restarted_at = None,
+            // A restart the plugin asked for, and not a move to another setup.
+            From::Same {
+                setup: None,
+                refused: None,
+            } => self.restarted_at = Some(Instant::now()),
+            From::Same { .. } => {}
+        }
         match from {
             From::New { id, replacement } => {
                 self.plugin = Some(id);

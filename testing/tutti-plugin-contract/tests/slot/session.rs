@@ -277,14 +277,16 @@ pub(crate) fn a_plugin_that_asks_with_each_activation_plays_between<P: Instance>
     // The activation that begins it.
     let configure = slot.configure(narrower(setup)).expect("asked");
     slot.wait(configure).expect("configured");
+    // What the configure and a restart done at once said.
+    while slot.try_next_event().is_some() {}
     let (restarts, said) = restarts(
         &mut slot,
         &mut processor,
         &setup.layout,
         Duration::from_millis(2500),
     );
-    // The first is done at once, and the next one a second after it played again.
-    assert!((1..=3).contains(&restarts), "{restarts}: {said:?}");
+    // One a second after the last, for as long as the trial looks, and never more.
+    assert!((1..=4).contains(&restarts), "{restarts}: {said:?}");
     assert!(!slot.is_moving());
 }
 
@@ -362,6 +364,66 @@ pub(crate) fn restarts_asked_soon_after_one_are_done_once<P: Instance>(
         Duration::from_millis(1500),
     );
     assert_eq!(after, 0, "{said:?}");
+}
+
+/// A move to another setup is no restart of the plugin's: one that it asks for right after is done at once.
+pub(crate) fn a_restart_asked_after_a_configure_is_done_at_once<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    install(&mut slot, load());
+    load_scripted(&mut slot, 0, spec::trigger::LATENCY_KNOB, 0.5);
+    let mut processor = slot.processor();
+    let configure = slot.configure(narrower(setup)).expect("asked");
+    slot.wait(configure).expect("configured");
+    while slot.try_next_event().is_some() {}
+    knob(&slot, spec::id::TONE, 1.0);
+    let (restarts, said) = restarts(
+        &mut slot,
+        &mut processor,
+        &setup.layout,
+        Duration::from_millis(500),
+    );
+    assert_eq!(restarts, 1, "{said:?}");
+}
+
+/// A restart that a plugin asks for while another is on its way, which then fails, is done by the one that plays on.
+pub(crate) fn a_restart_asked_as_a_replacement_fails_is_done<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    install(&mut slot, load());
+    load_scripted(&mut slot, 0, spec::trigger::LATENCY_KNOB, 0.5);
+    let mut processor = slot.processor();
+    run(&mut processor, &setup.layout);
+    while slot.try_next_event().is_some() {}
+    // The blocks give the plugin the knob, and it asks: the slot has not heard it yet.
+    knob(&slot, spec::id::TONE, 1.0);
+    run(&mut processor, &setup.layout);
+    run(&mut processor, &setup.layout);
+    let none = Layout::default_for(&tutti_plugin_types::Ports::default());
+    let wrong = Setup::new(SampleRate::HZ_44100, setup.max_block, none);
+    let call = slot
+        .replace(load(), wrong)
+        .unwrap_or_else(|refused| panic!("{refused}"));
+    assert!(
+        slot.wait(call).is_err(),
+        "a layout the plugin does not take"
+    );
+    let (_, said) = restarts(
+        &mut slot,
+        &mut processor,
+        &setup.layout,
+        Duration::from_millis(1500),
+    );
+    let latency = slot.activation().map(|active| active.latency().get().get());
+    assert_eq!(
+        latency,
+        Some(spec::trigger::LATENCY_STEP as usize),
+        "{said:?}"
+    );
 }
 
 /// Where the plugin has a parameter for its bypass, that knob is all that says it, also with no

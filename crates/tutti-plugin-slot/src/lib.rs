@@ -23,9 +23,14 @@
 //!
 //! # Restarts
 //!
-//! A restart that the plugin asks for, for whatever reason, the slot does itself: at once, but one asked less than a
-//! second after a restart only when that second is over, once for however often it was asked, by the first block that
-//! ends then or by your next call.
+//! A restart that the plugin asks for, the slot does itself. One that asks for the plugin to be loaded again
+//! ([`RestartReasons::RELOAD`](tutti_plugin_types::RestartReasons::RELOAD)) is yours to do: the slot passes it on to
+//! you.
+//!
+//! The first restart is done at once. One asked less than a second after a restart that the plugin asked for is kept,
+//! and done once when the second is over, however often it was asked. The slot has no timer: the first block that ends
+//! then wakes [`poll_next_event`](PluginSlot::poll_next_event), and the slot's next call does the restart. With no
+//! audio running, your next call does it.
 //!
 //! # ARA
 //!

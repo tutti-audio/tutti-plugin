@@ -1113,6 +1113,8 @@ fn main() {
     session_over_hostings!(a_restart_asked_beside_another_reason_is_one_restart);
     session_over_hostings!(a_plugin_that_asks_with_each_activation_plays_between);
     session_over_hostings!(restarts_asked_soon_after_one_are_done_once);
+    session_over_hostings!(a_restart_asked_as_a_replacement_fails_is_done);
+    session_over_hostings!(a_restart_asked_after_a_configure_is_done_at_once);
     session_over_hostings!(a_save_during_a_move_is_answered_after_it);
     session_over_hostings!(names_are_there_with_the_plugin);
     session_over_hostings!(the_bypass_and_the_track_are_saved);
