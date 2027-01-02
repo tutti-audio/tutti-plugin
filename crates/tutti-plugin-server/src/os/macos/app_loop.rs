@@ -21,9 +21,10 @@ use core_foundation_sys::filedescriptor::{
 };
 use core_foundation_sys::runloop::{
     CFRunLoopActivity, CFRunLoopAddObserver, CFRunLoopAddSource, CFRunLoopAddTimer,
-    CFRunLoopGetCurrent, CFRunLoopObserverContext, CFRunLoopObserverCreate, CFRunLoopObserverRef,
-    CFRunLoopTimerContext, CFRunLoopTimerCreate, CFRunLoopTimerRef, CFRunLoopTimerSetNextFireDate,
-    kCFRunLoopCommonModes, kCFRunLoopEntry, kCFRunLoopExit,
+    CFRunLoopCopyCurrentMode, CFRunLoopGetCurrent, CFRunLoopObserverContext,
+    CFRunLoopObserverCreate, CFRunLoopObserverRef, CFRunLoopTimerContext, CFRunLoopTimerCreate,
+    CFRunLoopTimerRef, CFRunLoopTimerSetNextFireDate, kCFRunLoopCommonModes, kCFRunLoopEntry,
+    kCFRunLoopExit,
 };
 use tutti_plugin_host::web_time::Instant;
 
@@ -150,6 +151,12 @@ impl AppLoop {
             CFRelease(source.cast());
             CFRunLoopAddTimer(run_loop, timer, kCFRunLoopCommonModes);
             CFRunLoopAddObserver(run_loop, observer, kCFRunLoopCommonModes);
+            // Added from inside a run, whose entry the observer has not seen.
+            let mode = CFRunLoopCopyCurrentMode(run_loop);
+            if !mode.is_null() {
+                self.runs.set(1);
+                CFRelease(mode.cast());
+            }
             CFFileDescriptorEnableCallBacks(file, kCFFileDescriptorReadCallBack);
         }
         Ok(())
