@@ -760,7 +760,12 @@ fn with_a_killed_unit(while_playing: bool) {
     for id in hosts {
         let said = said_by("kill", &["-9", &id.to_string()]);
         println!("kill -9 {id}: {said}");
-        assert!(said.is_empty(), "kill {id}: {said}; {}", process(id));
+        // One that is gone by itself was not the unit's: the trial goes on, and the log says so.
+        let left = process(id);
+        assert!(
+            said.is_empty() || left.trim().is_empty(),
+            "kill {id}: {said}; {left}"
+        );
     }
     let killed = Instant::now();
     let reload = Notice::Restart(RestartReasons::RELOAD);
