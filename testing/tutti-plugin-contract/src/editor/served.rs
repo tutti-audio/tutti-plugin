@@ -17,10 +17,11 @@ mod x11;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tutti_plugin_client as client;
-use tutti_plugin_types::{ErrorKind, MenuPosition, Notice};
+use tutti_plugin_types::{EditKind, ErrorKind, MenuPosition, Notice, ParamId};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 
 use super::gestures;
@@ -30,11 +31,13 @@ use crate::cases::{
     CaseContext, close, controller_transcripts, deactivate, load, transcripts, trigger_controller,
     trigger_plugin, try_load,
 };
+use crate::edits::edit;
+use crate::events::start;
 use crate::hosting::{Controller, Plugin, Processor};
 use crate::menus::{action, ask, ran, refused};
 use crate::os::Raw;
 use crate::process::{end, layout, setup};
-use crate::spec::{self, trigger};
+use crate::spec::{self, id, trigger};
 
 /// Only a hang runs this out.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -124,6 +127,10 @@ fn gesture_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
         list.push((name, |context, _| {
             gestures::ends_with_a_destroyed_editor(context, &CALLS);
         }));
+        list.push((
+            "an_editor_the_plugin_closes_ends_its_gestures",
+            lost_with_a_gesture,
+        ));
     }
     list
 }
@@ -891,6 +898,33 @@ fn destroyed(context: &CaseContext<'_>, _: &Screen) {
 
 fn lost(context: &CaseContext<'_>, _: &Screen) {
     closed_by_plugin(context, trigger::EDITOR_LOST);
+}
+
+/// The server closes an editor the plugin says is closed, and tells the ends of its gestures
+/// then: nothing is asked of it afterwards, and no block runs.
+fn lost_with_a_gesture(context: &CaseContext<'_>, _: &Screen) {
+    let (mut controller, mut processor) = start(context, 0);
+    open(active_editor(&mut controller));
+    edit(context, &mut controller, &mut processor, trigger::EDIT_OPEN);
+    let mut told = controller.take_notices();
+    trigger_controller(&mut controller, 0, trigger::EDITOR_LOST, None);
+    told.clear();
+    let began = Instant::now();
+    while !told.contains(&Notice::EditorClosed) {
+        assert!(
+            began.elapsed() < LIMIT,
+            "the server never closed it: {told:?}"
+        );
+        thread::sleep(Duration::from_millis(5));
+        told.extend(controller.arrived_notices());
+    }
+    let end = Notice::Edit {
+        id: ParamId::new(id::GAIN),
+        kind: EditKind::End,
+    };
+    assert!(told.contains(&end), "{told:?}");
+    assert!(!processor.in_gesture(ParamId::new(id::GAIN)));
+    crate::process::end(controller, processor);
 }
 
 fn refused_show(context: &CaseContext<'_>, _: &Screen) {

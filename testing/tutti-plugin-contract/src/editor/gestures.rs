@@ -64,6 +64,14 @@ pub(crate) fn ends_with_the_editor(context: &CaseContext<'_>, calls: &EditorCall
     assert!(!processor.in_gesture(gain()));
     assert_eq!(edits(controller.take_notices()), [done(id::GAIN)]);
 
+    // The plugin goes on writing in it, and the app hears of the value.
+    edit(context, &mut controller, &mut processor, trigger::EDIT_LONE);
+    assert_eq!(
+        edits(controller.take_notices()),
+        [value_of(id::GAIN, 0.125)]
+    );
+    assert!(!processor.in_gesture(gain()));
+
     // The plugin ends it afterwards, which is not told again.
     if let Some(out) = edit(context, &mut controller, &mut processor, trigger::EDIT_END) {
         assert_eq!(out.losses(), Losses::ZERO);
