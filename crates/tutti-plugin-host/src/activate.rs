@@ -114,6 +114,7 @@ impl Plugin {
         let edits = std::mem::take(&mut plugin.edits);
         let queued = std::mem::take(&mut plugin.carried.queued);
         let pending = std::mem::take(&mut plugin.carried.pending);
+        let gestures = std::mem::take(&mut plugin.carried.gestures);
         let activated = match each_format!(
             plugin.loaded,
             Loaded(plugin) => FormatPlugin::activate::<F>(plugin, &ports, &setup)
@@ -130,6 +131,7 @@ impl Plugin {
                         queued,
                         pending,
                         raised,
+                        gestures,
                     }),
                     resize,
                     menus,
@@ -152,6 +154,7 @@ impl Plugin {
             menus,
             queued,
         );
+        controller.inner.gestures = gestures;
         // What was read while the plugin was inactive is older than what it has raised since, and
         // its notices come before those of the values given now.
         controller.keep_edits(*edits);

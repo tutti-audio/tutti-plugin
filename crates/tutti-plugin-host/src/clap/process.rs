@@ -206,7 +206,7 @@ impl<F: Float> ProcessorBinding<F> for ClapProcessorBinding {
         self.params.edits.take_written()
     }
 
-    fn take_gestures(&mut self, changed: &mut dyn FnMut(ParamId, bool)) {
+    fn take_gestures(&mut self, changed: &mut dyn FnMut(ParamId, u32, bool)) {
         self.params.take_gestures(changed);
     }
 

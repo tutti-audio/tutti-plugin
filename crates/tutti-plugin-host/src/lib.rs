@@ -185,6 +185,7 @@ mod midi_out;
 mod note_names;
 mod note_table;
 mod notices;
+mod open_gestures;
 mod param_receiver;
 mod param_sender;
 mod params;

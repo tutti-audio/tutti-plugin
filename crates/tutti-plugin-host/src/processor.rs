@@ -59,9 +59,9 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
     /// Every value set that the plugin has not taken, in id order.
     fn untaken_values(&mut self) -> Vec<(ParamId, Normalized)>;
 
-    /// The gestures that blocks and flushes changed since the last call. A format whose gestures
-    /// are the controller's has none.
-    fn take_gestures(&mut self, _changed: &mut dyn FnMut(ParamId, bool)) {}
+    /// The gestures that blocks and flushes changed since the last call, each with its number among
+    /// the parameter's. A format whose gestures are the controller's has none.
+    fn take_gestures(&mut self, _changed: &mut dyn FnMut(ParamId, u32, bool)) {}
 }
 
 /// The counts a [`Processor`] keeps, and what it shares with its controller to order the values of
@@ -747,7 +747,9 @@ impl<F: Float> Processor<F> {
     /// Returns whether your user is moving this parameter in the plugin's own window right now.
     ///
     /// Use it to pause automation while the user holds a knob. Nothing is paused for you: values
-    /// you set or push are still delivered. It returns `false` if the plugin has no such parameter.
+    /// you set or push are still delivered. It returns `false` if the plugin has no such parameter,
+    /// once [`Editor::close`](crate::Editor::close) has ended the gesture, and once the controller
+    /// is dropped.
     ///
     /// # Format details
     ///
@@ -807,6 +809,14 @@ impl<F: Float> Processor<F> {
     /// }
     /// ```
     pub fn take_gestures(&mut self, mut changed: impl FnMut(ParamId, bool)) {
+        self.binding
+            .take_gestures(&mut |id, _, is_open| changed(id, is_open));
+    }
+
+    /// [`take_gestures`](Self::take_gestures), with the number of each gesture among its
+    /// parameter's, which a plugin server tells its client.
+    #[doc(hidden)]
+    pub fn take_numbered_gestures(&mut self, mut changed: impl FnMut(ParamId, u32, bool)) {
         self.binding.take_gestures(&mut changed);
     }
 

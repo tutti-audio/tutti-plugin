@@ -17,23 +17,27 @@ mod x11;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tutti_plugin_client as client;
-use tutti_plugin_types::{ErrorKind, MenuPosition, Notice};
+use tutti_plugin_types::{EditKind, ErrorKind, MenuPosition, Notice, ParamId};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 
+use super::gestures;
 use super::{Calls, SCALED, START, SYSTEM, asked_for, ended, is_clap, serial};
 use crate::Format;
 use crate::cases::{
     CaseContext, close, controller_transcripts, deactivate, load, transcripts, trigger_controller,
     trigger_plugin, try_load,
 };
+use crate::edits::edit;
+use crate::events::start;
 use crate::hosting::{Controller, Plugin, Processor};
 use crate::menus::{action, ask, ran, refused};
 use crate::os::Raw;
 use crate::process::{end, layout, setup};
-use crate::spec::{self, trigger};
+use crate::spec::{self, id, trigger};
 
 /// Only a hang runs this out.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -91,6 +95,44 @@ impl Screen {
     pub fn server(&self) -> &Path {
         &self.server
     }
+}
+
+/// The app's calls of a server's editor, for [`gestures`](super::gestures).
+const CALLS: gestures::EditorCalls = gestures::EditorCalls {
+    open: |_, controller| open(active_editor(controller)),
+    shut: |controller| shut(active_editor(controller)),
+    open_inactive: |_, plugin| open(editor(plugin)),
+    shut_inactive: |plugin| shut(editor(plugin)),
+};
+
+fn gesture_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
+    let [ends, unread, before] = gestures::NAMES;
+    let mut list: Vec<(&'static str, EditorCase)> = vec![
+        (ends, |context, _| {
+            gestures::ends_with_the_editor(context, &CALLS);
+        }),
+        (unread, |context, _| {
+            gestures::ends_one_not_read_yet(context, &CALLS);
+        }),
+        (before, |context, _| {
+            gestures::leaves_one_begun_before_it(context, &CALLS);
+        }),
+    ];
+    if let Some(name) = gestures::inactive_name(format) {
+        list.push((name, |context, _| {
+            gestures::ends_one_of_an_inactive_plugin(context, &CALLS);
+        }));
+    }
+    if let Some(name) = gestures::destroyed_name(format) {
+        list.push((name, |context, _| {
+            gestures::ends_with_a_destroyed_editor(context, &CALLS);
+        }));
+        list.push((
+            "an_editor_the_plugin_closes_ends_its_gestures",
+            lost_with_a_gesture,
+        ));
+    }
+    list
 }
 
 /// The cases of the editor of `format` in a server.
@@ -159,13 +201,14 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
         "a_close_inside_the_plugins_own_loop_waits_for_it",
         closed_in_a_loop,
     ));
+    list.extend(gesture_cases(format));
     list
 }
 
 /// The cases of an Audio Unit's editor: those of the other formats that its interface can express, and its own, for a
 /// view that is made later.
 fn au_cases() -> Vec<(&'static str, EditorCase)> {
-    vec![
+    let mut list: Vec<(&'static str, EditorCase)> = vec![
         ("opening_an_open_editor_is_invalid", open_twice),
         ("without_an_open_editor_nothing_is_called", not_open),
         (
@@ -186,7 +229,9 @@ fn au_cases() -> Vec<(&'static str, EditorCase)> {
             "a_window_of_a_system_without_embedding_is_unsupported",
             no_embedding,
         ),
-    ]
+    ];
+    list.extend(gesture_cases(Format::Au));
+    list
 }
 
 /// The view is made, put in the server's window at the plugin's size, and ended by the close, as often as it is opened.
@@ -853,6 +898,33 @@ fn destroyed(context: &CaseContext<'_>, _: &Screen) {
 
 fn lost(context: &CaseContext<'_>, _: &Screen) {
     closed_by_plugin(context, trigger::EDITOR_LOST);
+}
+
+/// The server closes an editor the plugin says is closed, and tells the ends of its gestures
+/// then: nothing is asked of it afterwards, and no block runs.
+fn lost_with_a_gesture(context: &CaseContext<'_>, _: &Screen) {
+    let (mut controller, mut processor) = start(context, 0);
+    open(active_editor(&mut controller));
+    edit(context, &mut controller, &mut processor, trigger::EDIT_OPEN);
+    let mut told = controller.take_notices();
+    trigger_controller(&mut controller, 0, trigger::EDITOR_LOST, None);
+    told.clear();
+    let began = Instant::now();
+    while !told.contains(&Notice::EditorClosed) {
+        assert!(
+            began.elapsed() < LIMIT,
+            "the server never closed it: {told:?}"
+        );
+        thread::sleep(Duration::from_millis(5));
+        told.extend(controller.arrived_notices());
+    }
+    let end = Notice::Edit {
+        id: ParamId::new(id::GAIN),
+        kind: EditKind::End,
+    };
+    assert!(told.contains(&end), "{told:?}");
+    assert!(!processor.in_gesture(ParamId::new(id::GAIN)));
+    crate::process::end(controller, processor);
 }
 
 fn refused_show(context: &CaseContext<'_>, _: &Screen) {

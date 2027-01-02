@@ -80,7 +80,7 @@ pub mod block;
 pub mod table;
 
 /// The number of this protocol.
-pub const PROTOCOL: u32 = 26;
+pub const PROTOCOL: u32 = 27;
 
 /// The version of this crate, which a server must be built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -375,13 +375,12 @@ pub enum Message {
     /// The editor of `plugin` opened or closed, sent before what follows from it.
     /// The plugin has every value up to `mark`, and what it reported before it had them has been
     /// sent ahead of this.
-    Reached {
-        plugin: InstanceId,
-        mark: u64,
-    },
+    Reached { plugin: InstanceId, mark: u64 },
     Editor {
         plugin: InstanceId,
         open: bool,
+        /// Of one that closed: the CLAP gestures its end ended, by parameter and number.
+        ended: Vec<(ParamId, u32)>,
     },
     /// What an ARA document has to say.
     Ara {
