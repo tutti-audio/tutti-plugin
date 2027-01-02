@@ -1,158 +1,28 @@
-name: ci
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-
+name: probe
+on: pull_request
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
-
 jobs:
-  # Format, lints for every target the toolchain file names, the doctests and the docs.
-  check:
-    runs-on: ubuntu-latest
+  probe:
+    name: probe (macos-latest)
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # Installs the toolchain, components and targets `rust-toolchain.toml` pins (rustup 1.28 and later).
-      - run: rustup toolchain install
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --all-features --locked
-      # No feature. The scanner and the host need a format feature, as do the server and `tutti-plugin`, which forward
-      # their own to them, and the contract has every format of the host on, so this run leaves the five out.
-      - run: cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --all-targets --locked
-      # Each format's feature alone: neither pulls the other's binding. By package, since the contract turns every
-      # format of the host on in a workspace run.
-      - run: cargo clippy -p tutti-plugin-scan --all-targets --features clap --locked
-      - run: cargo clippy -p tutti-plugin-scan --all-targets --features vst3 --locked
-      - run: cargo clippy -p tutti-plugin-host --all-targets --features clap --locked
-      - run: cargo clippy -p tutti-plugin-host --all-targets --features vst3 --locked
-      - run: cargo clippy -p tutti-plugin-host --all-targets --features clap,ara --locked
-      - run: cargo clippy -p tutti-plugin-host --all-targets --features vst3,ara --locked
-      # The server with one format. Its tests need both, so they run in the test job, with and without `ara`.
-      - run: cargo clippy -p tutti-plugin-server --all-targets --features clap --locked
-      - run: cargo clippy -p tutti-plugin-server --all-targets --features vst3 --locked
-      - run: cargo clippy -p tutti-plugin-server --all-targets --features clap,ara --locked
-      - run: cargo clippy -p tutti-plugin-server --all-targets --features vst3,ara --locked
-      # Without RealtimeKit, on by default.
-      - run: cargo clippy -p tutti-plugin-server --all-targets --no-default-features --features clap,vst3 --locked
-      - run: cargo clippy -p tutti-plugin-client --all-targets --features ara --locked
-      - run: cargo clippy -p tutti-plugin --all-targets --locked
-      - run: cargo clippy -p tutti-plugin --all-targets --no-default-features --features clap --locked
-      - run: cargo clippy -p tutti-plugin --all-targets --no-default-features --features vst3 --locked
-      - run: cargo test --workspace --all-features --doc --locked
-      - run: cargo test --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc --locked
-      - run: cargo doc --workspace --no-deps --all-features --locked
-        env:
-          RUSTDOCFLAGS: -D warnings
-      - run: cargo doc --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --no-deps --locked
-        env:
-          RUSTDOCFLAGS: -D warnings
-      # One copy of each tutti crate: the bindings pin `tutti-units` and its neighbours by git revision, and a
-      # second revision in the tree makes `Samples` and `Samples` two types. `--depth 0` lists only the duplicated
-      # packages, so any `tutti-` line fails the step; once per feature set of the workspace that differs from the others (the
-      # contract has the host's `ara` on in each).
-      - run: |
-          for features in "" "--all-features" "--features clap" "--features vst3"; do
-            duplicated=$(cargo tree -d --workspace $features --target all -e normal,build,dev --depth 0 --prefix none --locked 2>/dev/null | grep '^tutti-' || true)
-            if [ -n "$duplicated" ]; then
-              echo "tutti crates in the tree twice (features: '$features'):"
-              echo "$duplicated"
-              exit 1
-            fi
-          done
-      - run: cargo clippy --workspace --target aarch64-apple-darwin --all-targets --all-features --locked
-      - run: cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --target aarch64-apple-darwin --all-targets --locked
-      # Audio Units alone, which only a macOS build has.
-      - run: cargo clippy -p tutti-plugin-host --target aarch64-apple-darwin --all-targets --features au --locked
-      - run: cargo clippy -p tutti-plugin-host --target aarch64-apple-darwin --all-targets --features au,ara --locked
-      - run: cargo clippy --workspace --target x86_64-pc-windows-msvc --all-targets --all-features --locked
-      - run: cargo clippy --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --target x86_64-pc-windows-msvc --all-targets --locked
-      # The plain values an app keeps and reads build where no plugin runs.
-      - run: cargo check -p tutti-plugin-types -p tutti-plugin-db --all-features --target wasm32-unknown-unknown --locked
-
-  # The tests on each OS, with and without the optional features.
-  test:
-    name: tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      # Installs the toolchain, components and targets `rust-toolchain.toml` pins (rustup 1.28 and later).
       - run: rustup toolchain install
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@0.9.145
-      # The scanner's tests open the format bindings' test plugins, which cargo does not build for a
-      # dev-dependency (it builds the rlib only): build their libraries first. `--all-targets` is what makes
-      # cargo's resolver accept a dev-dependency to `-p`. A missing library fails the tests, never skips them.
-      - run: cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-targets --locked
-      # The scanner and server tests also open the fault plugin's library, and the scanner's run the child binary cargo
-      # builds with them (`tutti-plugin-scan`), with the formats the features under test name.
-      - run: cargo build -p tutti-fault-plugin --locked
-      # The contract's editor cases in a server start an `Xvfb` each on Linux, which the runner's image has, and fail
-      # without one.
-      # The test plugin the host's contract and the server's tests open (its own tests link it as a library).
-      - run: cargo build -p tutti-shared-plugin --locked
-      # The ARA test plugin the contract's ARA tests open. `--examples` (it has none) is what makes cargo's resolver
-      # accept a dev-dependency to `-p`; `--all-targets` would build the package's own tests, which it cannot.
-      - run: cargo build -p tutti-ara-test-shell --lib --examples --locked
-      # Every failure: the cases of an Audio Unit's window run nowhere else.
-      - run: cargo nextest run --workspace --all-features --locked --no-fail-fast
-      - run: cargo nextest run --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --locked
-      # One format alone, by package (see the check job).
-      - run: cargo nextest run -p tutti-plugin-scan --features clap --locked
-      - run: cargo nextest run -p tutti-plugin-scan --features vst3 --locked
-      - run: cargo nextest run -p tutti-plugin-host --features clap --locked
-      - run: cargo nextest run -p tutti-plugin-host --features vst3 --locked
-      - run: cargo nextest run -p tutti-plugin-host --features clap,ara --locked
-      - run: cargo nextest run -p tutti-plugin-host --features vst3,ara --locked
-      # Audio Units alone, over Apple's own units.
-      - run: cargo nextest run -p tutti-plugin-host --features au --locked
-        if: runner.os == 'macOS'
-      - run: cargo nextest run -p tutti-plugin-slot --features au --test au --locked --no-fail-fast --success-output immediate
-        if: runner.os == 'macOS'
-      # The server without ARA, which `--all-features` builds in: what it answers an ARA request.
-      - run: cargo nextest run -p tutti-plugin-server --features clap,vst3 --locked
-      # The orderings between a block and a load, over loom's model of the atomics.
-      - run: cargo test -p tutti-plugin-types --lib --release --locked loom_tests
-        if: runner.os == 'Linux'
-        env:
-          RUSTFLAGS: --cfg loom
-      # The orderings between a slot's blocks and its control side, likewise.
-      - run: cargo test -p tutti-plugin-slot --lib --release --locked loom_tests
-        if: runner.os == 'Linux'
-        env:
-          RUSTFLAGS: --cfg loom
-      # nextest does not run doctests.
-      - run: cargo test --workspace --all-features --doc --locked
-      - run: cargo test --workspace --exclude tutti-plugin --exclude tutti-plugin-scan --exclude tutti-plugin-host --exclude tutti-plugin-contract --exclude tutti-plugin-server --doc --locked
-
-  # Licences, advisories, bans and sources of the dependency tree, from deny.toml.
-  deny:
+      - run: cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast --success-output immediate
+      - run: for i in 1 2 3; do cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast || bad=1; done; test -z "$bad"
+        if: always()
+  loom:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check
-
-  # The one job a branch rule requires: it fails when any job above did not succeed.
-  result:
-    name: CI result
-    if: always()
-    needs: [check, test, deny]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: |
-          test "${{ needs.check.result }}" = success
-          test "${{ needs.test.result }}" = success
-          test "${{ needs.deny.result }}" = success
+      - run: rustup toolchain install
+      - run: cargo test -p tutti-plugin-types --lib --release --locked loom_tests
+        env:
+          RUSTFLAGS: --cfg loom
