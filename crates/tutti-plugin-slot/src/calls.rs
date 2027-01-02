@@ -122,17 +122,17 @@ pub(crate) enum Answer {
 }
 
 /// What an answer of another kind than its call's would be: the slot makes none.
-const ANOTHER: &str = "a call is answered with what it asked for";
+const WRONG_ANSWER: &str = "a call is answered with what it asked for";
 
 impl Answer {
     pub(crate) fn done(answer: Result<Answer, Error>) -> Result<(), Error> {
-        answer.map(|answer| assert!(matches!(answer, Answer::Done), "{ANOTHER}"))
+        answer.map(|answer| assert!(matches!(answer, Answer::Done), "{WRONG_ANSWER}"))
     }
 
     pub(crate) fn restored(answer: Result<Answer, Error>) -> Result<Vec<(ParamId, Error)>, Error> {
         answer.map(|answer| match answer {
             Answer::Restored(refused) => refused,
-            _ => unreachable!("{ANOTHER}"),
+            _ => unreachable!("{WRONG_ANSWER}"),
         })
     }
 
@@ -140,7 +140,7 @@ impl Answer {
         match answer {
             Ok(Answer::Saved(saved)) => Ok(*saved),
             Ok(Answer::NotSaved(error)) => Err(*error),
-            _ => unreachable!("{ANOTHER}"),
+            _ => unreachable!("{WRONG_ANSWER}"),
         }
     }
 }
@@ -177,7 +177,7 @@ impl SaveError {
         &self.saved
     }
 
-    /// What the slot has.
+    /// Takes what the slot has out of the error.
     #[must_use]
     pub fn into_saved(self) -> SavedSlot {
         *self.saved

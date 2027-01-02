@@ -24,6 +24,9 @@ pub struct SavedSlot {
     /// What [`PluginSlot::set_bypass`](crate::PluginSlot::set_bypass) last said, where no knob
     /// of the slot has it: a plugin with a parameter for its bypass keeps it in that knob.
     pub bypass: Option<bool>,
+    /// The parameter that bypasses the plugin, where it has one. Its knob among
+    /// [`params`](Self::params) alone says whether it is bypassed, and `bypass` is `None`.
+    pub bypass_param: Option<ParamId>,
     /// The name of the track that [`PluginSlot::set_track`](crate::PluginSlot::set_track) last
     /// told, if it had one. The rest of what is told of a track is not kept.
     pub track_name: Option<String>,
@@ -60,6 +63,7 @@ mod tests {
             }],
             activation: None,
             bypass: Some(true),
+            bypass_param: Some(ParamId::new(7)),
             track_name: Some("Lead".to_owned()),
         };
         let written = serde_json::to_string(&saved).expect("written");

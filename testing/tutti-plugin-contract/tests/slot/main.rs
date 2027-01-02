@@ -1101,9 +1101,14 @@ fn main() {
     session_over_hostings!(a_save_during_a_move_is_answered_after_it);
     session_over_hostings!(names_are_there_with_the_plugin);
     session_over_hostings!(the_bypass_and_the_track_are_saved);
+    session_over_hostings!(a_bypass_knob_turned_with_no_plugin_is_what_is_saved);
     session_over_hostings!(an_empty_slot_with_a_processor_needs_no_block);
     session_over_hostings!(polling_for_events_answers_every_call);
     for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::server::a_save_outlives_the_server_of_the_plugin_before"),
+            Box::new(move || session::a_save_outlives_the_server_of_the_plugin_before(format)),
+        );
         trial(
             &format!("{format}::server::a_save_of_a_dead_server_fails_with_what_is_known"),
             Box::new(move || session::a_save_of_a_dead_server_fails_with_what_is_known(format)),

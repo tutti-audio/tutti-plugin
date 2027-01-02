@@ -159,8 +159,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
     /// would wait inside a `RealtimeScope`, as an audio callback is marked.
     ///
     /// Drop the [`SlotBlock`] before the thread that holds it calls
-    /// [`wait`](crate::PluginSlot::wait): a move needs the plugin back, so `wait` returns an error
-    /// there.
+    /// [`wait`](crate::PluginSlot::wait): a move needs the plugin back, so `wait` panics there.
     ///
     /// # Errors
     ///

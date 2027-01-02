@@ -10,8 +10,9 @@ use std::task::Wake;
 use tutti_buffers::ChannelMap;
 
 use tutti_plugin_slot::{Call, Epoch, SaveError};
-use tutti_plugin_types::{ErrorKind, Notice, TrackInfo};
+use tutti_plugin_types::{Activation, ErrorKind, Notice, TrackInfo};
 use tutti_shared_plugin::transcript::Kind;
+use tutti_units::Latency;
 
 use super::*;
 #[cfg(target_os = "linux")]
@@ -161,6 +162,78 @@ pub(crate) fn the_node_epoch_changes_when_a_node_no_longer_fits<P: Instance>(
     let call = slot.replace(load(), setup.clone()).expect("asked");
     slot.wait(call).expect("replaced");
     changed(&slot, "other knobs");
+
+    // A save of a plugin with a latency, restored over what has none, with no plugin there.
+    load_scripted(&mut slot, spec::script::DELAY, spec::trigger::LATENCY, 0.5);
+    said(
+        &mut slot,
+        |event| matches!(event, SlotEvent::Started { latency: Some(latency) } if *latency != Latency::ZERO),
+    );
+    let late = saved(&mut slot);
+    let call = slot.replace(load(), setup.clone()).expect("asked");
+    slot.wait(call).expect("replaced");
+    let made = slot.node_epoch();
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+    let call = slot.restore(&late).expect("asked");
+    slot.wait(call).expect("restored");
+    install(&mut slot, load());
+    assert_eq!(
+        slot.activation().map(Activation::latency),
+        late.activation.as_ref().map(Activation::latency)
+    );
+    assert_ne!(slot.node_epoch(), made, "the latency of a restored save");
+}
+
+/// Where the plugin has a parameter for its bypass, that knob is all that says it, also with no
+/// plugin there.
+pub(crate) fn a_bypass_knob_turned_with_no_plugin_is_what_is_saved<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let mode = |saved: &SavedSlot| {
+        let found = saved.params.iter().find(|p| p.id == id(spec::id::MODE));
+        found.map(|p| p.value.get())
+    };
+    install(&mut slot, load());
+    // With this in its state at its activation, the test plugin's `Mode` is its bypass.
+    load_scripted(&mut slot, 0, spec::trigger::EXTRA_FLAGS, 0.5);
+    let call = slot.configure(narrower(setup)).expect("asked");
+    slot.wait(call).expect("configured");
+    slot.set_bypass(true);
+    assert_eq!(
+        mode(&saved(&mut slot)),
+        Some(1.0),
+        "the knob has the bypass"
+    );
+    slot.set_bypass(false);
+    let _ = saved(&mut slot);
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+
+    knob(&slot, spec::id::MODE, 1.0);
+    let kept = saved(&mut slot);
+    assert_eq!((kept.bypass, mode(&kept)), (None, Some(1.0)));
+    install(&mut slot, load());
+    assert_eq!(mode(&saved(&mut slot)), Some(1.0), "installed again");
+
+    // Bypassed and not, with no plugin: the knob follows.
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+    slot.set_bypass(false);
+    let off = saved(&mut slot);
+    assert_eq!((off.bypass, mode(&off)), (None, Some(0.0)));
+    slot.set_bypass(true);
+    let on = saved(&mut slot);
+    assert_eq!((on.bypass, mode(&on)), (None, Some(1.0)));
+
+    // The save given to another instance, and to this slot's next.
+    let call = slot.restore(&kept).expect("asked");
+    slot.wait(call).expect("restored");
+    install(&mut slot, load());
+    let after = saved(&mut slot);
+    assert_eq!((after.bypass, mode(&after)), (None, Some(1.0)));
 }
 
 /// A save asked while a plugin is on its way is answered with what plays after.
@@ -211,6 +284,30 @@ pub(crate) fn a_save_during_a_move_is_answered_after_it<P: Instance>(
     let call = slot.remove().expect("asked");
     slot.wait(call).expect("removed");
     assert_eq!(gain_of(&saved(&mut slot)), Some(0.125));
+}
+
+/// A save asked while another plugin is on its way is answered with that one, also when the
+/// server of the one before ends meanwhile.
+pub(crate) fn a_save_outlives_the_server_of_the_plugin_before(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let (old, new) = (server(), server());
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    install(&mut slot, in_server(&old, &files, format));
+    knob(&slot, spec::id::GAIN, 0.25);
+    let replace = slot
+        .replace(in_server(&new, &files, format), setup)
+        .unwrap_or_else(|refused| panic!("{refused}"));
+    let save = slot.save();
+    old.kill();
+    let start = Instant::now();
+    while old.exit_status().is_none() {
+        assert!(start.elapsed() < LIMIT, "the server did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let saved = slot.wait(save).expect("the new one is asked");
+    slot.wait(replace).expect("replaced");
+    assert!(saved.state.is_some());
 }
 
 /// A save of a plugin whose server is gone fails, with what the slot has.

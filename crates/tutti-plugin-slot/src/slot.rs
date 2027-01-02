@@ -291,6 +291,11 @@ pub struct PluginSlot<P: Instance, F: Float = f32> {
     node_epoch: Epoch,
     /// The saves not yet asked of an instance, as a move runs.
     saves: Vec<CallId>,
+    /// Why an instance ended while another was on its way: the saves that wait fail with it if
+    /// that one fails too.
+    lost: Option<Error>,
+    /// A notice that the parameters are described anew, told once they are.
+    renamed: Option<Notice>,
     /// The parameters the app pushes by itself, kept over a change of knobs.
     driven: Vec<ParamId>,
     /// How often the app has changed a setting.
@@ -352,8 +357,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         let values: Vec<_> = saved.params.iter().map(|p| (p.id, p.value)).collect();
         let (knobs, params) = Knobs::new(&values);
         let names = saved_names(&saved.params);
+        let bypass_id = saved.bypass_param.filter(|&id| params.param(id).is_some());
         let settings = Settings {
-            bypass: saved.bypass,
+            bypass: saved.bypass.filter(|_| bypass_id.is_none()),
             track: saved.track_name.map(|name| track_named(None, name)),
         };
         let last = KeptState::new(saved.state, &saved.params, knobs.now(false));
@@ -375,9 +381,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             unanswered: Vec::new(),
             plugin: saved.plugin,
             names,
-            bypass_id: None,
+            bypass_id,
             node_epoch: Epoch(0),
             saves: Vec::new(),
+            lost: None,
+            renamed: None,
             driven: Vec::new(),
             changes: 0,
             processors: 0,
@@ -476,6 +484,12 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         Some(knob.load().get() >= 0.5)
     }
 
+    /// The slot's own knob for the bypass, which it also has with no plugin.
+    fn own_bypass(&self) -> Option<bool> {
+        let knob = self.bypass_id.and_then(|id| self.params.param(id))?;
+        Some(knob.load().get() >= 0.5)
+    }
+
     /// Starts the move to `new`, with no move running.
     fn move_to(&mut self, new: IncomingPlugin<P>) -> Call<()> {
         let call = self.new_call(Answer::done);
@@ -532,7 +546,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// # Errors
     ///
     /// The call is answered with a [`SaveError`], which has what is known, when the plugin ended,
-    /// also in the move that the save waits for, did not answer within its limit, or refused.
+    /// also in the move that the save waits for and with no other to take over, did not answer
+    /// within its limit, or refused.
     pub fn save(&mut self) -> Call<SavedSlot, SaveError> {
         self.finish_move();
         let call = self.new_call(Answer::saved);
@@ -588,12 +603,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 })
             })
             .collect();
+        let bypass_param = self.bypass_id.filter(|&id| knobs.value(id).is_some());
         SavedSlot {
             plugin: self.plugin.clone(),
             state: self.last.state.clone(),
             params,
             activation: self.activation.clone(),
-            bypass: self.settings.bypass,
+            bypass: self.settings.bypass.filter(|_| bypass_param.is_none()),
+            bypass_param,
             track_name: self
                 .settings
                 .track
@@ -755,7 +772,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.check_plugin(saved, "restore_under_knobs: saved of another plugin")?;
         self.take_under(saved);
         // What was set on this slot goes over what is saved, as a knob turned does.
-        self.settings.bypass = self.settings.bypass.or(saved.bypass);
+        match self.bypass_id.and_then(|id| self.params.param(id)) {
+            Some(knob) => {
+                if let Some(is_bypassed) = self.settings.bypass.take() {
+                    knob.store(bypass_value(is_bypassed));
+                }
+            }
+            None => self.settings.bypass = self.settings.bypass.or(saved.bypass),
+        }
         if self.settings.track.is_none() {
             self.settings.track = saved.track_name.clone().map(|name| track_named(None, name));
         }
@@ -793,11 +817,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.names = saved_names(&saved.params);
         self.last = KeptState::new(saved.state.clone(), &saved.params, knobs.now(false));
         drop(knobs);
+        self.bypass_id = saved
+            .bypass_param
+            .filter(|&id| self.params.param(id).is_some());
         // A bypass asked for while it had no plugin is older than the knob that is restored.
-        let has_bypass_knob = self
-            .bypass_id
-            .is_some_and(|id| saved.params.iter().any(|param| param.id == id));
-        if has_bypass_knob {
+        if self.bypass_id.is_some() {
             self.settings.bypass = None;
         }
         if self.plugin != saved.plugin {
@@ -809,9 +833,15 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             (Some(old), Some(new)) => old.ports() != new.ports() || old.layout() != new.layout(),
             (old, new) => old.is_some() != new.is_some(),
         };
+        let has_other_latency = match (&self.activation, &saved.activation) {
+            (Some(old), Some(new)) => old.latency() != new.latency(),
+            _ => false,
+        };
         self.activation.clone_from(&saved.activation);
         if has_other_shape {
             self.change_shape();
+        } else if has_other_latency {
+            self.change_node();
         }
     }
 
@@ -850,6 +880,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.last = KeptState::new(saved.state.clone(), &saved.params, knobs.now(false));
         self.last.over.extend(set_since);
         drop(knobs);
+        self.bypass_id = self.bypass_id.or(saved
+            .bypass_param
+            .filter(|&id| self.params.param(id).is_some()));
         let has_other_shape = self.activation.is_none() && saved.activation.is_some();
         if has_other_shape {
             self.activation.clone_from(&saved.activation);
@@ -941,7 +974,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             } => {
                 self.tell(live, &settings);
             }
-            Life::Moving { .. } | Life::Empty => {}
+            // With no instance, a knob the slot has for it is what is kept.
+            Life::Moving { .. } | Life::Empty => {
+                let knob = self.bypass_id.and_then(|id| self.params.param(id));
+                if let (Some(knob), Some(is_bypassed)) = (knob, settings.bypass) {
+                    knob.store(bypass_value(is_bypassed));
+                    self.settings.bypass = None;
+                }
+            }
         }
         self.life = life;
         self.waker.wake_by_ref();
@@ -1446,6 +1486,22 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         asks
     }
 
+    /// Answers the saves that wait for a move with `error`.
+    fn fail_saves(&mut self, error: &Error) {
+        for call in std::mem::take(&mut self.saves) {
+            self.answer(Some(call), Err(error.clone()));
+        }
+    }
+
+    /// As [`gone`](Self::gone), while another instance is on its way: it answers the saves that
+    /// wait, if it gets there.
+    fn gone_before_another(&mut self, open: VecDeque<UnansweredCall>, error: Error) {
+        let saves = std::mem::take(&mut self.saves);
+        self.gone(open, None, error.clone());
+        self.saves = saves;
+        self.lost = Some(error);
+    }
+
     /// The one way an instance goes that no other takes the place of, whatever the reason:
     /// [`SlotEvent::Ended`] says it. The processor goes with it, and every call it had not
     /// answered fails.
@@ -1469,9 +1525,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
         self.answer(call, Err(error.clone()));
         // Those that wait for a move to end: what this instance had changed is lost to them.
-        for call in std::mem::take(&mut self.saves) {
-            self.answer(Some(call), Err(error.clone()));
-        }
+        self.fail_saves(&error);
         self.events.push_back(SlotEvent::Ended(error));
         Life::Empty
     }
@@ -1515,7 +1569,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 if let Some(error) = error
                     && let Some(live) = old.take()
                 {
-                    self.gone(live.open, None, error);
+                    self.gone_before_another(live.open, error);
                 }
                 let step = self.restore_into(new);
                 (Life::Moving { old, step, call }, true)
@@ -1609,7 +1663,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         if let Some(error) = self.look(live, cx).ended
             && let Some(live) = old.take()
         {
-            self.gone(live.open, None, error);
+            self.gone_before_another(live.open, error);
         }
     }
 
@@ -1646,7 +1700,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 // An install goes on: what the new one gets is known.
                 return match then {
                     AfterAnswer::Install(..) => {
-                        self.gone(open, None, error);
+                        self.gone_before_another(open, error);
                         let step = Step::Answering(then);
                         (
                             Life::Moving {
@@ -1703,9 +1757,6 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 let Some(processor) = self.take_processor() else {
                     return stay(Some(live), AfterAnswer::Remove);
                 };
-                if let Some(is_bypassed) = self.bypass_knob(&live.control) {
-                    self.settings.bypass = Some(is_bypassed);
-                }
                 // The processor before the instance it is of.
                 drop(processor);
                 drop(live);
@@ -1762,7 +1813,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                         && let Some(notice) = self.told(notice, read).renamed
                     {
                         // The next activation describes the parameters anew.
-                        self.events.push_back(SlotEvent::Notice(notice));
+                        self.renamed = Some(notice);
                     }
                 }
                 let from = From::Same {
@@ -1910,15 +1961,13 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         drop(knobs);
         // Where the bypass is a parameter, it goes as a value, and the reading brings the knob it.
         let bypass_param = P::bypass_param(&control);
-        let carried = match (&from, &old) {
-            (
-                From::New {
-                    replacement: Some(_),
-                    ..
-                },
-                Some(old),
-            ) => self
-                .bypass_knob(&old.control)
+        let carried = match &from {
+            From::New {
+                replacement: Some(_),
+                ..
+            } => old
+                .as_ref()
+                .map_or_else(|| self.own_bypass(), |old| self.bypass_knob(&old.control))
                 .filter(|&is_bypassed| is_bypassed),
             _ => None,
         };
@@ -2046,7 +2095,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 if let Some(setup) = replacement {
                     // Looked at again: it can have been turned since the new one was told.
                     if self.settings.bypass.is_none() {
-                        carried = old.as_ref().and_then(|old| self.bypass_knob(&old.control));
+                        carried = old.as_ref().map_or_else(
+                            || self.own_bypass(),
+                            |old| self.bypass_knob(&old.control),
+                        );
                     }
                     self.setup = setup;
                 }
@@ -2067,6 +2119,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             _ => {}
         }
         self.bypass_id = P::bypass_param(&live.control);
+        self.lost = None;
         let mut replaced = None;
         if let Some((made, params)) = made.take() {
             replaced = Some(std::mem::replace(&mut *knobs, made));
@@ -2143,6 +2196,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             self.settings.bypass = None;
         }
         self.activation = Some(activation);
+        if let Some(notice) = self.renamed.take() {
+            self.events.push_back(SlotEvent::Notice(notice));
+        }
         self.events.push_back(SlotEvent::ValuesRead);
         self.events.push_back(SlotEvent::Started { latency });
         self.answer(call, answer);
@@ -2159,6 +2215,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     fn failed(&mut self, old: Option<Live<P>>, call: Option<CallId>, error: Error) -> Life<P, F> {
         let Some(live) = old else {
             self.answer(call, Err(error));
+            if let Some(lost) = self.lost.take() {
+                self.fail_saves(&lost);
+            }
             return Life::Empty;
         };
         if call.is_none() {
