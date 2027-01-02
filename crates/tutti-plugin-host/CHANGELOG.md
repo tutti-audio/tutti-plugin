@@ -9,7 +9,8 @@
 - **Breaking:** events of one frame reach the plugin in the order pushed, but that a note-off of a
   note already sounding goes ahead of the note-ons of its key, and MIDI and SysEx messages for no
   one note go ahead of the note-ons pushed before them. Before, they were grouped by kind, so that
-  a key struck, released and struck again in one frame ended silent.
+  a key struck, released and struck again in one frame ended silent. A channel mode message that
+  ends notes (controllers 120 and 123 to 127) stays where it was pushed.
 - `tutti-plugin-client`: a block that fails after its deadline resets the plugin before its next
   block. Before, the failure was dropped.
 - `tutti-plugin-client`: events of a block that is not sent, and that a plugin slot keeps, are not
