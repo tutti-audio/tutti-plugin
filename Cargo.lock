@@ -1770,6 +1770,7 @@ name = "tutti-plugin-slot"
 version = "0.1.0"
 dependencies = [
  "arrayvec",
+ "libtest-mimic",
  "loom",
  "serde",
  "serde_json",
@@ -1780,7 +1781,9 @@ dependencies = [
  "tutti-plugin-client",
  "tutti-plugin-db",
  "tutti-plugin-host",
+ "tutti-plugin-server",
  "tutti-plugin-types",
+ "tutti-rt-main-thread",
  "tutti-rt-notify",
  "tutti-units",
 ]
