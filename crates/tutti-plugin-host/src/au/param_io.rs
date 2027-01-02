@@ -312,7 +312,6 @@ impl ControllerBinding for AuControllerBinding {
             for (shared, param) in self.ranges.iter().zip(&self.table.0) {
                 shared.store(param.range);
             }
-            self.plugin.about.given.forget_all();
         }
         raised
     }

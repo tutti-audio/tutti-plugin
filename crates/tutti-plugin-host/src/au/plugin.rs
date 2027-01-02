@@ -47,6 +47,8 @@ pub(crate) struct About {
     pub(crate) is_state_checked: bool,
     /// What the host gave the unit's parameters, to know an edit that only repeats it.
     pub(crate) given: GivenValues,
+    /// The host loaded a state or a preset that no take has told of.
+    has_loaded: bool,
     /// Wakes the reply that waits for the unit.
     pub(crate) waker: CompletionWaker,
 }
@@ -110,6 +112,7 @@ impl AuPlugin {
                 is_elsewhere,
                 is_state_checked: is_elsewhere || is_version_3,
                 given: GivenValues::default(),
+                has_loaded: false,
                 waker,
             }),
             unit,
@@ -146,7 +149,7 @@ impl<S: Activity> AuPlugin<S> {
         state::load(&mut self.unit, owner, state, purpose)?;
         // An empty state loads nothing.
         if !state.component.is_empty() {
-            self.record_loaded();
+            self.note_load();
         }
         Ok(())
     }
@@ -158,12 +161,26 @@ impl<S: Activity> AuPlugin<S> {
     ) -> Result<(), Error> {
         let owner = self.state_owner();
         presets::load(&mut self.unit, owner, location, key)?;
-        self.record_loaded();
+        self.note_load();
         Ok(())
     }
 
-    /// Records the values a state or a preset loaded: a report of them is no edit.
-    fn record_loaded(&mut self) {
+    /// A load of the host's went through: its values are recorded, and the next take tells of
+    /// new values, which a unit need not do itself.
+    fn note_load(&mut self) {
+        self.about.has_loaded = true;
+        self.record_loaded();
+    }
+
+    /// Whether the host loaded something since the last call.
+    pub(crate) fn take_load(&mut self) -> bool {
+        std::mem::take(&mut self.about.has_loaded)
+    }
+
+    /// Records the values the unit has now as loaded, by the host or by the unit itself: a report
+    /// of them is no edit. A unit in another process may still be read with a value from before a
+    /// block that has just run: a turn back to just that value would then be taken for a report.
+    pub(crate) fn record_loaded(&mut self) {
         for param in &self.table().0 {
             let value = param.reading().ok().map(|reading| reading.value);
             self.about.given.load(param.id, value);

@@ -107,7 +107,10 @@
 //!   [`Notice::Edit`](crate::Notice::Edit) when it only repeats what you gave: the last value, or
 //!   an earlier one of the last 32 pushed to blocks that the parameter no longer reads. An older
 //!   one comes to you as an edit. After a state or a preset,
-//!   [`Notice::ParamsChanged`](crate::Notice::ParamsChanged) says to read the values again.
+//!   [`Notice::ParamsChanged`](crate::Notice::ParamsChanged) says to read the values again. A
+//!   deactivation forgets what was set and pushed, so a late report of it then comes as an edit.
+//!   Telling them apart reads the parameter a report names, and every parameter when the unit has
+//!   new values: for a unit in another process these may be calls to it.
 //! - ARA is for version 2 units. One of version 3, or one the system runs in a process of its own,
 //!   has no ARA factory.
 //!

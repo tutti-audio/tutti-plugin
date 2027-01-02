@@ -14,6 +14,9 @@ use tutti_units::Normalized;
 /// How many of the last values pushed to blocks are kept of a parameter.
 const PUSHED_KEPT: u32 = 32;
 
+/// A place of [`PushedValues`] that nothing was written to: its value is a NaN, which no push is.
+const NOTHING: u64 = u64::MAX;
+
 /// The last values pushed to blocks for one parameter, as the format was given them. The audio
 /// thread writes, one at a time, and the main thread reads: nothing allocates, locks or waits.
 #[derive(Debug)]
@@ -28,7 +31,7 @@ impl Default for PushedValues {
     fn default() -> PushedValues {
         PushedValues {
             count: AtomicU32::new(0),
-            values: [const { AtomicU64::new(0) }; PUSHED_KEPT as usize],
+            values: [const { AtomicU64::new(NOTHING) }; PUSHED_KEPT as usize],
         }
     }
 }
@@ -56,9 +59,14 @@ impl PushedValues {
             let number = newest.wrapping_sub(back);
             let word = self.values[(number % PUSHED_KEPT) as usize].load(Ordering::Relaxed);
             // One written over since is newer than what was asked for here.
-            let is_this_one = (word >> 32) as u32 == number;
-            is_this_one.then(|| f32::from_bits(word as u32))
+            let value = f32::from_bits(word as u32);
+            ((word >> 32) as u32 == number && !value.is_nan()).then_some(value)
         })
+    }
+
+    /// The values that are kept, newest first.
+    fn newest(&self) -> impl Iterator<Item = f32> + '_ {
+        self.since(self.count().wrapping_sub(PUSHED_KEPT))
     }
 }
 
@@ -71,8 +79,6 @@ pub(crate) struct GivenValue {
     set_at: u32,
     /// What the last state or preset loaded.
     loaded: Option<Normalized>,
-    /// Values pushed up to here are no longer looked at.
-    forgotten_at: u32,
 }
 
 impl GivenValue {
@@ -93,15 +99,13 @@ impl GivenValue {
         self.set = None;
     }
 
-    /// Nothing given so far is repeated from here: the plugin's user, or the plugin itself, has
-    /// changed the parameter.
+    /// The plugin's user, or the plugin itself, has changed the parameter: what was set or
+    /// loaded before is no longer what the host gave. A push may still be told, later than this.
     pub(crate) fn forget(&mut self, pushed: Option<&PushedValues>) {
-        let count = count_of(pushed);
         *self = GivenValue {
             set: None,
-            set_at: count,
+            set_at: count_of(pushed),
             loaded: None,
-            forgotten_at: count,
         };
     }
 
@@ -109,12 +113,11 @@ impl GivenValue {
     pub(crate) fn restart_count(&mut self) {
         self.set = None;
         self.set_at = 0;
-        self.forgotten_at = 0;
     }
 
     /// Whether an edit to `value` with no gesture around it only repeats what the host gave, when
     /// the parameter reads `standing` now. One that does not is the plugin's news, and from then
-    /// on nothing given before is repeated.
+    /// on what was set or loaded before is not repeated.
     ///
     /// It repeats the host if it is the last value given, or an earlier one that no longer
     /// stands. An earlier one that the parameter does read now is a change back to it, which is
@@ -130,19 +133,17 @@ impl GivenValue {
         pushed: Option<&PushedValues>,
         normalize: impl Fn(f32) -> Option<Normalized>,
     ) -> bool {
-        let pushed_since = |count| {
-            pushed
-                .into_iter()
-                .flat_map(move |pushed| pushed.since(count))
-        };
-        let last = pushed_since(self.set_at)
-            .next()
+        let last = pushed
+            .and_then(|pushed| pushed.since(self.set_at).next())
             .and_then(&normalize)
             .or(self.set)
             .or(self.loaded);
         let was_given = self.set == Some(value)
             || self.loaded == Some(value)
-            || pushed_since(self.forgotten_at).any(|pushed| normalize(pushed) == Some(value));
+            || pushed
+                .into_iter()
+                .flat_map(PushedValues::newest)
+                .any(|pushed| normalize(pushed) == Some(value));
         let is_repeated =
             last == Some(value) || was_given && standing.is_some_and(|standing| standing != value);
         if !is_repeated {
@@ -295,8 +296,8 @@ mod tests {
         pushed.record(0.125);
         pushed.record(0.25);
         assert!(!is_held_back(&mut given, &pushed, 0.5, 0.5));
-        // What was pushed before it is no longer what the host gave.
-        assert!(!is_held_back(&mut given, &pushed, 0.125, 0.5));
+        // A push can be told later than that, and is still an echo where it does not stand.
+        assert!(is_held_back(&mut given, &pushed, 0.125, 0.5));
         assert!(!is_held_back(&mut given, &pushed, 0.25, 0.25));
     }
 
@@ -307,13 +308,32 @@ mod tests {
         pushed.record(0.125);
         given.load(Some(at(0.5)), Some(&pushed));
         assert!(is_held_back(&mut given, &pushed, 0.5, 0.5));
-        // Pushed before the load, so no longer what the host gave.
-        assert!(!is_held_back(&mut given, &pushed, 0.125, 0.5));
+        // Pushed before the load, and told after it: the parameter reads what was loaded.
+        assert!(is_held_back(&mut given, &pushed, 0.125, 0.5));
 
         given.load(Some(at(0.5)), Some(&pushed));
         pushed.record(0.25);
         // A change back to what the load gave, which the parameter reads.
         assert!(!is_held_back(&mut given, &pushed, 0.5, 0.5));
+    }
+
+    #[test]
+    fn a_turn_back_to_what_was_set_before_new_values_is_an_edit() {
+        let pushed = PushedValues::default();
+        let mut given = GivenValue::default();
+        given.set(Some(at(0.75)), Some(&pushed));
+        // A preset of the plugin's own, whose values are recorded as a load's.
+        given.load(Some(at(0.5)), Some(&pushed));
+        assert!(is_held_back(&mut given, &pushed, 0.5, 0.5));
+        assert!(!is_held_back(&mut given, &pushed, 0.75, 0.75));
+    }
+
+    #[test]
+    fn a_place_nothing_was_pushed_to_holds_no_value() {
+        let pushed = PushedValues::default();
+        assert_eq!(pushed.newest().next(), None);
+        pushed.record(0.0);
+        assert_eq!(pushed.newest().collect::<Vec<_>>(), [0.0]);
     }
 
     #[test]
@@ -325,7 +345,9 @@ mod tests {
         assert!(!given.is_repeated_by(ids[0], at(0.125), Some(at(0.5)), normalize));
         assert!(given.is_repeated_by(ids[1], at(0.125), Some(at(0.5)), normalize));
         given.forget_all();
-        assert!(!given.is_repeated_by(ids[1], at(0.125), Some(at(0.5)), normalize));
+        assert!(given.is_repeated_by(ids[1], at(0.125), Some(at(0.5)), normalize));
+        // The parameter reads it: it is there again.
+        assert!(!given.is_repeated_by(ids[1], at(0.125), Some(at(0.125)), normalize));
     }
 
     #[test]
