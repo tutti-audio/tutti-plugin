@@ -92,6 +92,10 @@ pub(crate) fn start(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    // macOS marks a socket or a pipe not to be inherited a moment after it makes it: without this a
+    // probe started meanwhile would hold an end of a plugin server's channel for as long as it runs.
+    #[cfg(target_os = "macos")]
+    tutti_ipc_shm::pass_nothing_on(&mut command);
     let child = SharedChild::spawn(&mut command)
         .map(Arc::new)
         .map_err(|source| {

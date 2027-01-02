@@ -315,3 +315,32 @@ fn is_running(id: u32) -> bool {
     // SAFETY: signal 0 sends nothing: the call says whether the process is there.
     unsafe { libc::kill(id, 0) == 0 }
 }
+
+/// A socket that the app leaves to be inherited, as macOS makes each one before it is marked, does
+/// not reach a server. Linux marks a socket as it is made, and the client does nothing there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_gets_no_socket_that_the_app_leaves_open() {
+    use std::os::fd::AsRawFd;
+
+    let plugin_files = PluginFiles::new();
+    let counting = |name: &str| {
+        let folder = plugin_files.path(&format!("{name}-counts"));
+        std::fs::create_dir(&folder).expect("a folder");
+        let mode = format!("count-sockets({})", folder.display());
+        (plugin_files.fault(Format::Clap, name, &mode), folder)
+    };
+    let (file, folder) = counting("before");
+    drop(started_at_once(1, &file));
+    let before = counted(&folder)[0].1;
+
+    let (open, _other) = std::os::unix::net::UnixStream::pair().expect("a pair");
+    // SAFETY: an open descriptor, and a command whose argument is an integer.
+    assert_eq!(
+        unsafe { libc::fcntl(open.as_raw_fd(), libc::F_SETFD, 0) },
+        0
+    );
+    let (file, folder) = counting("after");
+    drop(started_at_once(1, &file));
+    assert_eq!(counted(&folder)[0].1, before);
+}

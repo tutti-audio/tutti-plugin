@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, MutexGuard, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -45,22 +45,6 @@ use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{
     Answer, Ask, Hello, MAX_MESSAGE, Message, PROTOCOL, SERVER_FLAG, Unnumbered, VERSION,
 };
-
-/// On Apple's systems, keeps this crate's channels and starts apart, one at a time, while the
-/// guard lives. There a socket or a pipe is made so that a new process inherits it, and only then
-/// marked not to be: a start in between would give its server an end of another's channel, and that
-/// one would not see its client go. It is held from the making of a channel to the end of the start
-/// of its process, which covers the pipe the standard library makes for the start too.
-///
-/// It cannot cover a process that the app, or a library in it, starts by itself at that moment.
-///
-/// Linux marks each descriptor as it is made, and on Windows nothing of a channel can be
-/// inherited: the standard library keeps its own starts apart, for the handles it makes.
-fn keep_starts_apart() -> Option<std::sync::MutexGuard<'static, ()>> {
-    static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    // The lock holds nothing that a panic could leave half done.
-    cfg!(target_vendor = "apple").then(|| STARTING.lock().unwrap_or_else(PoisonError::into_inner))
-}
 
 /// How long a server whose channel has ended has to exit before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(1);
@@ -542,16 +526,21 @@ impl Connection {
             };
             Error::new(kind, format!("spawn: {what}")).with_source(e)
         };
-        let apart = keep_starts_apart();
         let (sender, receiver, child_end) =
             channel(MAX_MESSAGE).map_err(|e| failed("no channel", e))?;
         let stop = receiver.shutdown_handle();
         let mut command = Command::new(program);
         command.arg(SERVER_FLAG).stdin(Stdio::piped());
+        // macOS marks a socket or a pipe not to be inherited a moment after it makes it, so a
+        // start meanwhile would give its server an end of another's channel, and that one would
+        // not see its client go. The server gets what is shared with it after this, and nothing
+        // else of this process. A child marks them as it starts and holds them until its program
+        // runs; a process that the app, or a library in it, starts by itself is not covered.
+        #[cfg(target_os = "macos")]
+        tutti_ipc_shm::pass_nothing_on(&mut command);
         let share = child_end.share_with(&mut command);
         let (mut leader, group) = Group::spawn(command)
             .map_err(|e| failed(&format!("{} did not start", program.display()), e))?;
-        drop(apart);
         let stdin = leader.take_stdin();
         let handles = share.handles(leader.child());
 
@@ -631,10 +620,7 @@ impl Connection {
         let failed = |what: &str, e: std::io::Error| {
             Error::new(ErrorKind::Io, format!("connect: {what}")).with_source(e)
         };
-        // No process is started for this channel, and one started now for another must not have it.
-        let apart = keep_starts_apart();
         let (sender, receiver, end) = channel(MAX_MESSAGE).map_err(|e| failed("no channel", e))?;
-        drop(apart);
         let stop = receiver.shutdown_handle();
         let progress = Progress::default();
         let (queue, queued) = mpsc::channel();

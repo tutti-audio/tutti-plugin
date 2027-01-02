@@ -61,6 +61,7 @@ rustix.workspace = true
 
 # The workgroup of the app's audio device.
 [target.'cfg(target_os = "macos")'.dependencies]
+tutti-ipc-shm.workspace = true
 tutti-ipc-workgroup.workspace = true
 
 [target.'cfg(windows)'.dependencies]
