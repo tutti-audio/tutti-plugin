@@ -1116,6 +1116,7 @@ fn main() {
     session_over_hostings!(a_restart_asked_as_a_replacement_fails_is_done);
     session_over_hostings!(a_restart_asked_after_a_configure_is_done_at_once);
     session_over_hostings!(a_kept_restart_is_started_when_asked);
+    session_over_hostings!(a_restart_done_within_the_call_wakes);
     // VST 3 in this process only: there the controller has asked as the call returns.
     trial(
         "vst3::a_restart_not_yet_looked_at_is_started",
