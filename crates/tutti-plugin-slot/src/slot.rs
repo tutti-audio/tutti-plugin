@@ -15,7 +15,7 @@ use tutti_plugin_types::{
 };
 use tutti_rt_notify::Listener;
 use tutti_rt_notify::Notifiers;
-use tutti_units::{Frame, Normalized};
+use tutti_units::{Frame, Losses, Normalized};
 
 use crate::calls::{Answer, Call, CallId, InstallError, Place, Setting, SlotEvent, next_number};
 use crate::fade::Joint;
@@ -898,6 +898,12 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     #[must_use]
     pub fn accepts(&self) -> Option<&Accepts> {
         self.accepts.as_ref()
+    }
+
+    /// [`SlotProcessor::events_dropped`], for the thread that has the slot.
+    #[must_use]
+    pub fn events_dropped(&self) -> Losses {
+        Losses::refused(self.slot.unsent.dropped())
     }
 
     /// Whether the plugin of the newest activation plays the other sample type than the slot's,

@@ -2,7 +2,7 @@
 
 use tutti_events::Timed;
 use tutti_plugin_types::{Capacity, Event, MAX_SYSEX_BYTES, PushError, PushErrorKind};
-use tutti_units::{Losses, Samples};
+use tutti_units::Samples;
 
 use crate::processor::Epoch;
 
@@ -25,8 +25,6 @@ pub(crate) struct Kept {
     reserved: usize,
     /// The notes epoch the events are for.
     epoch: Epoch,
-    /// Those that will never be pushed again, in all.
-    dropped: u64,
 }
 
 impl Kept {
@@ -42,7 +40,6 @@ impl Kept {
             most,
             reserved,
             epoch,
-            dropped: 0,
         }
     }
 
@@ -69,22 +66,19 @@ impl Kept {
     }
 
     /// Drops what was kept for notes that are over since: another instance, a restart, a reset.
-    pub(crate) fn follow(&mut self, epoch: Epoch) {
-        if std::mem::replace(&mut self.epoch, epoch) != epoch {
-            self.drop_all();
+    /// Returns how many those are.
+    pub(crate) fn follow(&mut self, epoch: Epoch) -> u64 {
+        if std::mem::replace(&mut self.epoch, epoch) == epoch {
+            return 0;
         }
+        self.drop_all()
     }
 
-    /// Forgets them all, which the plugin never gets.
-    pub(crate) fn drop_all(&mut self) {
-        self.dropped = self
-            .dropped
-            .saturating_add(u64::try_from(self.events.len()).unwrap_or(u64::MAX));
+    /// Forgets them all, which the plugin never gets. Returns how many those are.
+    pub(crate) fn drop_all(&mut self) -> u64 {
+        let dropped = u64::try_from(self.events.len()).unwrap_or(u64::MAX);
         self.clear();
-    }
-
-    pub(crate) fn dropped(&self) -> Losses {
-        Losses::refused(self.dropped)
+        dropped
     }
 
     /// Keeps an event no block has taken, with the room a block has for events.
