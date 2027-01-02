@@ -387,6 +387,14 @@ pub(crate) const EDIT_THEN_VALUES: u8 = 115;
 pub(crate) const REFUSE_GAIN_SET: u8 = 116;
 pub(crate) const EDIT_AT_SET: u8 = 122;
 pub(crate) const VALUES_AT_FLUSH: u8 = 123;
+/// `Tone` is then a knob like a plugin's quality or lookahead: away from its default the plugin reports
+/// [`LATENCY_STEP`] frames more than its script says, and turning it there or back asks to be restarted (CLAP: `request_restart`, then
+/// `latency.changed` from `activate`; VST 3: `kLatencyChanged` from `setParamNormalized`).
+pub(crate) const LATENCY_KNOB: u8 = 124;
+/// The frames [`LATENCY_KNOB`] adds.
+pub(crate) const LATENCY_STEP: u32 = 64;
+/// In one call: the audio ports changed, and the plugin asks to be restarted.
+pub(crate) const PORTS_AND_RESTART: u8 = 125;
 
 /// More commands than either binding's queue holds.
 pub(crate) const FLOOD_COMMANDS: u32 = 300;
