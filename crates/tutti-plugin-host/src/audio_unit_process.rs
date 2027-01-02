@@ -28,6 +28,8 @@ pub enum AudioUnitProcess {
     /// the same, the load fails with
     /// [`LoadedInProcess`](crate::ErrorKind::LoadedInProcess).
     ///
-    /// Such a unit differs from one in your process, as listed in [`limits`](crate::limits).
+    /// A unit in another process differs from one in yours, as listed in
+    /// [`limits`](crate::limits), also when the system put it there for
+    /// [`SystemDefault`](Self::SystemDefault).
     Separate,
 }

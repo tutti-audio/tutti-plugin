@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Waker;
 
-use tutti_au::{Component, Inactive, Plugin, State as Activity};
+use tutti_au::{Component, ComponentFlags, Inactive, Plugin, State as Activity};
 use tutti_buffers::Float;
 use tutti_plugin_db::non_blank;
 use tutti_plugin_db::{AuId, Format};
@@ -40,8 +40,10 @@ pub(crate) struct About {
     pub(crate) vendor: Option<String>,
     pub(crate) version: Option<String>,
     pub(crate) defaults: Defaults,
-    /// Another process renders the unit, as the app asked.
-    pub(crate) is_separate: bool,
+    /// Another process renders the unit, wherever the app asked for it to be.
+    pub(crate) is_elsewhere: bool,
+    /// The host looks whose a state is: the unit does not say that it did not take one.
+    pub(crate) is_state_checked: bool,
     /// Wakes the reply that waits for the unit.
     pub(crate) waker: CompletionWaker,
 }
@@ -82,12 +84,10 @@ impl<S: Activity> fmt::Debug for AuPlugin<S> {
 
 impl AuPlugin {
     /// A unit as the system made it: the values it has now are its defaults.
-    pub(crate) fn new(
-        unit: Plugin<Inactive>,
-        is_separate: bool,
-        waker: CompletionWaker,
-    ) -> AuPlugin {
+    pub(crate) fn new(unit: Plugin<Inactive>, waker: CompletionWaker) -> AuPlugin {
         let component = unit.component();
+        let is_elsewhere = !unit.is_loaded_in_process();
+        let is_version_3 = component.flags().contains(ComponentFlags::IS_V3_AUDIO_UNIT);
         let id = component.id();
         let id = AuId {
             kind: id.kind.to_bytes(),
@@ -104,7 +104,8 @@ impl AuPlugin {
                 vendor,
                 version,
                 defaults: Defaults::read(&unit.parameters()),
-                is_separate,
+                is_elsewhere,
+                is_state_checked: is_elsewhere || is_version_3,
                 waker,
             }),
             unit,
@@ -130,10 +131,10 @@ impl<S: Activity> AuPlugin<S> {
     }
 
     /// The unit a state given to this one may name, when the host has to look: a unit in another
-    /// process does not say that it did not take a state. One here says so itself, and may take
-    /// another's.
+    /// process, and one of version 3, does not say that it did not take a state. One of version 2
+    /// here says so itself, and may take another's.
     fn state_owner(&self) -> Option<Component> {
-        self.about.is_separate.then(|| self.unit.component())
+        self.about.is_state_checked.then(|| self.unit.component())
     }
 
     pub(crate) fn load_state(&mut self, state: &State, purpose: StatePurpose) -> Result<(), Error> {

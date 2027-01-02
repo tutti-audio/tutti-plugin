@@ -3,9 +3,11 @@
 ## Unreleased
 
 - `Plugin::load_in` with `AudioUnitProcess::Separate` loads an Audio Unit in a process other than
-  yours, or fails with `ErrorKind::LoadedInProcess`. `Plugin::load` is as before. A separate unit
-  is activated with a largest block of 512 frames at least, refuses a state or preset of another
-  unit, and tells of new values as the limits say.
+  yours, or fails with `ErrorKind::LoadedInProcess`. `Plugin::load` asks for the same process as
+  before.
+- An Audio Unit in a process other than yours, also one the system put there, is activated with a
+  largest block of 512 frames at least. It, and a unit of version 3 in your process, refuse a state
+  or preset of another unit.
 - A block of an Audio Unit scales a value by the range the unit has now. A range that moved, as
   a filter's highest cutoff does with the sample rate, was scaled by the old one for a value
   pushed to a block or set outside one.

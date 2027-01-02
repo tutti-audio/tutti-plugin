@@ -105,11 +105,14 @@
 //! - ARA is for version 2 units. One of version 3, or one the system runs in a process of its own,
 //!   has no ARA factory.
 //!
-//! An Audio Unit [in another process](crate::AudioUnitProcess::Separate):
+//! An Audio Unit in a process other than yours, which
+//! [`AudioUnitProcess::Separate`](crate::AudioUnitProcess::Separate) asks for and which the system
+//! often chooses for a unit of version 3:
 //!
-//! - The unit does not say that it did not take a state or a preset. One that names another unit is
-//!   refused here; one that names none, is damaged, or that the unit turns down for another reason,
-//!   is answered with success and changes nothing.
+//! - It does not say that it did not take a state or a preset, and a unit of version 3 in your
+//!   process does not either. For both, a state or preset that names another unit is refused here,
+//!   also one the unit would have taken from a related unit. One that names none, has damaged
+//!   contents, or is turned down for another reason is answered with success and changes nothing.
 //! - After a state a version 2 unit gives [`Notice::ParamsChanged`](crate::Notice::ParamsChanged)
 //!   and no edit of each parameter: read the values again.
 //! - A value you push to a block can come back to you as a [`Notice::Edit`](crate::Notice::Edit),

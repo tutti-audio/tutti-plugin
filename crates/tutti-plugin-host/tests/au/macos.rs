@@ -483,7 +483,7 @@ fn a_short_largest_block_activates_and_is_still_the_limit() {
     }
 }
 
-/// A unit in this process says so itself; of a separate one the host has to.
+/// A unit of version 2 in this process says so itself; of a separate one the host has to.
 fn a_state_of_another_unit_is_refused() {
     let (mut synth, synth_processor) = activate(load(SYNTH));
     let states = [StatePurpose::Project, StatePurpose::Preset]

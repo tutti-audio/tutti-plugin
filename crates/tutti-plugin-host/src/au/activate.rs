@@ -37,7 +37,7 @@ pub(crate) fn activate<F: Float>(
         .unit
         .set_rendering_offline(setup.mode == ProcessMode::Offline);
     let AuPlugin { unit, about } = plugin;
-    let largest = largest_block(setup.max_block, about.is_separate);
+    let largest = largest_block(setup.max_block, about.is_elsewhere);
     let (unit, processor) = match unit.activate(setup.sample_rate, largest) {
         Ok(halves) => halves,
         Err(failed) => {

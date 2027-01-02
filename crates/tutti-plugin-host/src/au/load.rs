@@ -41,7 +41,7 @@ pub(crate) fn load(
             notify();
         }
     });
-    let is_separate = process == AudioUnitProcess::Separate;
+    let is_separate_asked = process == AudioUnitProcess::Separate;
     let asked = match process {
         AudioUnitProcess::SystemDefault => Asked::SystemDefault,
         AudioUnitProcess::Separate => Asked::Separate,
@@ -55,11 +55,11 @@ pub(crate) fn load(
         };
         Poll::Ready(match answer {
             // Dropped here: its sound would run in this process.
-            Ok(unit) if is_separate && unit.is_loaded_in_process() => Err(Error::new(
+            Ok(unit) if is_separate_asked && unit.is_loaded_in_process() => Err(Error::new(
                 ErrorKind::LoadedInProcess,
                 "load: the system loaded the Audio Unit in this process",
             )),
-            Ok(unit) => Ok(AuPlugin::new(unit, is_separate, completion.clone())),
+            Ok(unit) => Ok(AuPlugin::new(unit, completion.clone())),
             Err(e) => Err(error_map::au(
                 "load: the Audio Unit could not be created",
                 e,
