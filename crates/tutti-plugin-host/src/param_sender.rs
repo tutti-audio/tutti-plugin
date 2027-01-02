@@ -196,6 +196,8 @@ impl ParamSender {
     /// Takes `turn_table` as the table, which a server shares with its client. Only before the
     /// processor has run.
     pub(crate) fn share(&mut self, turn_table: &TurnTable) {
+        // What waits has turns of the table before.
+        turn_table.draw_after(&self.turn_table);
         self.turn_table = turn_table.clone();
     }
 

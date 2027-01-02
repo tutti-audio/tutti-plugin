@@ -310,6 +310,94 @@ pub(crate) fn a_save_outlives_the_server_of_the_plugin_before(format: Format) {
     assert!(saved.state.is_some());
 }
 
+/// A value set in a server after a restart is not older than what the plugin got at an earlier
+/// one with no block in between. The block between the two `configure`s is what arms it: it
+/// brings the plugin what the first of them gave it.
+pub(crate) fn a_value_set_after_a_restart_is_not_lost(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    install(&mut slot, in_server(&server, &files, format));
+    // A second instance, which is given every knob as it is activated.
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+    install(&mut slot, in_server(&server, &files, format));
+    let mut processor = slot.processor();
+    let call = slot.configure(narrower(&setup)).expect("asked");
+    slot.wait(call).expect("configured");
+    run(&mut processor, &setup.layout);
+    knob(&slot, spec::id::TONE, 0.375);
+    let call = slot.configure(setup.clone()).expect("asked");
+    slot.wait(call).expect("configured");
+    let saved = saved(&mut slot);
+    let tone = saved.params.iter().find(|p| p.id == id(spec::id::TONE));
+    assert_eq!(tone.map(|p| p.value.get()), Some(0.375));
+}
+
+/// A plugin that says only that its parameters' information changed has its values read again: a
+/// range that moved reads as another value.
+pub(crate) fn changed_information_has_the_values_read_again(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    install(&mut slot, in_server(&server, &files, format));
+    // Each block then has the plugin say it, with nothing loading and no values said to change.
+    load_scripted(&mut slot, spec::script::CALL_HOST, spec::trigger::INFO, 0.5);
+    // A save is answered behind every reading asked before it.
+    let _ = saved(&mut slot);
+    let _ = saved(&mut slot);
+    while slot.try_next_event().is_some() {}
+    let mut processor = slot.processor();
+    run(&mut processor, &setup.layout);
+    let is_info = |event: &SlotEvent| {
+        matches!(
+            event,
+            SlotEvent::Notice(Notice::ParamsChanged {
+                values: false,
+                info: true
+            })
+        )
+    };
+    let mut events = said(&mut slot, is_info);
+    let _ = saved(&mut slot);
+    let _ = saved(&mut slot);
+    while let Some(event) = slot.try_next_event() {
+        events.push(event);
+    }
+    let is_read = |event: &SlotEvent| matches!(event, SlotEvent::ValuesRead);
+    assert!(events.iter().any(is_read), "{events:?}");
+}
+
+/// A plugin that says its information changed as it is deactivated, and then does not activate
+/// again: nothing of it is told of the plugin that comes after it.
+pub(crate) fn a_gone_plugins_new_names_are_not_told() {
+    let files = PluginFiles::new();
+    let setup = setup(&files, Format::Clap);
+    let (notifiers, tick) = Notifiers::new();
+    std::thread::spawn(move || tick.expect("a tick").run());
+    let mut slot = PluginSlot::in_process(setup.clone(), &notifiers, test_host()).0;
+    let load = || in_process(&files, Format::Clap, &test_host());
+    install(&mut slot, load());
+    let word = spec::script::CALL_HOST | spec::script::REFUSE_ACTIVATE;
+    load_scripted(&mut slot, word, spec::trigger::INFO, 0.5);
+    while slot.try_next_event().is_some() {}
+    let call = slot.configure(narrower(&setup)).expect("asked");
+    assert!(slot.wait(call).is_err(), "it does not activate");
+    assert!(slot.is_empty());
+    while slot.try_next_event().is_some() {}
+    let call = slot.replace(load(), setup).expect("asked");
+    slot.wait(call).expect("replaced");
+    let mut told = Vec::new();
+    while let Some(event) = slot.try_next_event() {
+        told.push(event);
+    }
+    let is_of_names =
+        |event: &SlotEvent| matches!(event, SlotEvent::Notice(Notice::ParamsChanged { .. }));
+    assert!(!told.iter().any(is_of_names), "{told:?}");
+}
+
 /// A save of a plugin whose server is gone fails, with what the slot has.
 pub(crate) fn a_save_of_a_dead_server_fails_with_what_is_known(format: Format) {
     let files = PluginFiles::new();
@@ -440,7 +528,7 @@ pub(crate) fn a_saved_slot_has_the_names() {
 
 /// What the state of `saved` records the plugin was last told of the track's name: its first four
 /// bytes and its length.
-fn told_track(saved: &SavedSlot) -> Option<(u32, f64)> {
+pub(crate) fn told_track(saved: &SavedSlot) -> Option<(u32, f64)> {
     let state = saved.state.as_ref().expect("a state");
     // CLAP's plugin is told, and in VST 3 the controller, which has a state of its own.
     [Some(&state.component), state.controller.as_ref()]

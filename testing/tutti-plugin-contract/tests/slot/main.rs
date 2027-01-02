@@ -41,6 +41,7 @@ mod app;
 
 /// What a block does to the slot, and the slot does between blocks.
 mod ara;
+mod lives;
 mod session;
 mod turns;
 /// A slot and a plugin that play different sample types.
@@ -1097,6 +1098,16 @@ fn main() {
             Box::new(move || ara::a_bound_plugin_stays_in_its_slot_in_a_server(format)),
         );
     }
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::random_lives"),
+            Box::new(move || lives::in_process_lives(format)),
+        );
+        trial(
+            &format!("{format}::server::random_lives"),
+            Box::new(move || lives::server_lives(format)),
+        );
+    }
     session_over_hostings!(the_node_epoch_changes_when_a_node_no_longer_fits);
     session_over_hostings!(a_save_during_a_move_is_answered_after_it);
     session_over_hostings!(names_are_there_with_the_plugin);
@@ -1108,6 +1119,10 @@ fn main() {
         trial(
             &format!("{format}::server::a_save_outlives_the_server_of_the_plugin_before"),
             Box::new(move || session::a_save_outlives_the_server_of_the_plugin_before(format)),
+        );
+        trial(
+            &format!("{format}::server::a_value_set_after_a_restart_is_not_lost"),
+            Box::new(move || session::a_value_set_after_a_restart_is_not_lost(format)),
         );
         trial(
             &format!("{format}::server::a_save_of_a_dead_server_fails_with_what_is_known"),
@@ -1126,6 +1141,14 @@ fn main() {
     trial(
         "server::a_save_is_not_waited_for_beside_a_block",
         Box::new(session::a_save_is_not_waited_for_beside_a_block),
+    );
+    trial(
+        "clap::server::changed_information_has_the_values_read_again",
+        Box::new(|| session::changed_information_has_the_values_read_again(Format::Clap)),
+    );
+    trial(
+        "clap::a_gone_plugins_new_names_are_not_told",
+        Box::new(session::a_gone_plugins_new_names_are_not_told),
     );
     trial(
         "server::a_saved_slot_has_the_names",
