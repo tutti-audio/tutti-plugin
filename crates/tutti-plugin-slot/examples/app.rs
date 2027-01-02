@@ -166,7 +166,7 @@ fn main() -> Result<(), Failure> {
     };
 
     // For the project file.
-    let call = app.slot.save()?;
+    let call = app.slot.save();
     let saved = app.slot.wait(call)?;
 
     app.replace(second)?;

@@ -39,6 +39,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+`load` does the first three of these in one reply: it starts a server, loads a plugin in it and
+asks for its ports.
+
 The crate documentation (`cargo doc --open -p tutti-plugin-client`) goes on to playing audio.
 
 ## Features

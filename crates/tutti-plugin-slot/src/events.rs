@@ -47,10 +47,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// # Errors
     ///
     /// [`Pending`](TryWaitError::Pending) while the call runs: try again.
-    /// [`Failed`](TryWaitError::Failed) with the call's own error, and with
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a call of another slot and for one whose
-    /// answer was taken.
-    pub fn try_wait<T>(&mut self, call: &mut Call<T>) -> Result<T, TryWaitError<Error>> {
+    /// [`Failed`](TryWaitError::Failed) with the call's own error.
+    ///
+    /// # Panics
+    ///
+    /// For a call of another slot, and for one whose answer was taken.
+    #[track_caller]
+    pub fn try_wait<T, E>(&mut self, call: &mut Call<T, E>) -> Result<T, TryWaitError<E>> {
+        self.check_call("try_wait", call);
         self.go_on();
         match self.take_answer(call) {
             Some(answer) => answer.map_err(TryWaitError::Failed),
@@ -65,33 +69,35 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///
     /// # Errors
     ///
-    /// The call's own. [`InvalidInput`](ErrorKind::InvalidInput) for a call of another slot, for
-    /// one whose answer was taken, and on a thread that has a [`SlotBlock`](crate::SlotBlock) of
-    /// this slot, which would wait for itself: the call goes on, and its answer is lost.
-    pub fn wait<T>(&mut self, mut call: Call<T>) -> Result<T, Error> {
+    /// The call's own.
+    ///
+    /// # Panics
+    ///
+    /// For a call of another slot, for one whose answer was taken, and on a thread that has a
+    /// [`SlotBlock`](crate::SlotBlock) of this slot, which would wait for itself.
+    #[track_caller]
+    pub fn wait<T, E>(&mut self, mut call: Call<T, E>) -> Result<T, E> {
+        self.check_call("wait", &call);
+        assert!(
+            !self.slot.flags.has_block_here(),
+            "wait: this thread has a block of the slot"
+        );
         if let Some(answer) = self.take_answer(&mut call) {
             return answer;
-        }
-        if self.slot.flags.has_block_here() {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "wait: this thread has a block of the slot",
-            ));
         }
         self.wait_until(|slot| slot.take_answer(&mut call))
     }
 
-    fn take_answer<T>(&mut self, call: &mut Call<T>) -> Option<Result<T, Error>> {
-        let refusal = if call.slot != self.number {
-            Some("wait: a call of another slot")
-        } else if call.is_answered {
-            Some("wait: the answer of this call was taken")
-        } else {
-            None
-        };
-        if let Some(refusal) = refusal {
-            return Some(Err(Error::new(ErrorKind::InvalidInput, refusal)));
-        }
+    #[track_caller]
+    fn check_call<T, E>(&self, asked: &str, call: &Call<T, E>) {
+        assert!(call.slot == self.number, "{asked}: a call of another slot");
+        assert!(
+            !call.is_answered,
+            "{asked}: the answer of this call was taken"
+        );
+    }
+
+    fn take_answer<T, E>(&mut self, call: &mut Call<T, E>) -> Option<Result<T, E>> {
         let answer = call.answer()?;
         self.events
             .retain(|event| !matches!(event, SlotEvent::Answered { call: id } if *id == call.id));

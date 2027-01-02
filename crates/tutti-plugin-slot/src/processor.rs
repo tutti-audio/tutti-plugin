@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, MutexGuard};
 use std::time::Instant;
 
 use tutti_buffers::{Float, MaxBlock, PlanesMut};
@@ -15,6 +15,8 @@ use tutti_units::{Losses, Samples, Tail};
 
 use crate::Instance;
 use crate::fade::Joint;
+use tutti_rt_lock::Mutex;
+
 use crate::handover::{Handover, NOT_YET, PlayingProcessor, ProcessorPlace, Unsent};
 use crate::kept::Kept;
 use crate::knobs::Knobs;
@@ -22,7 +24,7 @@ use crate::width::AnyProcessor;
 
 /// Differs from an earlier one if something changed in between. It has no order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Epoch(u64);
+pub struct Epoch(pub(crate) u64);
 
 /// Plays whichever instance is in the slot, on the audio thread.
 ///
@@ -153,7 +155,8 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
     }
 
     /// Waits while another thread has the plugin, then does as [`try_begin`](Self::try_begin):
-    /// for an offline render, never for an audio callback.
+    /// for an offline render, never for an audio callback. In a debug build it panics where it
+    /// would wait inside a `RealtimeScope`, as an audio callback is marked.
     ///
     /// Drop the [`SlotBlock`] before the thread that holds it calls
     /// [`wait`](crate::PluginSlot::wait): a move needs the plugin back, so `wait` returns an error
@@ -176,7 +179,8 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
                 &mut self.kept,
             ));
         }
-        let place = self.slot.lock();
+        // Only where it has to wait, which is not allowed in a `RealtimeScope`.
+        let place = self.slot.try_lock().unwrap_or_else(|| self.slot.lock());
         Self::enter(
             place,
             &self.slot,
@@ -278,7 +282,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         slot.flags.begin_block();
         let mut has_knobs = false;
         let mut has_values_on_way = false;
-        if let Ok(mut knobs) = knobs.try_lock() {
+        if let Some(mut knobs) = knobs.try_lock() {
             // What an earlier block dropped is turned again by this take: the control side is not
             // to do that to what this one has.
             let is_value_dropped = slot.flags.take_value_dropped();
@@ -326,9 +330,8 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         }
         let is_raised = self.slot.raised.load(Ordering::Relaxed) != self.seen.unwrap_or(0);
         let has_writes = match self.knobs.try_lock() {
-            Ok(knobs) => knobs.has_writes(),
-            Err(TryLockError::Poisoned(knobs)) => knobs.into_inner().has_writes(),
-            Err(TryLockError::WouldBlock) => true,
+            Some(knobs) => knobs.has_writes(),
+            None => true,
         };
         self.joint.is_fading() || is_raised || has_writes || self.kept.len() > 0
     }
@@ -568,11 +571,11 @@ impl<P: Instance, F: Float> Drop for SlotBlock<'_, P, F> {
         if self.has_values_on_way {
             has_news = !self.is_sent;
             match self.knobs.try_lock() {
-                Ok(mut knobs) if self.is_sent => knobs.values_sent(),
-                Ok(mut knobs) => knobs.turn_unsent_again(),
+                Some(mut knobs) if self.is_sent => knobs.values_sent(),
+                Some(mut knobs) => knobs.turn_unsent_again(),
                 // Whoever looks at the knobs next does it.
-                Err(_) if !self.is_sent => self.slot.flags.set_value_dropped(),
-                Err(_) => {}
+                None if !self.is_sent => self.slot.flags.set_value_dropped(),
+                None => {}
             }
             self.slot.flags.clear_value_on_way();
         }
@@ -776,10 +779,10 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         *steady_time += block.frames;
         let played = processor.process(lent, deadline, out);
         // The plugin was given the block, in time or late.
-        if played
-            .as_ref()
-            .map_or_else(|error| error.kind() == ErrorKind::TimedOut, |_| true)
-        {
+        if played.as_ref().map_or_else(
+            |error| matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::Malformed),
+            |_| true,
+        ) {
             if std::mem::take(needs_rest) {
                 pedals.clear();
             }

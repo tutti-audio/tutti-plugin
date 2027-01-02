@@ -21,5 +21,9 @@ A slot of `f32` or of `f64` plays every plugin. One that does not take the slot'
 most plugins in an `f64` graph, takes the other, and the slot converts each block both ways, with
 buffers made at the activation. `is_converting` says when it does.
 
+For an app that keeps projects: `save` is never refused, and where the plugin ended, hung or
+refused, its error still has what the slot knows. What is saved has each knob's value and name, the
+bypass and the track's name. `node_epoch` says when a node made before no longer fits the slot.
+
 [`examples/app.rs`](examples/app.rs) is what an app does with one; the crate's documentation shows
 it.

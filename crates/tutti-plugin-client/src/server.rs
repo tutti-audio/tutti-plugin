@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Poll, ready};
 
-use tutti_plugin_types::{Error, ErrorKind, Host, InstanceId, PluginSource};
+use tutti_plugin_types::{Error, ErrorKind, Host, InstanceId, PluginSource, Ports};
 
 use crate::connection::Connection;
 use crate::connection::ServerKiller;
@@ -60,6 +60,107 @@ pub(crate) fn next_id() -> InstanceId {
 #[derive(Debug, Clone)]
 pub struct Server {
     pub(crate) connection: Arc<Connection>,
+}
+
+/// A plugin loaded in a server of its own, as [`load`] answers.
+#[derive(Debug)]
+pub struct Loaded {
+    /// The server the plugin is in.
+    pub server: Server,
+    /// The plugin, not yet activated.
+    pub plugin: Plugin,
+    /// What the plugin says from now on.
+    pub reports: Reports,
+    /// The plugin's ports, for a [`Layout`](crate::Layout).
+    pub ports: Ports,
+}
+
+/// Starts a server, loads one plugin in it and asks for its ports: what
+/// [`Server::spawn`], [`Server::load`] and [`Plugin::ports`] do in turn, as one reply.
+///
+/// `program`, `timeouts` and `source` are those of [`Server::spawn`] and [`Server::load`].
+/// Dropping the reply kills the server, and so does a failure.
+///
+/// # Errors
+///
+/// Those of the three calls.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::time::Duration;
+/// use tutti_plugin_client::{Host, Timeouts};
+///
+/// # fn example(program: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+/// let host = Host::new("my app", "1.0");
+/// let loaded = tutti_plugin_client::load(program, "Synth.clap", &host, Timeouts::new())
+///     .wait_timeout(Duration::from_secs(60))?;
+/// println!("{}: {:?}", loaded.plugin.name(), loaded.ports);
+/// # Ok(())
+/// # }
+/// ```
+pub fn load(
+    program: impl AsRef<Path>,
+    source: impl Into<PluginSource>,
+    host: &Host,
+    timeouts: Timeouts,
+) -> Reply<Loaded> {
+    enum Stage {
+        Spawning(Reply<Server>, PluginSource, Host),
+        Loading(Server, Reply<(Plugin, Reports)>),
+        Asking(Server, Plugin, Reports, Reply<Ports>),
+        Done,
+    }
+    let spawning = Server::spawn(program, timeouts);
+    let mut stage = Stage::Spawning(spawning, source.into(), host.clone());
+    hosting::from_poll(move |cx| {
+        loop {
+            stage = match std::mem::replace(&mut stage, Stage::Done) {
+                Stage::Spawning(mut reply, source, host) => match Pin::new(&mut reply).poll(cx) {
+                    Poll::Pending => {
+                        stage = Stage::Spawning(reply, source, host);
+                        return Poll::Pending;
+                    }
+                    Poll::Ready(server) => {
+                        let server = match server {
+                            Ok(server) => server,
+                            Err(error) => return Poll::Ready(Err(error)),
+                        };
+                        let loading = server.load(source, &host);
+                        Stage::Loading(server, loading)
+                    }
+                },
+                Stage::Loading(server, mut reply) => match Pin::new(&mut reply).poll(cx) {
+                    Poll::Pending => {
+                        stage = Stage::Loading(server, reply);
+                        return Poll::Pending;
+                    }
+                    Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+                    Poll::Ready(Ok((mut plugin, reports))) => {
+                        let ports = plugin.ports();
+                        Stage::Asking(server, plugin, reports, ports)
+                    }
+                },
+                Stage::Asking(server, plugin, reports, mut reply) => {
+                    match Pin::new(&mut reply).poll(cx) {
+                        Poll::Pending => {
+                            stage = Stage::Asking(server, plugin, reports, reply);
+                            return Poll::Pending;
+                        }
+                        Poll::Ready(ports) => {
+                            return Poll::Ready(ports.map(|ports| Loaded {
+                                server,
+                                plugin,
+                                reports,
+                                ports,
+                            }));
+                        }
+                    }
+                }
+                Stage::Done => return Poll::Ready(Err(NoAnswer::no_answer())),
+            };
+        }
+    })
 }
 
 impl Server {

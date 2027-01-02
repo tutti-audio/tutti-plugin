@@ -1626,6 +1626,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "raw-window-handle",
+ "serde_json",
  "tempfile",
  "tutti-ara-test-shell",
  "tutti-buffers",
@@ -1782,6 +1783,7 @@ dependencies = [
  "tutti-plugin-db",
  "tutti-plugin-host",
  "tutti-plugin-types",
+ "tutti-rt-lock",
  "tutti-rt-notify",
  "tutti-units",
 ]

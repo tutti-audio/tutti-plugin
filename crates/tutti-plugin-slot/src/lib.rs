@@ -140,6 +140,7 @@ mod handover;
 mod hosting;
 mod kept;
 mod knobs;
+mod names;
 mod pedals;
 mod processor;
 mod queue;
@@ -147,7 +148,7 @@ mod saved;
 mod slot;
 mod width;
 
-pub use calls::{Call, CallId, InstallError, Setting, SlotEvent};
+pub use calls::{Call, CallId, InstallError, SaveError, Setting, SlotEvent};
 pub use hosting::Instance;
 #[cfg(feature = "server")]
 #[doc(hidden)]
