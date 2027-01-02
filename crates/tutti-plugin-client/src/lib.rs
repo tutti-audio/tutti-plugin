@@ -65,7 +65,9 @@
 //! started. A [`Processor`] does not keep the server running.
 //!
 //! A [connection to a server in your app](Server::connect) ends the same ways but for the crash of
-//! a process, and its [`Exit`] has no status.
+//! a process, and its [`Exit`] has no status. After a [`ServerKiller`], the processors that
+//! wait are told at once, while the failed calls, the [`Exit`] and [`Report::Ended`] come from
+//! `tp-server-read`, after a notify function that is running there has returned.
 //!
 //! A server that takes too long is killed as hanging: each call has a limit, and so has each block
 //! of audio, but for a plugin's [menu item](Timeouts#a-plugins-menu-items). Set your own with
@@ -85,8 +87,11 @@
 //! for the server. On a thread that runs a server in your app, the `wait` methods do not: they
 //! [fail at once](Reply#threads-that-never-block). Everything else returns at once, with two exceptions:
 //!
-//! - Dropping the last handle of a server waits for the host's notify function, if that is running.
-//!   The function must not wait for the thread that drops it.
+//! - Dropping the last handle of a server process waits for the host's notify function, if that
+//!   is running. The function must not wait for the thread that drops it. This is so on a thread
+//!   that [never blocks](Reply#threads-that-never-block) too. A connection to a server in your app
+//!   waits for nothing, so the function may still be running when the drop returns, or run once
+//!   more after it.
 //! - On Windows, an editor [inside your own window](Editor::open_in) ties your window's thread to
 //!   the plugin's.
 //!

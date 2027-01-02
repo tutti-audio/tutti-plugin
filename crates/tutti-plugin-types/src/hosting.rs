@@ -31,13 +31,8 @@ pub trait NoAnswer {
     /// That error.
     fn no_answer() -> Self;
 
-    /// The error of a wait that was refused because the thread [never blocks](never_block). It is [`no_answer`](Self::no_answer) unless said otherwise.
-    fn would_block() -> Self
-    where
-        Self: Sized,
-    {
-        Self::no_answer()
-    }
+    /// The error of a wait that was refused because the thread [never blocks](never_block).
+    fn would_block() -> Self;
 }
 
 impl NoAnswer for Error {
@@ -48,7 +43,8 @@ impl NoAnswer for Error {
     fn would_block() -> Error {
         Error::new(
             ErrorKind::WrongThread,
-            "reply: this thread runs a plugin server of the app's, so it never blocks",
+            "reply: no wait on the thread that runs the in-app plugin server; await the reply or \
+             call `try_wait`",
         )
     }
 }

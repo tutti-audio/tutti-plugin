@@ -5,7 +5,8 @@
 - A thread that runs a plugin server in the app never blocks: there `Reply::wait`, `wait_timeout`
   and `wait_deadline` return an answer that is there, and with none fail at once with
   `ErrorKind::WrongThread`. In the hidden module `hosting`, `never_block` marks a thread so and
-  `NoAnswer` has `would_block`, the error of a wait that was refused.
+  `NoAnswer` has `would_block`, the error of a wait that was refused. **Breaking** for a host that
+  implements `NoAnswer`: it is required.
 - `TurnTable::draw_after`, for a plugin server's table that takes the place of the host's own.
 - `PushErrorKind::NoPlugin`: no plugin takes what is pushed now, as in a gap of a plugin slot.
 - `Capacity::notes` is also the number of places a block keeps for Note Offs beyond

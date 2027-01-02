@@ -105,16 +105,30 @@ impl Shared {
     }
 
     /// Kills the server, for `cause` if nothing ended it before. It never waits, allocates or
-    /// frees: the threads that find the channel at its end do the rest.
+    /// frees. A process is killed here. A server in the app's process is only marked: the limit
+    /// thread, woken, does the rest ([`finish_kill`](Shared::finish_kill)).
     fn kill(&self, cause: u8) {
-        if !self.is_over() {
+        if !self.is_over() && self.exit.get().is_none() {
             let _ = self
                 .kill_cause
                 .compare_exchange(0, cause, Ordering::AcqRel, Ordering::Acquire);
         }
         match &self.served_by {
             ServedBy::Process { .. } => self.kill_process(),
-            ServedBy::InApp { stop } => stop.shutdown(),
+            ServedBy::InApp { .. } => limit_thread::recheck_limits(),
+        }
+    }
+
+    /// Ends the connection to a killed server in the app's process, which has no process whose
+    /// exit would: closes the channel and tells the processors. The reader then fails the calls.
+    fn finish_kill(&self) {
+        if let ServedBy::InApp { stop } = &self.served_by
+            && !self.is_over()
+            && self.kill_cause.load(Ordering::Acquire) != 0
+        {
+            // After the cause, which the reader records when it finds the channel shut.
+            self.end();
+            stop.shutdown();
         }
     }
 
@@ -136,13 +150,10 @@ impl Shared {
         self.ended.get().is_some()
     }
 
-    /// Kills a server past a limit. With no process to wait for, the connection ends here, also
-    /// while the reader is kept by a notify function.
+    /// Kills a server past a limit.
     fn time_out(&self) {
         self.kill(CAUSE_TIMED_OUT);
-        if let ServedBy::InApp { .. } = self.served_by {
-            self.end();
-        }
+        self.finish_kill();
     }
 
     fn server_exit(&self) -> Exit {
@@ -478,6 +489,8 @@ impl Shared {
     /// Kills the server if it is past a limit and asks after its block when that is due. Returns
     /// how long until the next check, or `None` while there is no limit to check.
     pub(crate) fn enforce_limits(&self) -> Option<Duration> {
+        // A `ServerKiller`'s kill of a server in the app's process is finished here.
+        self.finish_kill();
         let mut state = self.state();
         let tick = state
             .timeouts
@@ -646,10 +659,8 @@ impl Connection {
 
     pub(crate) fn kill(&self) {
         self.shared.kill(CAUSE_KILLED);
-        // With no process to wait for, over at once, whatever the reader is doing.
-        if let ServedBy::InApp { .. } = self.shared.served_by {
-            self.shared.end();
-        }
+        // Over before this returns, for a caller that may do what a `ServerKiller`'s may not.
+        self.shared.finish_kill();
     }
 
     pub(crate) fn killer(&self) -> ServerKiller {
@@ -976,7 +987,10 @@ pub struct ServerKiller {
 
 impl ServerKiller {
     /// Kills the server and everything it started, as [`Server::kill`](crate::Server::kill) does.
-    /// A [connection to the server in your app](crate::Server::connect) is ended instead.
+    /// A [connection to the server in your app](crate::Server::connect) is ended instead: the
+    /// processors that wait are told at once, while the failed calls, the [`Exit`](crate::Exit) and
+    /// [`Report::Ended`](crate::Report::Ended) come from `tp-server-read`, after a notify function
+    /// that is running there has returned.
     ///
     /// It never waits, allocates or frees, so an audio thread can call it on a server that does not
     /// answer in time. Drop the `ServerKiller` elsewhere: the drop may free memory.
@@ -1026,8 +1040,9 @@ impl Drop for Connection {
             plugin.reports.close();
         }
         drop(left);
-        // A server in the app's process answers on a thread of the app's, which this may be, so
-        // nothing of that connection is waited for: its threads end by themselves.
+        // The threads of a connection to a server in the app are not waited for. The reader may be
+        // in a notify function that waits for this thread, and the server's thread, which may be
+        // this one too, is needed by neither: with the channel shut, both end by themselves.
         if let ServedBy::InApp { .. } = self.shared.served_by {
             return;
         }
@@ -1091,14 +1106,14 @@ fn write_messages(
 }
 
 /// Whether the server's first message is one of this build.
-fn check_hello_version(hello: &Hello) -> Result<(), Error> {
+fn check_hello_version(hello: &Hello, call: &str) -> Result<(), Error> {
     if hello.protocol == PROTOCOL && hello.version == VERSION {
         return Ok(());
     }
     Err(Error::new(
         ErrorKind::Incompatible,
         format!(
-            "spawn: the server speaks protocol {} of version {}, this client protocol {PROTOCOL} \
+            "{call}: the server speaks protocol {} of version {}, this client protocol {PROTOCOL} \
              of version {VERSION}",
             hello.protocol, hello.version
         ),
@@ -1111,6 +1126,11 @@ fn read_messages(
     hello: ReplySender<()>,
     exit_receiver: Option<&Receiver<()>>,
 ) {
+    // With no process to wait for, the server is one in the app.
+    let call = match exit_receiver {
+        Some(_) => "spawn",
+        None => "connect",
+    };
     let mut message = Vec::new();
     let mut next = |message: &mut Vec<u8>| channel.recv(message).is_ok();
     let first = next(&mut message).then(|| wire::decode::<Hello>(&message));
@@ -1119,10 +1139,10 @@ fn read_messages(
     if let Some(first) = first {
         shared.state().first_message = FirstMessage::Received;
         let hello_reply = match first {
-            Ok(first) => check_hello_version(&first),
+            Ok(first) => check_hello_version(&first, call),
             Err(error) => Err(Error::new(
                 ErrorKind::Incompatible,
-                "spawn: the server's first message is not one",
+                format!("{call}: the server's first message is not one"),
             )
             .with_source(error)),
         };

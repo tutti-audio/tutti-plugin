@@ -3,6 +3,7 @@
 //! thread does.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,9 +13,9 @@ use tutti_plugin_client::tutti_buffers::MaxBlock;
 use tutti_plugin_client::tutti_plugin_db::{AuId, PluginId};
 use tutti_plugin_client::tutti_units::{Latency, SampleRate, Samples, Tail};
 use tutti_plugin_client::{
-    Accepts, Activation, Capacity, Error, ErrorKind, ExitCause, Front, Host, InAppConnector,
-    InstanceId, Layout, Offer, Output, Plugin, Ports, Process, Reply, Reports, Server, Setup,
-    Timeouts, TryWaitError, WaitTimeoutError,
+    Accepts, Activation, Capacity, Controller, Error, ErrorKind, ExitCause, Front, Host,
+    InAppConnector, InstanceId, Layout, Offer, Output, Plugin, Ports, Process, Processor, Reply,
+    Reports, Server, Setup, Timeouts, TryWaitError, WaitTimeoutError,
 };
 use tutti_plugin_wire as wire;
 use tutti_plugin_wire::{Answer, Hello, MAX_MESSAGE, Message, PROTOCOL, Request, VERSION};
@@ -47,6 +48,8 @@ struct Stub {
     sender: ChannelSender,
     receiver: HandleReceiver,
     progress: tutti_plugin_client::Progress,
+    /// The target of the request served last.
+    last: InstanceId,
 }
 
 impl Stub {
@@ -57,6 +60,7 @@ impl Stub {
             sender,
             receiver,
             progress: offer.progress,
+            last: InstanceId(0),
         };
         stub.progress.take_connection();
         let hello = Hello {
@@ -80,13 +84,19 @@ impl Stub {
     fn serve(&mut self, name: &str, answer: Answer) {
         let (call, plugin, asked) = self.read();
         assert_eq!(asked, name);
-        self.progress.take(call);
+        self.last = plugin;
+        self.progress.record_taken(call);
         let message = Message::Answer {
             call,
             plugin,
             answer: Ok(answer),
         };
         let bytes = wire::encode("answer", &message).expect("encodes");
+        self.sender.send(&bytes).expect("the client reads");
+    }
+
+    fn say(&mut self, message: &Message) {
+        let bytes = wire::encode("news", message).expect("encodes");
         self.sender.send(&bytes).expect("the client reads");
     }
 
@@ -129,6 +139,32 @@ fn loaded(server: &Server, stub: &mut Stub, host: &Host) -> (Plugin, Reports) {
     loading.wait_timeout(LONG).expect("loads")
 }
 
+/// `plugin`, active, with a server that runs no block.
+fn activated(plugin: Plugin, stub: &mut Stub) -> (Controller, Processor<f32>) {
+    let block = MaxBlock::new(Samples::new(64)).expect("a block size");
+    let setup = Setup::new(SampleRate::HZ_48000, block, Layout::default());
+    let mut activating = plugin.activate::<f32>(setup);
+    let activation = Activation::new(
+        Latency::default(),
+        Tail::default(),
+        Ports::default(),
+        Layout::default(),
+    )
+    .expect("no ports, no layout");
+    stub.serve(
+        "activate",
+        Answer::Activated {
+            activation: Box::new(activation),
+            params: Vec::new(),
+            bypass_param: None,
+            realtime: None,
+            accepts: Box::new(Accepts::default()),
+            edits: Vec::new(),
+        },
+    );
+    activating.wait_timeout(LONG).expect("activates")
+}
+
 fn kind_of<T>(reply: &mut Reply<T>) -> ErrorKind {
     match reply.wait_timeout(LONG) {
         Err(WaitTimeoutError::Failed(error)) => error.kind(),
@@ -164,7 +200,7 @@ fn no_limit_counts_before_the_server_takes_the_call() {
     assert_eq!(name, "load");
     thread::sleep(PAST_LIMIT);
     assert!(matches!(loading.try_wait(), Err(TryWaitError::Pending)));
-    stub.progress.take(call);
+    stub.progress.record_taken(call);
     assert_eq!(kind_of(&mut loading), ErrorKind::Gone);
     assert_ended(&server, ExitCause::TimedOut);
 }
@@ -199,28 +235,7 @@ fn a_server_that_closes_the_channel_has_exited() {
 fn a_processor_that_waits_is_told_when_the_connection_ends() {
     let (server, mut stub) = connected(Timeouts::new());
     let (plugin, _reports) = loaded(&server, &mut stub, &host());
-    let block = MaxBlock::new(Samples::new(64)).expect("a block size");
-    let setup = Setup::new(SampleRate::HZ_48000, block, Layout::default());
-    let mut activating = plugin.activate::<f32>(setup);
-    let activation = Activation::new(
-        Latency::default(),
-        Tail::default(),
-        Ports::default(),
-        Layout::default(),
-    )
-    .expect("no ports, no layout");
-    stub.serve(
-        "activate",
-        Answer::Activated {
-            activation: Box::new(activation),
-            params: Vec::new(),
-            bypass_param: None,
-            realtime: None,
-            accepts: Box::new(Accepts::default()),
-            edits: Vec::new(),
-        },
-    );
-    let (mut controller, mut processor) = activating.wait_timeout(LONG).expect("activates");
+    let (mut controller, mut processor) = activated(plugin, &mut stub);
     processor
         .send(Process::new(Samples::new(64)))
         .expect("sends a block");
@@ -244,6 +259,49 @@ fn a_processor_that_waits_is_told_when_the_connection_ends() {
     let error = controller.set_all(&[]).expect_err("the server has ended");
     assert_eq!(error.kind(), ErrorKind::Gone);
     drop(stub);
+}
+
+/// A `ServerKiller` may be an audio thread's: it ends nothing itself, and neither does the reader
+/// while a notify function keeps it.
+#[test]
+fn a_killer_tells_the_processors_while_the_reader_is_in_a_notify_function() {
+    let (server, mut stub) = connected(Timeouts::new().without_call().without_block());
+    let is_holding = Arc::new(AtomicBool::new(false));
+    let (release, held) = mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let (entered, in_notify) = mpsc::channel();
+    let hold = Arc::clone(&is_holding);
+    let host = host().with_notify(move || {
+        if hold.load(Ordering::Acquire) {
+            let _ = entered.send(());
+            let _ = held.lock().map(|held| held.recv_timeout(LONG));
+        }
+    });
+    let (plugin, _reports) = loaded(&server, &mut stub, &host);
+    let (mut controller, mut processor) = activated(plugin, &mut stub);
+    is_holding.store(true, Ordering::Release);
+    stub.say(&Message::Reached {
+        plugin: stub.last,
+        mark: 1,
+    });
+    in_notify.recv_timeout(LONG).expect("the function runs");
+    processor
+        .send(Process::new(Samples::new(64)))
+        .expect("sends a block");
+    let mut ended = server.ended();
+    server.killer().kill();
+    let mut out = Output::new(&Capacity::default());
+    let error = processor
+        .recv_deadline(Instant::now() + LONG, &mut [], &mut out)
+        .expect_err("the server is killed");
+    assert_eq!(error.kind(), ErrorKind::Gone);
+    let error = controller.set_all(&[]).expect_err("the server has ended");
+    assert_eq!(error.kind(), ErrorKind::Gone);
+    // The reader says the rest, once the function returns.
+    assert!(matches!(ended.try_wait(), Err(TryWaitError::Pending)));
+    release.send(()).expect("the function waits");
+    let exit = ended.wait_timeout(LONG).expect("it ends");
+    assert_eq!(exit.cause(), ExitCause::Killed);
 }
 
 #[test]

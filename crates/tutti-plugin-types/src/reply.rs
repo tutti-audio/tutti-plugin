@@ -69,6 +69,10 @@ use crate::{Error, ErrorKind, Failed};
 /// once with [`ErrorKind::WrongThread`], whichever plugin the reply is of and however it is put
 /// together. A reply whose timed wait failed so is as it was. Await the reply or look with
 /// [`try_wait`](Self::try_wait) there, or wait on another thread.
+///
+/// [`wait`](Self::wait) takes the reply, so what only the reply would give back is lost with a
+/// refused one: the plugin after an activation, a deactivation or a close, and for a
+/// `CloseError` of ARA the document.
 #[must_use = "what is answered is only seen through the reply"]
 pub struct Reply<T, E = Error> {
     source: Mutex<AnswerSource<T, E>>,

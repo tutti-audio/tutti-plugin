@@ -29,17 +29,19 @@ pub(crate) fn next_id() -> InstanceId {
     InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed))
 }
 
-/// A process that runs plugins for your app.
+/// What runs plugins for your app: a process of its own, or a server on your app's main thread
+/// that you [connect](Server::connect) to.
 ///
-/// If a plugin crashes or hangs, only its server is lost and your app keeps running. One server can
-/// run many plugins, but they are lost together. To keep plugins apart, start a server for each.
+/// If a plugin crashes or hangs in a server process, only that server is lost and your app keeps
+/// running. One server can run many plugins, but they are lost together. To keep plugins apart,
+/// start a server for each.
 ///
 /// A clone of a `Server` is another handle to the same server, and starts no process. Keep one
 /// wherever your app loads plugins.
 ///
 /// The server keeps running while you have the `Server` or a clone of it, one of its plugins (a
 /// [`Plugin`] or a [`Controller`](crate::Controller)) or a [`Reply`]. When the last
-/// of these is dropped, the process is killed.
+/// of these is dropped, the process is killed, or the connection closed.
 ///
 /// # Examples
 ///
@@ -229,20 +231,19 @@ impl Server {
         once_greeted(Connection::spawn(program.as_ref(), timeouts), "spawn")
     }
 
-    /// Connects to the server that runs on your app's main thread, which `connector` leads to. The
-    /// reply has the server once that thread has taken the connection, which it does while its run
-    /// loop turns. Use one for each plugin you want to lose alone. Dropping the reply ends the
-    /// connection.
+    /// Connects to a server that runs on your app's main thread, which `connector` leads to. The
+    /// reply has the server once that thread has taken the connection. Use one for each plugin you
+    /// want to lose alone. Dropping the reply ends the connection.
     ///
     /// What differs from a server [you spawn](Server::spawn):
     ///
-    /// - A limit of `timeouts` counts from when the server takes the call, as a main thread that is
-    ///   busy is your app's affair. [`kill`](Server::kill) and a limit end the connection, not a
+    /// - A limit of `timeouts` counts from when the server takes the call, so time your app keeps
+    ///   that thread busy does not count. [`kill`](Server::kill) and a limit end the connection, not a
     ///   process.
     /// - The connection ends at once, waiting for nothing, and its [`Exit`] has no status.
     /// - Dropping the last handle waits for neither the server nor the notify function.
-    /// - The server loads Audio Units alone, and for now has no editors and no ARA: those calls
-    ///   fail with [`ErrorKind::Unsupported`].
+    /// - The server in the app is to load Audio Units alone, at first with no editors and no ARA,
+    ///   whose calls are to fail with [`ErrorKind::Unsupported`].
     ///
     /// On that thread, no wait of a [`Reply`] blocks: await it, or look with
     /// [`try_wait`](Reply::try_wait).
@@ -251,6 +252,7 @@ impl Server {
     ///
     /// - [`ErrorKind::TimedOut`]: the server took the connection and was not ready in time.
     /// - [`ErrorKind::Gone`]: the server is no longer there.
+    /// - [`ErrorKind::Incompatible`]: the server was built from another version of this crate.
     /// - [`ErrorKind::Io`]: the system could not make the channel or a thread.
     /// - What the server refuses a connection with.
     pub fn connect(connector: &InAppConnector, timeouts: Timeouts) -> Reply<Server> {
