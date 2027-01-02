@@ -247,7 +247,6 @@ enum From {
 #[derive(Default)]
 struct InstanceNews {
     ended: Option<Error>,
-    wants_restart: bool,
     /// A reply was made that is still to be polled.
     has_asked: bool,
 }
@@ -1386,16 +1385,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// The answers first, then what it tells: an edit told before an answer may then count as
     /// newer, which costs nothing, since its value is what the plugin has.
     fn look(&mut self, live: &mut Live<P>, cx: &mut Context<'_>) -> InstanceNews {
-        let mut found = InstanceNews::default();
         loop {
             self.answers(live, cx);
             let told = self.reports(live, cx);
-            // Kept with the instance that asked: one that plays on after a move that failed is
-            // still to be restarted.
-            live.is_restart_kept |= told.wants_restart;
-            found = InstanceNews {
+            let found = InstanceNews {
                 ended: told.ended,
-                wants_restart: found.wants_restart || told.wants_restart,
                 has_asked: told.has_asked,
             };
             let has_read = |open: &UnansweredCall| matches!(open.reply, UnansweredReply::Reading(mark, _) if live.read_to >= Some(mark));
@@ -1518,7 +1512,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 }
                 Report::Notice(notice) => {
                     let asks = self.told(notice, live.read);
-                    found.wants_restart |= asks.restart;
+                    // Kept with the instance that asked: one that plays on after a move that
+                    // failed is still to be restarted.
+                    live.is_restart_kept |= asks.restart;
                     if let Some(notice) = asks.renamed {
                         let asked = self.moment(&lock(&self.knobs));
                         live.open.push_back(UnansweredCall {
