@@ -17,6 +17,8 @@
   `tutti-plugin-client`'s `Editor::open_in` takes an AppKit view there. Breaking, in
   `tutti-plugin-client`: `Editor::can_open_in` takes `&self`, since the answer depends on the
   server. Write `editor.can_open_in(window)` for `Editor::can_open_in(window)`.
+- The server inside your app opens an Audio Unit's editor in a window of its own too, with
+  `Editor::open_window`: a panel of your app's, which is not your main window nor your last one.
 - An Audio Unit's view that has no size yet is taken to be 600 by 400 points, where an open failed.
   Its size follows as `Notice::EditorResize`.
 - An Audio Unit whose process ended asks to be loaded again once, not a second time when the

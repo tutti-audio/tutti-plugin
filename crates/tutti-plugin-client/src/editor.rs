@@ -97,6 +97,19 @@ use tutti_plugin_wire::{Ask, Parent};
 /// front. The window of a command-line program or of a menu bar app is an ordinary one, shown at
 /// once.
 ///
+/// With the server inside your app the window is a panel of your app's, with the same title, size
+/// and position, above your app's windows and hidden with them in the same way. It differs in what
+/// is yours:
+///
+/// - Nothing is activated and no activation policy, menu or window of yours is changed. The policy
+///   your app has as the window opens decides whether it floats.
+/// - It is never your main window, so your menus go on acting on yours, and it is not counted as
+///   your last one: `applicationShouldTerminateAfterLastWindowClosed` is not asked as it closes,
+///   and it does not keep your app open.
+/// - It takes the keyboard as it opens, when your app is active, and gives it back to the window of
+///   yours that had it as it closes.
+/// - The plugin's own windows are not moved.
+///
 /// Your app is the process that started the server. With a server started through another program
 /// that stays running, such as a shell script that does not `exec`, the window is an ordinary one.
 ///

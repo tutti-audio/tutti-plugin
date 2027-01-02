@@ -10,9 +10,10 @@
 //! the plugin's resize is answered no and told to the app, which gives the new size with
 //! `set_size`, as a host that cannot answer at once does in process.
 //!
-//! The server in the app's process has no window: its editor is in a container in a view of the
-//! app's ([`EditorPlace::View`]), which follows the size of the unit's view at once, while the app
-//! still gives its window the size as for one inside a window of its.
+//! The server in the app's process has its own windows too, panels of the app's. An editor of its
+//! can also be in a container in a view of the app's ([`EditorPlace::View`]), which follows the
+//! size of the unit's view at once, while the app still gives its window the size as for one
+//! inside a window of its.
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -42,9 +43,9 @@ pub(super) struct EditorWindow {
     /// The reload asked for by a unit whose process ended, which the app is told after its
     /// editor has closed.
     pub(super) reload_after_close: Cell<Option<RestartReasons>>,
-    /// A container in a view of the app's is out of `window` and its editor is being closed: a
-    /// reload asked for now still waits for the close.
-    is_closing_view: Cell<bool>,
+    /// A container or panel in the app's process is out of `window` and its editor is being
+    /// closed: a reload asked for now still waits for the close.
+    is_closing_in_app: Cell<bool>,
 }
 
 pub(super) type Slot = Rc<EditorWindow>;
@@ -110,6 +111,10 @@ impl Editors {
             #[cfg(all(target_os = "macos", feature = "in-app"))]
             (Editors::Views(views), Claimed::InView(view, _)) => {
                 views.create_inside(view?).map(EditorPlace::View)
+            }
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            (Editors::Views(views), Claimed::OwnWindow(title)) => {
+                views.create_window(title).map(EditorPlace::Window)
             }
             // Only a server in the app can be asked for what it does not make.
             #[cfg(feature = "in-app")]
@@ -209,14 +214,26 @@ impl EditorPlace {
         }
     }
 
-    /// Whether it is a container in a view of the app's.
-    fn is_view(&self) -> bool {
-        !matches!(self, EditorPlace::Window(_))
+    /// Whether it is in the app's process, a view of its or a panel: its editor closes before the
+    /// app is told that the unit's process ended.
+    fn is_in_app(&self) -> bool {
+        match self {
+            #[cfg(target_os = "macos")]
+            EditorPlace::Window(window) => window.is_in_app(),
+            #[cfg(not(target_os = "macos"))]
+            EditorPlace::Window(_) => false,
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(_) => true,
+        }
     }
 
-    /// Whether it is in a view of the app's whose window is closing and has not been attended to.
+    /// Whether it is in the app's process, its window is closing and that has not been attended
+    /// to.
     fn is_closing(&self) -> bool {
         match self {
+            #[cfg(target_os = "macos")]
+            EditorPlace::Window(window) => window.is_closing(),
+            #[cfg(not(target_os = "macos"))]
             EditorPlace::Window(_) => false,
             #[cfg(all(target_os = "macos", feature = "in-app"))]
             EditorPlace::View(view) => view.is_closing(),
@@ -226,6 +243,9 @@ impl EditorPlace {
     /// Before the editor in it is closed.
     fn begin_close(&self) {
         match self {
+            #[cfg(target_os = "macos")]
+            EditorPlace::Window(window) => window.begin_close(),
+            #[cfg(not(target_os = "macos"))]
             EditorPlace::Window(_) => {}
             #[cfg(all(target_os = "macos", feature = "in-app"))]
             EditorPlace::View(view) => view.begin_close(),
@@ -655,7 +675,7 @@ impl Plugins {
         };
         let slot = Rc::clone(&instance.window);
         slot.requested_size.set(None);
-        slot.is_closing_view.set(window.is_view());
+        slot.is_closing_in_app.set(window.is_in_app());
         window.begin_close();
         if let Some(mut editor) = instance.editor() {
             window.within(|| editor.close());
@@ -675,13 +695,13 @@ impl Plugins {
                 id,
                 Err(Error::new(ErrorKind::Gone, what)),
             );
-            slot.is_closing_view.set(false);
+            slot.is_closing_in_app.set(false);
             return false;
         }
         // The ends of the gestures the editor left open, which nothing else may send for a while
         // when the editor's window or the plugin closed it.
         self.send_notices(id);
-        slot.is_closing_view.set(false);
+        slot.is_closing_in_app.set(false);
         // Those of one that the plugin said was destroyed, ended at a take before, among them.
         let ended = match self
             .plugins
@@ -744,14 +764,15 @@ impl Plugins {
                 false
             }
             // A unit whose process ended asks to be loaded again. A view of it in the app's
-            // shows nothing more: the editor closes first, and the app is told in that order.
+            // process shows nothing more: the editor closes first, and the app is told in that
+            // order.
             Notice::Restart(reasons)
                 if reasons.contains(RestartReasons::RELOAD)
-                    && (self.window(id).is_some_and(|window| window.is_view())
+                    && (self.window(id).is_some_and(|window| window.is_in_app())
                         || self
                             .plugins
                             .get(&id)
-                            .is_some_and(|i| i.window.is_closing_view.get())) =>
+                            .is_some_and(|i| i.window.is_closing_in_app.get())) =>
             {
                 if let Some(instance) = self.plugins.get(&id) {
                     instance.window.reload_after_close.set(Some(reasons));
