@@ -525,7 +525,7 @@ const STYLE: NSWindowStyleMask = NSWindowStyleMask::Titled
     .union(NSWindowStyleMask::Miniaturizable);
 
 impl Windows {
-    pub(crate) fn new() -> Windows {
+    pub(crate) fn of_server_program() -> Windows {
         Windows
     }
 

@@ -31,6 +31,9 @@ clap = ["tutti-plugin-host/clap"]
 vst3 = ["tutti-plugin-host/vst3"]
 # Audio Units, on macOS. It does nothing on other systems.
 au = ["tutti-plugin-host/au"]
+# The server inside your app, on its main thread, for Audio Units on macOS: `InAppServer`. Elsewhere it is
+# `Unsupported`.
+in-app = ["au", "dep:tutti-plugin-client"]
 
 [lib]
 name = "tutti_plugin_server"
@@ -51,6 +54,8 @@ tutti-plugin-types = { version = "0.1.0", path = "../tutti-plugin-types" }
 tutti-plugin-child = { version = "0.1.0", path = "../tutti-plugin-child" }
 tutti-plugin-host = { version = "0.1.0", path = "../tutti-plugin-host" }
 tutti-ipc-channel.workspace = true
+# What a connection offered to the in-app server is.
+tutti-plugin-client = { version = "0.1.0", path = "../tutti-plugin-client", optional = true }
 tutti-rt-lock.workspace = true
 tutti-rt-main-thread.workspace = true
 # The audio threads: the blocks from the client, and their samples as bytes.
@@ -109,6 +114,8 @@ tutti-plugin-client = { version = "0.1.0", path = "../tutti-plugin-client", feat
 # The fake server writes the channel as the real one does.
 tutti-ipc-channel.workspace = true
 tutti-plugin-db = { version = "0.1.0", path = "../tutti-plugin-db" }
+# The in-app server's trials, which run on the program's main thread.
+libtest-mimic.workspace = true
 # The plugins the tests load: their cdylibs are built first (`cargo build -p tutti-shared-plugin -p tutti-fault-plugin`).
 tutti-shared-plugin = { path = "../../testing/tutti-shared-plugin" }
 tutti-fault-plugin = { path = "../../testing/tutti-fault-plugin" }
@@ -127,6 +134,12 @@ required-features = ["clap", "vst3"]
 [[test]]
 name = "process"
 required-features = ["clap", "vst3"]
+
+# The app is the test program's main thread, as a unit wants.
+[[test]]
+name = "in_app"
+harness = false
+required-features = ["in-app"]
 
 # Programs the `process` tests run, built with them: a server that misbehaves and a client that dies.
 [[example]]

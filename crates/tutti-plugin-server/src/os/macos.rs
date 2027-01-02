@@ -29,6 +29,8 @@ use tutti_plugin_host::web_time::Instant;
 use crate::os::unix::{Descriptor, Waker, Wakes};
 use crate::os::{Served, Woken, served};
 
+#[cfg(feature = "in-app")]
+pub(crate) mod app_loop;
 mod priority;
 mod window;
 mod workgroup;

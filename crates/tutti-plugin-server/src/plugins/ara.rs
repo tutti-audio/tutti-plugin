@@ -319,7 +319,7 @@ impl Plugins {
             .cloned()
             .ok_or_else(|| gone("initialization"))?;
         let songs = Songs::default();
-        let on_audio_panic = Arc::clone(&self.on_audio_panic);
+        let on_audio_panic = Arc::clone(&self.fronted.on_audio_panic);
         let news = Arc::new(AudioSignals::new(self.waker.clone(), on_audio_panic));
         let audio = samples::open(audio, handles, &self.ara.ends)?;
         let services = services_of(services, audio, &songs, &news);

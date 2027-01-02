@@ -63,7 +63,9 @@ fn client(window: &Window) -> (i32, i32) {
 #[test]
 fn a_window_takes_the_size_it_is_given() {
     let (_main_loop, _waker) = MainLoop::new().expect("a main loop");
-    let window = Windows::new().create("size").expect("a window");
+    let window = Windows::of_server_program()
+        .create("size")
+        .expect("a window");
     assert!(window.resize(EditorSize::new(400, 300)));
     assert_eq!(client(&window), (400, 300));
     window.set_resizable(true);
@@ -75,7 +77,9 @@ fn a_window_takes_the_size_it_is_given() {
 #[test]
 fn a_close_is_told_and_a_window_gives_turns() {
     let (mut main_loop, _waker) = MainLoop::new().expect("a main loop");
-    let window = Windows::new().create("close").expect("a window");
+    let window = Windows::of_server_program()
+        .create("close")
+        .expect("a window");
     let mut told = Told::default();
     // SAFETY: a live window of this thread; no pointers are passed.
     unsafe { PostMessageW(hwnd(&window), WM_CLOSE, 0, 0) };
@@ -90,7 +94,9 @@ fn a_close_is_told_and_a_window_gives_turns() {
 #[test]
 fn a_dragged_size_is_constrained() {
     let (mut main_loop, _waker) = MainLoop::new().expect("a main loop");
-    let window = Windows::new().create("drag").expect("a window");
+    let window = Windows::of_server_program()
+        .create("drag")
+        .expect("a window");
     window.set_resizable(true);
     let (wide, high) = frame(hwnd(&window));
     let mut rect = RECT {

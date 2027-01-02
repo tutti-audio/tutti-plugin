@@ -36,7 +36,9 @@ impl Plugins {
                 deadline = Some(deadline.map_or(due, |other| other.min(due)));
             }
         }
-        self.windows.watch(None, &mut watch);
+        if let Some(windows) = &self.fronted.windows {
+            windows.watch(None, &mut watch);
+        }
         (watch, deadline)
     }
 
