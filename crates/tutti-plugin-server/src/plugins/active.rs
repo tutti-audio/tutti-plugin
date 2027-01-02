@@ -245,7 +245,7 @@ impl Active {
         if signal.is_stopped()
             && let Some(thread) = self.thread.take()
         {
-            // A thread that panics ends this process, so a join gives the processor.
+            // A thread that panicked never says it has stopped, so a join here gives the processor.
             self.processor = thread.join().ok();
         }
     }
