@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index 33d5c16..4fb98f1 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -915,7 +915,7 @@ impl Window {
+     fn show_in_app(&self) {
+         let Ok((app, _)) = the_apps() else { return };
+         let floats = app.activationPolicy() == NSApplicationActivationPolicy::Regular;
+-        self.window.setHidesOnDeactivate(floats);
++        self.window.setHidesOnDeactivate(false);
+         set_level(
+             &self.window,
+             if floats {

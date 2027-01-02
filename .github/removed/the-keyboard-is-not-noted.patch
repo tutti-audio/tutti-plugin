@@ -1,0 +1,15 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index 33d5c16..f491f88 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -455,8 +455,8 @@ define_class!(
+                 .is_some_and(|other| ptr::addr_eq(Retained::as_ptr(&other), self));
+             let had = &self.ivars().had_keyboard;
+             let before = had.take();
+-            *had.borrow_mut() =
+-                floating::had_keyboard(before, Weak::from_retained(&window), is_own);
++            let _ = (is_own, window);
++            *had.borrow_mut() = before;
+         }
+ 
+         /// The app may close a window of its process without asking it first.

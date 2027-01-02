@@ -1,0 +1,15 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index 33d5c16..2f07ace 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -462,9 +462,7 @@ define_class!(
+         /// The app may close a window of its process without asking it first.
+         #[unsafe(method(windowWillClose:))]
+         fn will_close(&self, _: &NSNotification) {
+-            if !matches!(self.ivars().owner, Owner::Server) {
+-                self.ivars().tell(Event::Close);
+-            }
++
+         }
+ 
+         #[unsafe(method(windowWillResize:toSize:))]

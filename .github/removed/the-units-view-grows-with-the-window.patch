@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index 33d5c16..b5daba3 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -733,7 +733,7 @@ impl Windows {
+             // The server alone sizes the unit's view, as in a container: a content view that
+             // grows would grow the unit's view with it, beyond the size it was given.
+             if let Some(view) = window.contentView() {
+-                view.setAutoresizesSubviews(false);
++                view.setAutoresizesSubviews(true);
+             }
+             // SAFETY: `anyResignedKey:` takes the notification, and the `Window`'s drop removes
+             // the observer. The name is one AppKit defines.
