@@ -4,15 +4,27 @@
 //! be restored to another latency.
 //!
 //! The app's model is small. Its knobs, bypass and track name are what it last set or restored.
-//! The notes and the pedal it has down are what a push took, until the notes' epoch differs. At
-//! every settling, and at every save, the slot and the plugin must say the same.
+//! The notes and the pedal it has down are what a push took.
 //!
-//! `SLOT_LIVES` sets how many lives each hosting has, and `SLOT_SEED` runs one of them.
+//! At every save the slot says what the model does of the knobs, the bypass and the track name. At
+//! every settling so does the plugin, in its state: Gain, Tone, the bypass where a knob is it, and
+//! the track name. A knob's value that the save says is still to be given may be missing from that
+//! state, and is played until it is there. Where the plugin has no bypass, it is only asked that
+//! the slot tells it, which it refuses. At latency zero the highest key down is the one that
+//! sounds, and CLAP's plugin has the pedal.
+//!
+//! What the model does not know by itself: which of the pushes are taken (only that most are, of
+//! those to a plugin), and when the notes' epoch moves (only that it does not, from a settling to
+//! the next step that may end notes).
+//!
+//! `SLOT_LIVES` sets how many lives each hosting has, and `SLOT_SEED` runs the steps of one of
+//! them. It does not repeat the timing between a server and its client, so a failure that hangs on
+//! that may not come back.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use tutti_plugin_slot::{Call, Epoch, InstallError, SaveError};
+use tutti_plugin_slot::{Call, Epoch, InstallError, SaveError, Setting, SlotEvent};
 use tutti_plugin_types::{Activation, Error, TrackInfo};
 use tutti_shared_plugin::transcript::Kind;
 use tutti_units::Latency;
@@ -23,11 +35,21 @@ use crate::turns::{note, output, sustain};
 /// Enough for seconds of a run.
 const LIVES: u64 = 60;
 const STEPS: u32 = 30;
-/// The parameters the app turns, and where a state of the test plugin has each. `Tone` is not
-/// linear: CLAP's knob of it is not what the state holds, so the state is not read for it.
-const KNOBS: [(u32, Option<usize>); 2] = [(spec::id::GAIN, Some(0)), (spec::id::TONE, None)];
+/// The parameters the app turns, and where a state of the test plugin has each.
+const KNOBS: [(u32, usize); 2] = [(spec::id::GAIN, 0), (spec::id::TONE, 5)];
 /// The test plugin's knob for its bypass, where it has one: off and on are its ends.
-const BYPASS_KNOB: (u32, Option<usize>) = (spec::id::MODE, None);
+const BYPASS_KNOB: (u32, usize) = (spec::id::MODE, 1);
+
+/// What the plugin's state holds for the knob of `param` at `knob`. CLAP's knob is linear in the
+/// range the plugin declares, 20 to 20000 for Tone, whose own map, which the state has, is not.
+fn held(format: Format, param: u32, knob: f64) -> f64 {
+    if format == Format::Clap && param == spec::id::TONE {
+        let plain = 20.0 + knob * (20_000.0 - 20.0);
+        -(plain / 20_000.0).ln() / 1000_f64.ln()
+    } else {
+        knob
+    }
+}
 
 /// Which plugin a life starts with.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,7 +70,7 @@ impl Start {
         }
     }
 
-    fn knobs(self) -> Vec<(u32, Option<usize>)> {
+    fn knobs(self) -> Vec<(u32, usize)> {
         let bypass = (self == Start::BypassKnob).then_some(BYPASS_KNOB);
         KNOBS.into_iter().chain(bypass).collect()
     }
@@ -223,8 +245,29 @@ struct Life<'a, P: Instance> {
     /// The latency `node` was made for.
     latency: Latency,
     start: Start,
-    knobs: Vec<(u32, Option<usize>)>,
+    knobs: Vec<(u32, usize)>,
     log: String,
+    /// A step since the last settling may end the notes.
+    may_end_notes: bool,
+    /// How often the plugin has said it has no bypass.
+    bypass_refusals: u32,
+    pushes: Pushes,
+}
+
+/// The pushes to a plugin, and how many of them were taken.
+#[derive(Default)]
+struct Pushes {
+    made: usize,
+    taken: usize,
+}
+
+/// A life that fails says its seed and its steps, whatever panicked.
+impl<P: Instance> Drop for Life<'_, P> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("{}", self.log);
+        }
+    }
 }
 
 impl<P: Instance> Life<'_, P> {
@@ -234,6 +277,9 @@ impl<P: Instance> Life<'_, P> {
 
     fn go_on(&mut self) {
         while let Some(event) = self.slot.try_next_event() {
+            if matches!(event, SlotEvent::Refused(Setting::Bypass, _)) {
+                self.bypass_refusals += 1;
+            }
             writeln!(self.log, "  told {event:?}").expect("a string");
         }
     }
@@ -246,7 +292,13 @@ impl<P: Instance> Life<'_, P> {
             "the newest processor is stale\n{}",
             self.log
         );
-        if self.model.notes.replace(report.notes) != Some(report.notes) {
+        let before = self.model.notes.replace(report.notes);
+        if before != Some(report.notes) {
+            assert!(
+                before.is_none() || self.may_end_notes,
+                "the notes ended with nothing to end them\n{}",
+                self.log
+            );
             self.model.keys.clear();
             self.model.is_pedal_down = false;
         }
@@ -268,11 +320,17 @@ impl<P: Instance> Life<'_, P> {
     }
 
     fn block(&mut self, end: End, pushes: &[Push]) -> Report {
+        // A server that is late with a block has the plugin reset.
+        self.may_end_notes |= end == End::Late;
         let found = report(&mut self.processor, &self.setup.layout, end, pushes, || {});
         self.did(format!(
             "  {end:?} {pushes:?}: away {:?}, taken {:?}, {:?}",
             found.away, found.taken, found.notes
         ));
+        if found.away.is_none() {
+            self.pushes.made += pushes.len();
+            self.pushes.taken += found.taken.iter().filter(|&&taken| taken).count();
+        }
         // What is pushed to a block that is dropped is forgotten with it.
         let is_forgotten = end == End::Dropped && found.away.is_none();
         self.heed(&found, if is_forgotten { &[] } else { pushes });
@@ -358,7 +416,7 @@ impl<P: Instance> Life<'_, P> {
     /// The knobs, what is saved, and what the plugin has and sounds are the model's.
     fn check(&mut self) {
         self.did("settle");
-        let heard = self.settle();
+        let mut heard = self.settle();
         for (&knob, &(param, _)) in self.model.knobs.iter().zip(&self.knobs) {
             let found = self.slot.params().param(id(param)).expect("a knob");
             let found = found.load().get();
@@ -368,23 +426,56 @@ impl<P: Instance> Life<'_, P> {
                 self.log
             );
         }
-        let call = self.slot.save();
-        let saved = self.saved(call);
-        if self.slot.is_empty() {
-            return;
-        }
-        let state = saved.state.expect("a state");
-        let plugin = transcript::parse(&state.component).expect("the plugin's state");
-        for (&knob, &(param, at)) in self.model.knobs.iter().zip(&self.knobs) {
-            let Some(at) = at else {
-                continue;
-            };
-            let found = plugin.values[at];
+        let start = Instant::now();
+        // A value can be on its way still: a server asked for it may not have given it to the
+        // plugin's processor by the blocks that have been played.
+        let (saved, plugin) = loop {
+            let call = self.slot.save();
+            let saved = self.saved(call);
+            if self.slot.is_empty() {
+                self.may_end_notes = false;
+                return;
+            }
+            let state = saved.state.as_ref().expect("a state");
+            let plugin = transcript::parse(&state.component).expect("the plugin's state");
+            let mut is_pending = false;
+            for (&knob, &(param, at)) in self.model.knobs.iter().zip(&self.knobs) {
+                let (found, wanted) = (plugin.values[at], held(self.format, param, knob));
+                if is_near(found, wanted) {
+                    continue;
+                }
+                let kept = saved.params.iter().find(|p| p.id == id(param));
+                assert!(
+                    kept.expect("a knob").is_newer,
+                    "the plugin's parameter {param}: {found}, not {wanted}\n{}",
+                    self.log
+                );
+                is_pending = true;
+            }
+            if !is_pending {
+                break (saved, plugin);
+            }
             assert!(
-                is_near(found, knob),
-                "the plugin's parameter {param}: {found}, not {knob}\n{}",
+                start.elapsed() < LIMIT,
+                "a value stays on its way\n{}",
                 self.log
             );
+            std::thread::sleep(Duration::from_millis(1));
+            heard = self.settle();
+        };
+        if let Some(name) = self.model.track {
+            let mut head = [0; 4];
+            let len = name.len().min(4);
+            head[..len].copy_from_slice(&name.as_bytes()[..len]);
+            // A record that did not fit may be a newer one.
+            if plugin.dropped == 0 {
+                assert_eq!(
+                    crate::session::told_track(&saved),
+                    Some((u32::from_le_bytes(head), name.len() as f64)),
+                    "the track the plugin has\n{}",
+                    self.log
+                );
+            }
         }
         let highest = self.model.keys.last().map_or(0.0, |&key| f32::from(key));
         if self.model.latency == Latency::ZERO {
@@ -401,6 +492,7 @@ impl<P: Instance> Life<'_, P> {
             });
             assert_eq!(is_down, self.model.is_pedal_down, "the pedal\n{}", self.log);
         }
+        self.may_end_notes = false;
     }
 
     /// A knob is turned between blocks, or on the audio thread within one or within a gap.
@@ -523,6 +615,7 @@ impl<P: Instance> Life<'_, P> {
         let call = self.slot.save();
         let saved = self.saved(call);
         self.saves.push(saved);
+        self.may_end_notes = false;
     }
 
     fn restore(&mut self) {
@@ -532,6 +625,7 @@ impl<P: Instance> Life<'_, P> {
 
     fn restore_at(&mut self, at: usize) {
         self.did(format!("restore save {at}"));
+        self.may_end_notes = true;
         let saved = self.saves[at].clone();
         let call = when_free(&mut self.slot, |slot| slot.restore(&saved));
         let refused = self.slot.wait(call).expect("restored");
@@ -570,14 +664,30 @@ impl<P: Instance> Life<'_, P> {
     fn bypass(&mut self, is_bypassed: bool) {
         self.did(format!("bypass {is_bypassed}"));
         self.slot.set_bypass(is_bypassed);
-        match self.knobs.iter().position(|&(id, _)| id == BYPASS_KNOB.0) {
-            Some(at) => self.model.knobs[at] = f64::from(u8::from(is_bypassed)),
-            None => self.model.bypass = Some(is_bypassed),
+        if let Some(at) = self.knobs.iter().position(|&(id, _)| id == BYPASS_KNOB.0) {
+            self.model.knobs[at] = f64::from(u8::from(is_bypassed));
+            return;
+        }
+        self.model.bypass = Some(is_bypassed);
+        // The plugin has no bypass, and says so each time it is told.
+        let before = self.bypass_refusals;
+        let start = Instant::now();
+        while !self.slot.is_empty() && self.bypass_refusals == before {
+            assert!(
+                start.elapsed() < LIMIT,
+                "the plugin is not told the bypass\n{}",
+                self.log
+            );
+            self.go_on();
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
     fn step(&mut self) {
-        match self.random.below(20) {
+        let step = self.random.below(20);
+        // A newer processor, a move, a restore: each may end the notes, also a while later.
+        self.may_end_notes |= matches!(step, 9..=13 | 15 | 16);
+        match step {
             0..=3 => self.turn(),
             4..=8 => self.another_block(),
             9 => self.busy_gap(),
@@ -612,6 +722,7 @@ impl<P: Instance> Life<'_, P> {
             _ => self.check(),
         }
         if self.slot.is_empty() && self.random.chance(40) {
+            self.may_end_notes = true;
             self.install();
         }
         // A node fits the same plugin as before for as long as the latency is the same.
@@ -663,7 +774,9 @@ fn live<P: Instance>(
     setup: &Setup,
     format: Format,
     is_in_a_server: bool,
+    pushes: &mut Pushes,
 ) {
+    let _seed = SeedSaid(seed);
     let start = Start::of(seed);
     let knobs = start.knobs();
     install(&mut slot, load());
@@ -695,9 +808,13 @@ fn live<P: Instance>(
         start,
         knobs,
         log: format!("seed {seed}, {format}, in a server: {is_in_a_server}, {start:?}\n"),
+        may_end_notes: true,
+        bypass_refusals: 0,
+        pushes: Pushes::default(),
     };
     life.first_save();
     if start == Start::Latency {
+        life.may_end_notes = true;
         restore_state(&mut life.slot, start.state(spec::script::DELAY));
         life.model.latency = Latency::new(Samples::new(137)).expect("a latency");
         life.wait_for_latency();
@@ -710,6 +827,25 @@ fn live<P: Instance>(
         life.step();
     }
     life.check();
+    pushes.made += life.pushes.made;
+    pushes.taken += life.pushes.taken;
+}
+
+/// Says the seed of a life that panics, also before it has steps to say.
+struct SeedSaid(u64);
+
+impl Drop for SeedSaid {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("the life of seed {}", self.0);
+        }
+    }
+}
+
+/// Most pushes to a plugin are taken: a slot that refused them all would agree with the model.
+fn are_mostly_taken(pushes: &Pushes) {
+    let Pushes { made, taken } = *pushes;
+    assert!(taken * 10 >= made * 9, "{taken} of {made} pushes taken");
 }
 
 /// The seeds `SLOT_SEED` or `SLOT_LIVES` ask for.
@@ -724,20 +860,24 @@ fn seeds() -> std::ops::RangeInclusive<u64> {
 pub(crate) fn in_process_lives(format: Format) {
     let files = PluginFiles::new();
     let setup = setup(&files, format);
+    let mut pushes = Pushes::default();
     for seed in seeds() {
         let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
         let mut load = || in_process(&files, format, &test_host());
-        live(seed, slot, &mut load, &setup, format, false);
+        live(seed, slot, &mut load, &setup, format, false, &mut pushes);
     }
+    are_mostly_taken(&pushes);
 }
 
 pub(crate) fn server_lives(format: Format) {
     let files = PluginFiles::new();
     let setup = setup(&files, format);
     let server = server();
+    let mut pushes = Pushes::default();
     for seed in seeds() {
         let slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
         let mut load = || in_server(&server, &files, format);
-        live(seed, slot, &mut load, &setup, format, true);
+        live(seed, slot, &mut load, &setup, format, true, &mut pushes);
     }
+    are_mostly_taken(&pushes);
 }

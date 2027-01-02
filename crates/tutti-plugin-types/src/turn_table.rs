@@ -132,7 +132,8 @@ impl TurnTable {
     /// that is lower would count as older than them.
     pub fn draw_after(&self, before: &TurnTable) {
         if self.cells.count() > 0 && before.cells.count() > 0 {
-            // Relaxed, as the draws are: before this table is another thread's.
+            // Relaxed, as the draws are: nobody draws from this table yet. A server's client has
+            // its memory, and makes no use of it before the answer to the activation.
             let drawn = before.cells.cell(0).load(Ordering::Relaxed);
             self.cells.cell(0).fetch_max(drawn, Ordering::Relaxed);
         }

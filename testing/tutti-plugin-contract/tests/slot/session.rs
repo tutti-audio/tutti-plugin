@@ -311,7 +311,8 @@ pub(crate) fn a_save_outlives_the_server_of_the_plugin_before(format: Format) {
 }
 
 /// A value set in a server after a restart is not older than what the plugin got at an earlier
-/// one with no block in between.
+/// one with no block in between. The block between the two `configure`s is what arms it: it
+/// brings the plugin what the first of them gave it.
 pub(crate) fn a_value_set_after_a_restart_is_not_lost(format: Format) {
     let files = PluginFiles::new();
     let setup = setup(&files, format);
@@ -527,7 +528,7 @@ pub(crate) fn a_saved_slot_has_the_names() {
 
 /// What the state of `saved` records the plugin was last told of the track's name: its first four
 /// bytes and its length.
-fn told_track(saved: &SavedSlot) -> Option<(u32, f64)> {
+pub(crate) fn told_track(saved: &SavedSlot) -> Option<(u32, f64)> {
     let state = saved.state.as_ref().expect("a state");
     // CLAP's plugin is told, and in VST 3 the controller, which has a state of its own.
     [Some(&state.component), state.controller.as_ref()]
