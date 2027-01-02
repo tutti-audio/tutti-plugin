@@ -534,6 +534,56 @@ fn a_restore_with_no_plugin_keeps_the_knobs() {
     assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.75);
 }
 
+/// With no plugin, a slot restored is the slot `from_saved` makes of the same save, whatever the
+/// save holds and whatever the slot had.
+fn a_restore_with_no_plugin_is_from_saved<P: Instance>(
+    mut load: impl FnMut() -> P,
+    mut make: impl FnMut(SavedSlot) -> PluginSlot<P>,
+) {
+    let mut first = make(SavedSlot::default());
+    install(&mut first, load());
+    knob(&first, spec::id::GAIN, 0.25);
+    let call = first.save().expect("asked");
+    let full = first.wait(call).expect("saved");
+    let gain = SavedParam {
+        id: id(spec::id::GAIN),
+        value: n(0.125),
+        is_newer: false,
+    };
+    let knobs_alone = SavedSlot {
+        params: vec![gain],
+        ..SavedSlot::default()
+    };
+    let knobs = |slot: &PluginSlot<P>| -> Vec<Option<Normalized>> {
+        let value = |p: &SavedParam| slot.params().param(p.id).map(|k| k.load());
+        full.params.iter().map(value).collect()
+    };
+    for saved in [SavedSlot::default(), knobs_alone, full.clone()] {
+        // A slot with a past: a state, knobs, and one turned while it has no plugin.
+        let mut slot = make(SavedSlot::default());
+        install(&mut slot, load());
+        let call = slot.remove().expect("asked");
+        slot.wait(call).expect("removed");
+        knob(&slot, spec::id::GAIN, 0.75);
+        while slot.try_next_event().is_some() {}
+        let call = slot.restore(&saved).expect("asked");
+        slot.wait(call).expect("restored");
+        let mut fresh = make(saved.clone());
+        assert_eq!(slot.to_saved(), fresh.to_saved());
+        assert_eq!(knobs(&slot), knobs(&fresh));
+        let mut said = std::iter::from_fn(|| slot.try_next_event());
+        let is_said = said.any(|event| matches!(event, SlotEvent::ParamsReplaced));
+        assert_eq!(is_said, saved.params.len() != full.params.len());
+        // The next plugin is given the same by both.
+        let mut given = |slot: &mut PluginSlot<P>| {
+            install(slot, load());
+            let call = slot.save().expect("asked");
+            slot.wait(call).expect("saved").params
+        };
+        assert_eq!(given(&mut slot), given(&mut fresh));
+    }
+}
+
 /// A VST 3 plugin in a server gets a value through its controller, on the server's main thread.
 fn the_first_block_has_the_knobs() {
     let files = PluginFiles::new();
@@ -764,6 +814,33 @@ fn main() {
                 };
                 let load = || in_process(&files, format, &test_host());
                 a_slot_keeps_its_knobs(load, make, setup.clone());
+            }),
+        );
+        trial(
+            &format!("{format}::a_restore_with_no_plugin_is_from_saved"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let (notifiers, tick) = Notifiers::new();
+                std::thread::spawn(move || tick.expect("a tick").run());
+                let make = |saved| {
+                    let setup = setup.clone();
+                    PluginSlot::in_process_from_saved(saved, setup, &notifiers, test_host()).0
+                };
+                let load = || in_process(&files, format, &test_host());
+                a_restore_with_no_plugin_is_from_saved(load, make);
+            }),
+        );
+        trial(
+            &format!("{format}::server::a_restore_with_no_plugin_is_from_saved"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let server = server();
+                let make =
+                    |saved| PluginSlot::<Served>::from_saved(saved, setup.clone(), notifiers());
+                let load = || in_server(&server, &files, format);
+                a_restore_with_no_plugin_is_from_saved(load, make);
             }),
         );
         trial(

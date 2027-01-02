@@ -527,9 +527,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
     }
 
-    /// Gives the plugin the state and the knobs of `saved`, over what it has. With no plugin, the
-    /// next one gets them, and the slot gets the knobs of `saved` that it had none for. It
-    /// answers with the values the plugin takes none of.
+    /// Makes the slot what it was when `saved` was made of it. It answers with the values the
+    /// plugin takes none of.
+    ///
+    /// With a plugin, the plugin gets the state and the knob values of `saved`, over what it has,
+    /// and the knobs show what it then reads. With none, the slot is what `from_saved` makes of
+    /// `saved`: its state and its knobs and no others, for the next plugin.
+    /// [`ParamsReplaced`](SlotEvent::ParamsReplaced) says that the handles of
+    /// [`params`](Self::params) from before are not the slot's any more.
     ///
     /// It goes over every knob turned before it, and a knob turned after it goes over it. When a
     /// block has such an earlier value and has not played, the restore is a move until that block
@@ -547,7 +552,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.check_plugin(saved, "restore: saved of another plugin")?;
         let call = self.new_call(Answer::restored);
         if matches!(self.life, Life::Empty) {
-            self.take_saved(saved, false);
+            self.become_saved(saved);
             self.answer(Some(call.id), Ok(Answer::Restored(Vec::new())));
             return Ok(call);
         }
@@ -655,7 +660,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             Life::Moving { .. } => return Err(busy()),
         }
         self.check_plugin(saved, "restore_under_knobs: saved of another plugin")?;
-        self.take_saved(saved, true);
+        self.take_under(saved);
         Ok(())
     }
 
@@ -668,17 +673,45 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
     }
 
-    /// Takes what was saved into a slot with no instance: over the knobs, or under what was set
-    /// since the last state.
-    fn take_saved(&mut self, saved: &SavedSlot, is_under: bool) {
+    /// Makes a slot with no instance what `from_saved` makes of `saved`.
+    fn become_saved(&mut self, saved: &SavedSlot) {
+        let values: Vec<_> = saved.params.iter().map(|p| (p.id, p.value)).collect();
         let knobs = Arc::clone(&self.knobs);
         let mut knobs = lock(&knobs);
-        let set_since = if is_under {
-            knobs.newer(self.last.at)
-        } else {
+        // Handles stay good where the knobs are the same ones in the same order.
+        if knobs.ids().eq(values.iter().map(|&(id, _)| id)) {
             knobs.discard_writes();
-            Vec::new()
+            let at = knobs.now(false);
+            for &(id, value) in &values {
+                knobs.load(id, value, at);
+            }
+        } else {
+            let (mut made, params) = Knobs::new(&values);
+            made.set_driven(&self.driven);
+            *knobs = made;
+            self.params = params;
+            self.events.push_back(SlotEvent::ParamsReplaced);
+        }
+        self.last = KeptState::new(saved.state.clone(), &saved.params, knobs.now(false));
+        drop(knobs);
+        // A bypass asked for while it had no plugin is older than what is restored.
+        self.settings.bypass = None;
+        self.plugin.clone_from(&saved.plugin);
+        let has_other_shape = match (&self.activation, &saved.activation) {
+            (Some(old), Some(new)) => old.ports() != new.ports() || old.layout() != new.layout(),
+            (old, new) => old.is_some() != new.is_some(),
         };
+        self.activation.clone_from(&saved.activation);
+        if has_other_shape {
+            self.change_shape();
+        }
+    }
+
+    /// Takes what was saved into a slot with no instance, under what was set since the last state.
+    fn take_under(&mut self, saved: &SavedSlot) {
+        let knobs = Arc::clone(&self.knobs);
+        let mut knobs = lock(&knobs);
+        let set_since = knobs.newer(self.last.at);
         let mut values: Vec<_> = knobs
             .ids()
             .filter_map(|id| Some((id, knobs.value(id)?)))
