@@ -5,8 +5,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use raw_window_handle::WindowHandle;
 use tutti_ipc_channel::ChildEnd;
-use tutti_plugin_types::Error;
+use tutti_plugin_types::{Error, ErrorKind};
 
 /// The way to a server that runs on your app's main thread, for
 /// [`Server::connect`](crate::Server::connect) and [`load_in_app`](crate::load_in_app). It goes to
@@ -47,6 +48,24 @@ pub trait Front: Send + Sync {
     ///
     /// The server takes no connection: the client's reply fails with this.
     fn accept(&self, offer: Offer) -> Result<(), Error>;
+
+    /// Keeps the view of `window` for the connection that has `progress`, and returns the number
+    /// that an open of an editor inside it names it by. The number is for one open, of that
+    /// connection alone. The view is let go of when it is used or the connection ends.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::Unsupported`]: the server puts no editor into a view.
+    /// - [`ErrorKind::InvalidInput`]: the view is in no window, or the handle is no AppKit view.
+    /// - [`ErrorKind::WrongThread`]: this is not the main thread.
+    /// - [`ErrorKind::Gone`]: the server or the connection has ended.
+    fn keep_view(&self, window: WindowHandle<'_>, progress: &Progress) -> Result<u64, Error> {
+        let _ = (window, progress);
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "open: this server puts no editor into a view of your app",
+        ))
+    }
 }
 
 /// A connection offered to a [`Front`].
@@ -66,6 +85,12 @@ pub struct Offer {
 pub struct Progress(Arc<AtomicU64>);
 
 impl Progress {
+    /// Whether this is the record of the same connection as `other`.
+    #[must_use]
+    pub fn is_same(&self, other: &Progress) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// The connection is being served: the first message is due.
     pub fn take_connection(&self) {
         self.0.fetch_max(1, Ordering::Release);

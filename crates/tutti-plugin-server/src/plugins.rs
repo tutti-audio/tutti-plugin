@@ -15,6 +15,7 @@ mod run_loop;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use tutti_ipc_channel::OwnedHandle;
@@ -31,7 +32,7 @@ use crate::audio::AudioSignals;
 use crate::os::{CurrentWorkgroup, Waker};
 use crate::plugins::active::{ActivationEnd, Active};
 use crate::plugins::editor::EditorPlacement;
-pub(crate) use crate::plugins::front::{Fronted, Loads, Outbox};
+pub(crate) use crate::plugins::front::{Editors, Fronted, Loads, Outbox};
 
 /// One loaded plugin.
 struct Instance {
@@ -257,14 +258,21 @@ impl Plugins {
             self.advance_activation(id);
         }
         for plugin in std::mem::take(&mut self.editors_to_close) {
-            if self.plugins.contains_key(&plugin) {
-                self.close_editor(plugin);
-                self.send_message(&Message::Notices {
-                    plugin,
-                    notices: vec![Notice::EditorClosed],
-                    turns: Vec::new(),
-                });
-            }
+            let Some(slot) = self
+                .plugins
+                .get(&plugin)
+                .map(|instance| Rc::clone(&instance.window))
+            else {
+                continue;
+            };
+            self.close_editor(plugin);
+            let mut notices = vec![Notice::EditorClosed];
+            notices.extend(slot.reload_after_close.take().map(Notice::Restart));
+            self.send_message(&Message::Notices {
+                plugin,
+                notices,
+                turns: Vec::new(),
+            });
         }
     }
 
@@ -628,7 +636,7 @@ impl Plugins {
     ) -> Answer {
         // A CLAP plugin and an Audio Unit are asked, which is cheap. A VST 3 plugin answers only by making its view,
         // which for many is their whole interface: it is taken to have one, and an open finds out.
-        let editor = self.fronted.windows.is_some()
+        let editor = self.fronted.editors.can_open()
             && (loaded.format() == Format::Vst3 || loaded.editor().is_some());
         let (plugin_id, name) = (loaded.plugin_id(), loaded.name().to_owned());
         let vendor = loaded.vendor().map(str::to_owned);

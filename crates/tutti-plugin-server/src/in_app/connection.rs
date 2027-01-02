@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use tutti_ipc_channel::ShutdownHandle;
-use tutti_plugin_client::Offer;
+use tutti_plugin_client::{Offer, Progress};
 use tutti_plugin_host::MainThreadMarker;
 use tutti_plugin_host::web_time::Instant;
 use tutti_plugin_wire::MAX_MESSAGE;
@@ -17,7 +17,7 @@ use tutti_plugin_wire::MAX_MESSAGE;
 use crate::audio::OnAudioPanic;
 use crate::in_app::turns::{Visit, Visited};
 use crate::os::{Waker, Woken};
-use crate::plugins::{Fronted, Loads, Outbox, Plugins};
+use crate::plugins::{Editors, Fronted, Loads, Outbox, Plugins};
 use crate::server::{self, Server};
 
 /// How soon an ended connection that still has something to end is looked at again: a hung block
@@ -46,6 +46,15 @@ impl Line {
 pub(super) struct Connection {
     server: Server,
     shutdown: ShutdownHandle,
+    progress: Progress,
+}
+
+impl Connection {
+    /// Lets go of the views kept for its opens, once it serves no more.
+    fn forget_views(&self) {
+        #[cfg(target_os = "macos")]
+        crate::os::views::end_connection(&self.progress);
+    }
 }
 
 impl Connection {
@@ -70,10 +79,17 @@ impl Connection {
         };
         let progress = offer.progress;
         let taken = progress.clone();
+        #[cfg(target_os = "macos")]
+        let editors = Editors::Views(crate::os::views::Views::new(
+            progress.clone(),
+            waker.clone(),
+        ));
+        #[cfg(not(target_os = "macos"))]
+        let editors = Editors::None;
         let fronted = Fronted {
             on_audio_panic,
             loads: Loads::SeparateAudioUnits,
-            windows: None,
+            editors,
             has_ara: false,
             on_take: Some(Box::new(move |call| taken.record_taken(call))),
         };
@@ -113,7 +129,17 @@ impl Connection {
             stopped,
             shutdown: shutdown.clone(),
         };
-        Ok((Connection { server, shutdown }, line))
+        // A view is kept for it from now on, until it ends.
+        #[cfg(target_os = "macos")]
+        crate::os::views::add_connection(progress.clone());
+        Ok((
+            Connection {
+                server,
+                shutdown,
+                progress,
+            },
+            line,
+        ))
     }
 }
 
@@ -154,6 +180,7 @@ impl Visit for Connection {
         }
         // Dead: the client is told, and what can be ended is. A thread that stops later wakes the loop.
         self.shutdown.shutdown();
+        self.forget_views();
         let is_gone = self.server.plugins().end_all();
         let leaked = self.server.plugins().leaked();
         let is_only_leaked = !is_gone && leaked == self.server.plugins().len();
@@ -168,6 +195,7 @@ impl Visit for Connection {
 
     fn give_up(&mut self) -> usize {
         self.shutdown.shutdown();
+        self.forget_views();
         self.server.plugins().len()
     }
 }

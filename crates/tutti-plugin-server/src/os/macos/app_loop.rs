@@ -187,6 +187,8 @@ impl AppLoop {
         self.set_timer(NEVER);
         let is_nested = self.runs.get() > 1;
         let due = catch_unwind(AssertUnwindSafe(|| super::pool(|| fired.fire(is_nested))));
+        // After the pool: a view closed in this turn lives on into the pool around it.
+        super::views::release_closed();
         let seconds = match due {
             Ok(Some(due)) => due.saturating_duration_since(Instant::now()).as_secs_f64(),
             _ => NEVER,

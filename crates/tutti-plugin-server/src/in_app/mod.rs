@@ -1,5 +1,5 @@
 //! The server inside the app: a front on the app's own main thread and run loop, for Audio Units,
-//! whose windows can only be made by the process that holds them.
+//! whose editors can go into the app's views only from the process that holds those.
 
 #[cfg_attr(
     not(target_os = "macos"),
@@ -66,7 +66,14 @@ use tutti_plugin_types::Error;
 /// # Platform-specific behavior
 ///
 /// macOS alone; elsewhere [`new`](InAppServer::new) fails. It loads Audio Units, always in a
-/// separate process, and for now makes no editor window and has no ARA.
+/// separate process, and has no ARA: a server you spawn has it.
+///
+/// A unit's editor goes inside a view of yours, with the client's
+/// [`Editor::open_in`](tutti_plugin_client::Editor::open_in), on your main thread. The server makes
+/// no window of its own, so [`Editor::open_window`](tutti_plugin_client::Editor::open_window) is
+/// unsupported. The unit draws it from its own process; your process has a view of the system's
+/// that shows it. What that asks of your view is in
+/// [`Editor`](tutti_plugin_client::Editor#inside-your-view-on-macos).
 ///
 /// # Examples
 ///

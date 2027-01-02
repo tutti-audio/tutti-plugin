@@ -256,7 +256,7 @@ impl Server {
     /// - [`ErrorKind::Io`]: the system could not make the channel or a thread.
     /// - What the server refuses a connection with.
     pub fn connect(connector: &InAppConnector, timeouts: Timeouts) -> Reply<Server> {
-        once_greeted(Connection::connect(connector.front(), timeouts), "connect")
+        once_greeted(Connection::connect(connector, timeouts), "connect")
     }
 
     /// Loads a plugin in the server.

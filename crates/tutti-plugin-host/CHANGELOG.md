@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- With the server inside your app, an Audio Unit's editor opens inside a view of yours:
+  `tutti-plugin-client`'s `Editor::open_in` takes an AppKit view there. Breaking, in
+  `tutti-plugin-client`: `Editor::can_open_in` takes `&self`, since the answer depends on the
+  server. Write `editor.can_open_in(window)` for `Editor::can_open_in(window)`.
+- An Audio Unit's view that has no size yet is taken to be 600 by 400 points, where an open failed.
+  Its size follows as `Notice::EditorResize`.
+- An Audio Unit whose process ended asks to be loaded again once, not a second time when the
+  system tells of the end itself.
 - An Audio Unit no longer gives a `Notice::Edit` that only repeats what you gave it: the echo of a
   value pushed to a block, which could undo a value set after it, and a late repeat of a value a
   state or a preset of yours loaded. Reports the unit makes before the load returns, also of

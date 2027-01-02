@@ -9,26 +9,36 @@
 //! A window of the server's own is the server's to size. One inside the app's has the app's size:
 //! the plugin's resize is answered no and told to the app, which gives the new size with
 //! `set_size`, as a host that cannot answer at once does in process.
+//!
+//! The server in the app's process has no window: its editor is in a container in a view of the
+//! app's ([`EditorPlace::View`]), which follows the size of the unit's view at once, while the app
+//! still gives its window the size as for one inside a window of its.
 
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 
+use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 use tutti_plugin_host::{Editor, EditorSize};
 use tutti_plugin_types::Reply;
-use tutti_plugin_types::{Error, ErrorKind, InstanceId, MenuAction, Notice, TryWaitError};
+use tutti_plugin_types::{
+    Error, ErrorKind, InstanceId, MenuAction, Notice, RestartReasons, TryWaitError,
+};
 use tutti_plugin_wire::{Answer, Ask, Message, Parent};
 
 use crate::os::{self, Event, WindowId};
-use crate::plugins::{Instance, Plugins, State, closed};
+use crate::plugins::{Editors, Instance, Plugins, State, closed};
 
 /// The window of one plugin's editor, as the server and the plugin's own resizes reach it.
 #[derive(Default)]
 pub(super) struct EditorWindow {
     /// While the editor is open.
-    window: RefCell<Option<Rc<os::Window>>>,
+    window: RefCell<Option<Rc<EditorPlace>>>,
     /// The size the plugin last asked of an editor inside the app's window, until the app is told.
     requested_size: Cell<Option<EditorSize>>,
+    /// The reload asked for by a unit whose process ended, which the app is told after its
+    /// editor has closed.
+    pub(super) reload_after_close: Cell<Option<RestartReasons>>,
 }
 
 pub(super) type Slot = Rc<EditorWindow>;
@@ -39,6 +49,213 @@ pub(super) enum EditorPlacement<'a> {
     OwnWindow(&'a str),
     /// In a window inside the app's, at the app's scale.
     InParent(Parent, f64),
+}
+
+/// What an editor is in.
+pub(super) enum EditorPlace {
+    /// A window of the server's, its own or inside the app's.
+    Window(os::Window),
+    /// A container in a view of the app's.
+    #[cfg(all(target_os = "macos", feature = "in-app"))]
+    View(os::views::ContainerView),
+}
+
+/// An [`EditorPlacement`] before anything is made for it. A view of the app's is taken at once, so
+/// that it is let go of however the open goes.
+enum Claimed<'a> {
+    OwnWindow(&'a str),
+    InParent(Parent, f64),
+    #[cfg(all(target_os = "macos", feature = "in-app"))]
+    InView(Result<os::views::KeptView, Error>, f64),
+}
+
+impl Editors {
+    fn claim<'a>(&mut self, placement: EditorPlacement<'a>) -> Claimed<'a> {
+        match placement {
+            EditorPlacement::OwnWindow(title) => Claimed::OwnWindow(title),
+            EditorPlacement::InParent(parent, scale) => {
+                #[cfg(all(target_os = "macos", feature = "in-app"))]
+                if let (Editors::Views(views), Parent::AppKit(number)) = (self, parent) {
+                    return Claimed::InView(views.take(number), scale);
+                }
+                Claimed::InParent(parent, scale)
+            }
+        }
+    }
+
+    /// Makes what the claimed editor is to be in.
+    fn make(&mut self, claimed: Claimed<'_>) -> Result<EditorPlace, Error> {
+        let failed = |e: io::Error| {
+            let kind = match e.kind() {
+                io::ErrorKind::InvalidInput => ErrorKind::InvalidInput,
+                _ => ErrorKind::Unsupported,
+            };
+            Error::new(kind, format!("open: {e}"))
+        };
+        match (self, claimed) {
+            (Editors::Windows(windows), Claimed::OwnWindow(title)) => windows
+                .create(title)
+                .map(EditorPlace::Window)
+                .map_err(failed),
+            (Editors::Windows(windows), Claimed::InParent(parent, _)) => windows
+                .create_inside(parent)
+                .map(EditorPlace::Window)
+                .map_err(failed),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            (Editors::Views(views), Claimed::InView(view, _)) => {
+                views.create_inside(view?).map(EditorPlace::View)
+            }
+            // Only a server in the app can be asked for what it does not make.
+            #[cfg(feature = "in-app")]
+            _ => Err(Error::new(
+                ErrorKind::Unsupported,
+                "open: this server makes no window",
+            )),
+        }
+    }
+
+    /// The next thing that happened to a window or a container.
+    fn poll(&mut self) -> Option<(WindowId, Event)> {
+        match self {
+            Editors::Windows(windows) => windows.poll(),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            Editors::Views(views) => views.poll(),
+            #[cfg(all(not(target_os = "macos"), feature = "in-app"))]
+            Editors::None => None,
+        }
+    }
+}
+
+impl EditorPlace {
+    fn id(&self) -> WindowId {
+        match self {
+            EditorPlace::Window(window) => window.id(),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) => view.id(),
+        }
+    }
+
+    /// Whether the app lays it out.
+    fn inside(&self) -> bool {
+        match self {
+            EditorPlace::Window(window) => window.inside(),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(_) => true,
+        }
+    }
+
+    /// Calls the plugin as the window needs the thread.
+    fn within<R>(&self, call: impl FnOnce() -> R) -> R {
+        match self {
+            EditorPlace::Window(window) => window.within(call),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(_) => call(),
+        }
+    }
+
+    fn scale(&self) -> f64 {
+        match self {
+            EditorPlace::Window(window) => window.scale(),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(_) => 1.0,
+        }
+    }
+
+    fn resize(&self, size: EditorSize) -> bool {
+        match self {
+            EditorPlace::Window(window) => window.resize(size),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) => view.resize(size),
+        }
+    }
+
+    /// Takes the size the unit's view gave itself, ahead of the app.
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "in-app")),
+        allow(unused_variables)
+    )]
+    fn follow(&self, size: EditorSize) {
+        match self {
+            EditorPlace::Window(_) => {}
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) => {
+                view.resize(size);
+            }
+        }
+    }
+
+    /// Takes the app's `size` through `editor`: a window before the editor, so that it draws in
+    /// one that is as large, and a container after it, once the editor has taken the size.
+    fn set_size(&self, editor: &mut Editor<'_>, size: EditorSize) -> Result<(), Error> {
+        match self {
+            EditorPlace::Window(window) => {
+                window.resize(size);
+                editor.set_size(size)
+            }
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) => editor.set_size(size).inspect(|()| {
+                view.resize(size);
+            }),
+        }
+    }
+
+    /// Whether it is a container in a view of the app's.
+    fn is_view(&self) -> bool {
+        !matches!(self, EditorPlace::Window(_))
+    }
+
+    /// Before the editor in it is closed.
+    fn begin_close(&self) {
+        match self {
+            EditorPlace::Window(_) => {}
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) => view.begin_close(),
+        }
+    }
+
+    fn set_resizable(&self, resizable: bool) {
+        match self {
+            EditorPlace::Window(window) => window.set_resizable(resizable),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(_) => {}
+        }
+    }
+
+    fn resizable(&self) -> bool {
+        match self {
+            EditorPlace::Window(window) => window.resizable(),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(_) => false,
+        }
+    }
+
+    fn correct_size(&self, outside: EditorSize, size: EditorSize) {
+        match self {
+            EditorPlace::Window(window) => window.correct_size(outside, size),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) => {
+                view.resize(size);
+            }
+        }
+    }
+
+    fn show(&self) {
+        match self {
+            EditorPlace::Window(window) => window.show(),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(_) => {}
+        }
+    }
+}
+
+impl HasWindowHandle for EditorPlace {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        match self {
+            EditorPlace::Window(window) => window.window_handle(),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            EditorPlace::View(view) => view.window_handle(),
+        }
+    }
 }
 
 /// An editor that is being opened, in its window that is not shown yet. An Audio Unit's view is
@@ -81,7 +298,7 @@ impl Plugins {
         self.plugins.get_mut(&id)?.editor()
     }
 
-    fn window(&self, id: InstanceId) -> Option<Rc<os::Window>> {
+    fn window(&self, id: InstanceId) -> Option<Rc<EditorPlace>> {
         self.plugins.get(&id)?.window.window.borrow().clone()
     }
 
@@ -136,6 +353,7 @@ impl Plugins {
         call: u64,
         place: EditorPlacement<'_>,
     ) -> Result<(), Error> {
+        let claimed = self.fronted.editors.claim(place);
         let instance = self.plugins.get_mut(&id).ok_or_else(|| closed("open"))?;
         let slot = Rc::clone(&instance.window);
         let Some(mut editor) = instance.editor() else {
@@ -151,29 +369,20 @@ impl Plugins {
                 "open: the editor is open already",
             ));
         }
-        let Some(windows) = self.fronted.windows.as_mut() else {
-            let what = "open: this server makes no window";
-            return Err(Error::new(ErrorKind::Unsupported, what));
+        let requested_scale = match claimed {
+            Claimed::OwnWindow(_) => None,
+            Claimed::InParent(_, scale) => Some(scale),
+            #[cfg(all(target_os = "macos", feature = "in-app"))]
+            Claimed::InView(_, scale) => Some(scale),
         };
-        let window = match place {
-            EditorPlacement::OwnWindow(title) => windows.create(title),
-            EditorPlacement::InParent(parent, _) => windows.create_inside(parent),
-        };
-        let window = window.map(Rc::new).map_err(|e| {
-            let kind = match e.kind() {
-                io::ErrorKind::InvalidInput => ErrorKind::InvalidInput,
-                _ => ErrorKind::Unsupported,
-            };
-            Error::new(kind, format!("open: {e}"))
-        })?;
+        // Making a container calls into the app, which the connection's turn already allows for:
+        // a run of the loop from in there is a nested one, which does not reach this connection.
+        let window = Rc::new(self.fronted.editors.make(claimed)?);
         // There before the plugin is called: it may resize from inside any call.
         *slot.window.borrow_mut() = Some(Rc::clone(&window));
         slot.requested_size.set(None);
         let reply = window.within(|| {
-            let scale = match place {
-                EditorPlacement::OwnWindow(_) => window.scale(),
-                EditorPlacement::InParent(_, scale) => scale,
-            };
+            let scale = requested_scale.unwrap_or_else(|| window.scale());
             let sized = Rc::clone(&window);
             editor.open_sized(
                 Rc::clone(&window),
@@ -223,7 +432,7 @@ impl Plugins {
     }
 
     /// Lays out and shows the window of an editor that has opened.
-    fn finish_open(&mut self, id: InstanceId, window: &Rc<os::Window>) -> Result<Answer, Error> {
+    fn finish_open(&mut self, id: InstanceId, window: &Rc<EditorPlace>) -> Result<Answer, Error> {
         let mut editor = self.editor(id).ok_or_else(|| closed("open"))?;
         let answer = window.within(|| {
             window.set_resizable(editor.can_resize());
@@ -294,12 +503,10 @@ impl Plugins {
             Ask::EditorSetSize { size } => {
                 self.require_app_parent(name, id)?;
                 let window = self.window(id);
-                self.with_editor(id, |editor| {
-                    // The app's window has the size already, and ours in it is to be as large, before the editor draws.
-                    if let Some(window) = &window {
-                        window.resize(size);
-                    }
-                    editor.set_size(size)
+                self.with_editor(id, |editor| match &window {
+                    // The app's window has the size already.
+                    Some(window) => window.set_size(editor, size),
+                    None => editor.set_size(size),
                 })
                 .ok_or_else(none)?
                 .map(|()| Answer::Done)
@@ -335,6 +542,7 @@ impl Plugins {
             return;
         };
         instance.window.requested_size.set(None);
+        window.begin_close();
         if let Some(mut editor) = instance.editor() {
             window.within(|| editor.close());
         }
@@ -377,7 +585,10 @@ impl Plugins {
             // One asked off the main thread, not through the resize of the load, is answered here for a window of the
             // server's own. One inside the app's is the app's to answer.
             Notice::EditorResize(size) => match self.window(id) {
-                Some(window) if window.inside() => true,
+                Some(window) if window.inside() => {
+                    window.follow(size);
+                    true
+                }
                 Some(window) => {
                     if window.resize(size)
                         && let Some(mut editor) = self.editor(id)
@@ -394,6 +605,18 @@ impl Plugins {
                 self.report_editor_closed(id);
                 false
             }
+            // A unit whose process ended asks to be loaded again. A view of it in the app's
+            // shows nothing more: the editor closes first, and the app is told in that order.
+            Notice::Restart(reasons)
+                if reasons.contains(RestartReasons::RELOAD)
+                    && self.window(id).is_some_and(|window| window.is_view()) =>
+            {
+                if let Some(instance) = self.plugins.get(&id) {
+                    instance.window.reload_after_close.set(Some(reasons));
+                }
+                self.report_editor_closed(id);
+                false
+            }
             Notice::EditorRequested => {
                 if let Some(window) = self.window(id) {
                     window.show();
@@ -407,14 +630,13 @@ impl Plugins {
     /// Takes what happened to the windows since the last look; true when there may be more.
     pub(crate) fn windows(&mut self) -> bool {
         for _ in 0..MAX_WINDOW_EVENTS {
-            let Some((window, event)) = self.fronted.windows.as_mut().and_then(os::Windows::poll)
-            else {
+            let Some((window, event)) = self.fronted.editors.poll() else {
                 return false;
             };
             let key = matches!(event, Event::Key(_));
             if !self.event(window, event)
                 && key
-                && let Some(windows) = self.fronted.windows.as_mut()
+                && let Editors::Windows(windows) = &mut self.fronted.editors
             {
                 windows.unhandled(window);
             }

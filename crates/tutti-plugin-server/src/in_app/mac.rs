@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use tutti_plugin_client::{Front, InAppConnector, Offer};
+use tutti_plugin_client::raw_window_handle::WindowHandle;
+use tutti_plugin_client::{Front, InAppConnector, Offer, Progress};
 use tutti_plugin_host::MainThreadMarker;
 use tutti_plugin_host::web_time::Instant;
 use tutti_plugin_types::hosting::{self, NeverBlock};
@@ -46,6 +47,18 @@ impl Front for Door {
             .map_err(|_| gone())?;
         self.waker.wake();
         Ok(())
+    }
+
+    fn keep_view(&self, window: WindowHandle<'_>, progress: &Progress) -> Result<u64, Error> {
+        let Some(main) = MainThreadMarker::new() else {
+            let what = "open: an AppKit view is for the main thread";
+            return Err(Error::new(ErrorKind::WrongThread, what));
+        };
+        if !self.is_open.load(Ordering::Acquire) {
+            let what = "open: the server in your app was dropped";
+            return Err(Error::new(ErrorKind::Gone, what));
+        }
+        crate::os::views::keep(window, progress, main)
     }
 }
 
