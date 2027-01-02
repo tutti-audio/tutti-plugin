@@ -21,6 +21,12 @@
 //! plugin can change it. Through `tutti-plugin-host` or `tutti-plugin-client` alone, an
 //! activation for a type the plugin does not take is an error.
 //!
+//! # Restarts
+//!
+//! A restart that the plugin asks for, for whatever reason, the slot does itself: at once, but one asked less than a
+//! second after a restart only when that second is over, once for however often it was asked, by the first block that
+//! ends then or by your next call.
+//!
 //! # ARA
 //!
 //! With ARA, a plugin such as a pitch editor reads and edits your project's audio. The slot needs
