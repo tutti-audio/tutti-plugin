@@ -473,12 +473,6 @@ impl Controller {
         if std::mem::take(&mut self.inner.is_value_sync_pending) {
             if self.binding.separate_controller() {
                 self.follow_controller();
-            } else if self.binding.reports_values_late() && !self.inner.is_in_call {
-                // The values that wait may have been set after what changed: they stay. What the
-                // plugin changed itself and also reports as edits replaces them by those.
-                for slot in 0..self.inner.sender.len() {
-                    self.binding.forget_sent_value(slot);
-                }
             } else {
                 // The new values took effect at once (for CLAP, `params.h`): a value set before and not yet taken is
                 // older. In a call, only one set before what made the call.

@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-- An Audio Unit's late report of new values, as after a state, no longer drops a value set with
-  `Processor::set_value` that waits for a block, or one an inactive plugin keeps for its next
-  activation.
 - An Audio Unit no longer gives a `Notice::Edit` that only repeats what you gave it: the echo of a
   value pushed to a block, which could undo a value set after it, and the values a state or a
   preset loaded. After those, `Notice::ParamsChanged` says to read the values again.

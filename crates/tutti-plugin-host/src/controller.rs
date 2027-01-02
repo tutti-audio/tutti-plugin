@@ -119,13 +119,6 @@ pub(crate) trait ControllerBinding {
     /// they are read before a value is set, and the newer of the two is what the processor is given
     /// last. Its own value of a parameter includes what [`send`](Self::send) told it, so after a
     /// values change it is newer than a value still waiting for the processor.
-    /// Whether the plugin reports a values change only later, so that a value that waits for a
-    /// block may be newer than the change. An Audio Unit does: the report of a state comes once
-    /// the main thread's run loop has turned, after the app may have gone on.
-    fn reports_values_late(&self) -> bool {
-        false
-    }
-
     fn separate_controller(&self) -> bool {
         false
     }
@@ -606,7 +599,7 @@ impl Controller {
                         FormatPlugin::finish_take(plugin, &mut raised)
                     });
                     // As a take of the inactive plugin: a values change replaces what is pending.
-                    if raised.values && !deactivated.plugin.loaded.reports_values_late() {
+                    if raised.values {
                         deactivated.plugin.carried.pending.clear();
                     }
                     deactivated.plugin.carried.raised.merge(raised);

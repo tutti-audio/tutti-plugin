@@ -108,9 +108,6 @@
 //!   an earlier one of the last 32 pushed to blocks that the parameter no longer reads. An older
 //!   one comes to you as an edit. After a state or a preset,
 //!   [`Notice::ParamsChanged`](crate::Notice::ParamsChanged) says to read the values again.
-//! - A unit's report of new values comes after the change, so a value that waits for a block is
-//!   not dropped for it, as it would be for CLAP. A state or a preset you load replaces it, and
-//!   so does a change the unit reports as an edit.
 //! - ARA is for version 2 units. One of version 3, or one the system runs in a process of its own,
 //!   has no ARA factory.
 //!

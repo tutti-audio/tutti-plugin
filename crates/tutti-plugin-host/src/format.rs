@@ -54,17 +54,6 @@ pub(crate) enum Loaded {
 }
 
 impl Loaded {
-    /// [`ControllerBinding::reports_values_late`](crate::controller::ControllerBinding), for an
-    /// inactive plugin.
-    pub(crate) fn reports_values_late(&self) -> bool {
-        match self {
-            #[cfg(all(feature = "au", target_os = "macos"))]
-            Loaded::Au(_) => true,
-            #[allow(unreachable_patterns, reason = "a build without other formats")]
-            _ => false,
-        }
-    }
-
     /// Loads the plugin `source` names, and answers it with the id it was made by, which loads it
     /// again. Without an id the file's extension says the format.
     #[cfg_attr(
