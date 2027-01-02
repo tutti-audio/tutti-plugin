@@ -1,7 +1,7 @@
 //! An Audio Unit's editor inside a view of the app's. The windows are never put on the screen, and
 //! nothing is heard.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::process::Command;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use libtest_mimic::Trial;
-use objc2::rc::{Retained, autoreleasepool};
+use objc2::rc::{Retained, Weak, autoreleasepool};
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
@@ -51,6 +51,8 @@ impl Drop for SetsWhenDropped {
 
 struct AppViewIvars {
     view: Ivars,
+    /// The window is closed as soon as something is put into the view.
+    closes_window_on_add: Cell<bool>,
     _end: SetsWhenDropped,
 }
 
@@ -65,6 +67,15 @@ define_class!(
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             self.ivars().view.is_flipped
+        }
+
+        #[unsafe(method(didAddSubview:))]
+        fn did_add_subview(&self, _: &NSView) {
+            if self.ivars().closes_window_on_add.replace(false)
+                && let Some(window) = self.window()
+            {
+                window.close();
+            }
         }
 
         #[unsafe(method(acceptsFirstResponder))]
@@ -106,6 +117,7 @@ fn view(is_flipped: bool) -> (Retained<AppView>, Arc<Freed>) {
             is_flipped,
             freed: Arc::clone(&freed),
         },
+        closes_window_on_add: Cell::new(false),
         _end: SetsWhenDropped(Arc::clone(&freed)),
     };
     let view = AppView::alloc(marker()).set_ivars(ivars);
@@ -416,6 +428,153 @@ fn the_apps_view_is_let_go_of() {
     freed("after the server was dropped", &record);
 }
 
+fn position(view: &NSView) -> (f64, f64, f64, f64) {
+    let frame = view.frame();
+    let NSPoint { x, y } = frame.origin;
+    (x, y, frame.size.width, frame.size.height)
+}
+
+fn turn_for(time: Duration) {
+    let until = Instant::now() + time;
+    while Instant::now() < until {
+        turn(default_mode(), Duration::from_millis(10));
+    }
+}
+
+/// The unit's view and its controller live to the end of the turn that closes the editor, and no
+/// longer. The app may let its own view go while that close is still on its way.
+fn a_close_on_its_way_lets_go_of_the_units_view_and_the_apps() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (unit, app_view, mut reply) = autoreleasepool(|_| {
+        let (window, view) = window(false);
+        open(&mut loaded, &view);
+        let unit = Weak::from_retained(&the_container(&view).subviews().objectAtIndex(0));
+        let reply = loaded.plugin.editor().expect("an editor").close();
+        let freed = Arc::clone(&view.ivars().view.freed);
+        view.removeFromSuperview();
+        drop(window);
+        (unit, freed, reply)
+    });
+    drive(&mut reply).expect("closes");
+    turn_until("the unit's view is let go of", || {
+        autoreleasepool(|_| unit.load().is_none())
+    });
+    turn_until("the app's view is let go of", || {
+        app_view.0.load(Ordering::Acquire)
+    });
+}
+
+/// The app lays its view out anew: the editor stays at its top left, as large as it was.
+fn the_editor_stays_at_the_top_left_of_a_view_that_is_resized() {
+    application();
+    let server = server();
+    for is_flipped in [false, true] {
+        let mut loaded = load(&server.connector());
+        let (_window, view) = window(is_flipped);
+        let size = open(&mut loaded, &view);
+        let (width, height) = (f64::from(size.width), f64::from(size.height));
+        for new in [NSSize::new(900.0, 700.0), NSSize::new(1200.0, 950.0)] {
+            view.setFrameSize(new);
+            turn_for(Duration::from_millis(50));
+            let top = if is_flipped { 0.0 } else { new.height - height };
+            assert_eq!(
+                position(&the_container(&view)),
+                (0.0, top, width, height),
+                "{is_flipped} {new:?}"
+            );
+        }
+        drive(&mut loaded.plugin.editor().expect("an editor").close()).expect("closes");
+    }
+}
+
+/// A unit that changes the size of its view is followed, and the app is told.
+fn a_size_the_unit_takes_is_followed() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (_window, view) = window(false);
+    let size = open(&mut loaded, &view);
+    let container = the_container(&view);
+    let unit = container.subviews().objectAtIndex(0);
+    let new = EditorSize::new(size.width + 40, size.height + 20);
+    let (width, height) = (f64::from(new.width), f64::from(new.height));
+    // As the unit's own side of the view would.
+    unit.setFrameSize(NSSize::new(width, height));
+
+    let mut told = Vec::new();
+    turn_until("the app is told the size", || {
+        notices(&mut loaded.reports, &mut told);
+        told.contains(&Notice::EditorResize(new))
+    });
+    assert_eq!(
+        position(&container),
+        (0.0, VIEW.height - height, width, height)
+    );
+}
+
+fn a_view_taken_out_of_its_window_and_put_back_keeps_its_editor() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (window, view) = window(false);
+    open(&mut loaded, &view);
+    view.removeFromSuperview();
+    turn_for(Duration::from_millis(200));
+    window
+        .contentView()
+        .expect("a content view")
+        .addSubview(&view);
+    turn_for(Duration::from_millis(200));
+    let mut told = Vec::new();
+    notices(&mut loaded.reports, &mut told);
+    assert!(!told.contains(&Notice::EditorClosed), "{told:?}");
+    assert_eq!(view.subviews().count(), 1);
+    assert!(loaded.plugin.editor().expect("an editor").is_open());
+}
+
+/// The keyboard is somewhere else than the editor when it closes: it stays there.
+fn the_keyboard_is_left_alone_when_the_editor_does_not_have_it() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (window, view) = window(false);
+    let (other, _) = self::view(false);
+    window
+        .contentView()
+        .expect("a content view")
+        .addSubview(&other);
+    assert!(window.makeFirstResponder(Some(&view)));
+    open(&mut loaded, &view);
+    assert!(window.makeFirstResponder(Some(&other)));
+    drive(&mut loaded.plugin.editor().expect("an editor").close()).expect("closes");
+    let has = window.firstResponder().expect("one has it");
+    let other: &NSView = &other;
+    assert!(
+        std::ptr::addr_eq(&*has, other),
+        "it moved from the app's other view: {has:?}"
+    );
+}
+
+/// The window goes while the unit is still making its view: the open fails, and that is all the
+/// app hears of it.
+fn a_window_closed_while_the_editor_opens_fails_the_open_alone() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (_window, view) = window(false);
+    view.ivars().closes_window_on_add.set(true);
+    let mut editor = loaded.plugin.editor().expect("an editor");
+    let error = drive(&mut editor.open_in(&*view, 1.0)).expect_err("its window is gone");
+    assert_eq!(error.kind(), ErrorKind::Gone, "{error}");
+    turn_for(Duration::from_millis(200));
+    let mut told = Vec::new();
+    notices(&mut loaded.reports, &mut told);
+    assert!(!told.contains(&Notice::EditorClosed), "{told:?}");
+    assert_eq!(view.subviews().count(), 0);
+}
+
 /// Every view under `view`.
 fn under(view: &NSView) -> Vec<Retained<NSView>> {
     let subviews = view.subviews();
@@ -589,6 +748,12 @@ pub(super) fn trials() -> Vec<Trial> {
         the_editor_goes_with_its_plugin_its_controller_and_the_server,
         a_window_the_app_closes_closes_the_editor,
         a_view_moved_to_another_window_takes_the_editor_with_it,
+        a_view_taken_out_of_its_window_and_put_back_keeps_its_editor,
+        a_window_closed_while_the_editor_opens_fails_the_open_alone,
+        a_close_on_its_way_lets_go_of_the_units_view_and_the_apps,
+        the_editor_stays_at_the_top_left_of_a_view_that_is_resized,
+        a_size_the_unit_takes_is_followed,
+        the_keyboard_is_left_alone_when_the_editor_does_not_have_it,
         a_view_is_taken_on_the_main_thread_alone,
         the_app_may_let_its_view_go_before_the_open_is_served,
         the_apps_view_is_let_go_of,
