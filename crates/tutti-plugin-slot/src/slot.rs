@@ -583,8 +583,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             });
         } else {
             // No state holds any of them, so each enters as a knob does.
+            let accepts = self.accepts.as_ref();
             for saved in &saved.params {
-                if let Some(param) = self.params.param(saved.id) {
+                // One that takes no value keeps its own.
+                let takes = accepts.is_none_or(|accepts| accepts.check_change(saved.id).is_ok());
+                if let Some(param) = self.params.param(saved.id).filter(|_| takes) {
                     param.store(saved.value);
                 }
             }
@@ -1701,7 +1704,14 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             From::New {
                 replacement: None, ..
             } => {
-                let mut over = self.last.over.clone();
+                let mut over = Vec::new();
+                // With no state, the knobs are all there is of what the slot had.
+                if self.last.state.is_none() {
+                    let accepts = P::accepts::<F>(&processor);
+                    let settable = knobs.ids().filter(|&id| accepts.check_change(id).is_ok());
+                    over.extend(settable.filter_map(|id| Some((id, knobs.value(id)?))));
+                }
+                over.extend(self.last.over.clone());
                 over.extend(knobs.newer(self.last.at));
                 over
             }

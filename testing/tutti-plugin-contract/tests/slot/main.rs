@@ -606,7 +606,38 @@ fn a_restore_of_no_state_gives_every_knob<P: Instance>(
     let call = slot.restore(&saved).expect("asked");
     assert!(slot.wait(call).expect("restored").is_empty());
     assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.125);
+    let mut said = std::iter::from_fn(|| slot.try_next_event());
+    assert!(!said.any(|event| matches!(event, SlotEvent::Refused(..))));
     assert_eq!(saved_value(&mut slot, spec::id::MODE), 1.0);
+}
+
+/// With no state, the values are all a save has: the next plugin gets each of them, marked newer
+/// or not, and none it takes no value of is said to be refused.
+fn a_save_with_no_state_gives_the_next_plugin_every_knob<P: Instance>(
+    mut load: impl FnMut() -> P,
+    mut make: impl FnMut(SavedSlot) -> PluginSlot<P>,
+) {
+    let mut first = make(SavedSlot::default());
+    install(&mut first, load());
+    let mut saved = first.to_saved();
+    assert!(saved.state.is_none(), "nothing asked for a state");
+    for param in &mut saved.params {
+        param.is_newer = false;
+        if param.id == id(spec::id::GAIN) {
+            param.value = n(0.125);
+        }
+    }
+    let mut from_saved = make(saved.clone());
+    let mut restored = make(SavedSlot::default());
+    let call = restored.restore(&saved).expect("asked");
+    restored.wait(call).expect("restored");
+    for slot in [&mut from_saved, &mut restored] {
+        install(slot, load());
+        assert_eq!(saved_value(slot, spec::id::GAIN), 0.125);
+        let mut said = std::iter::from_fn(|| slot.try_next_event());
+        let refused = said.find(|event| matches!(event, SlotEvent::Refused(..)));
+        assert!(refused.is_none(), "{refused:?}");
+    }
 }
 
 /// A VST 3 plugin in a server gets a value through its controller, on the server's main thread.
@@ -872,6 +903,21 @@ fn main() {
             }),
         );
         trial(
+            &format!("{format}::a_save_with_no_state_gives_the_next_plugin_every_knob"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let (notifiers, tick) = Notifiers::new();
+                std::thread::spawn(move || tick.expect("a tick").run());
+                let make = |saved| {
+                    let setup = setup.clone();
+                    PluginSlot::in_process_from_saved(saved, setup, &notifiers, test_host()).0
+                };
+                let load = || in_process(&files, format, &test_host());
+                a_save_with_no_state_gives_the_next_plugin_every_knob(load, make);
+            }),
+        );
+        trial(
             &format!("{format}::server::a_restore_with_no_plugin_is_from_saved"),
             Box::new(move || {
                 let files = PluginFiles::new();
@@ -893,6 +939,18 @@ fn main() {
                     |saved| PluginSlot::<Served>::from_saved(saved, setup.clone(), notifiers());
                 let load = || in_server(&server, &files, format);
                 a_restore_of_no_state_gives_every_knob(load, make);
+            }),
+        );
+        trial(
+            &format!("{format}::server::a_save_with_no_state_gives_the_next_plugin_every_knob"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let server = server();
+                let make =
+                    |saved| PluginSlot::<Served>::from_saved(saved, setup.clone(), notifiers());
+                let load = || in_server(&server, &files, format);
+                a_save_with_no_state_gives_the_next_plugin_every_knob(load, make);
             }),
         );
         trial(
