@@ -24,7 +24,7 @@ use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Refused, Request,
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Normalized;
 
-use crate::audio::AudioSignals;
+use crate::audio::{AudioSignals, OnAudioPanic};
 use crate::os::{self, CurrentWorkgroup, Waker};
 use crate::plugins::active::{ActivationEnd, Active};
 use crate::plugins::editor::EditorPlacement;
@@ -66,6 +66,8 @@ pub(crate) struct Plugins {
     channel: Channel,
     /// Wakes the main loop, for the plugins' signals.
     waker: Waker,
+    /// The connection's, for the plugins' audio threads.
+    on_audio_panic: OnAudioPanic,
     /// By the client's ids.
     plugins: HashMap<InstanceId, Instance>,
     pending_loads: Vec<PendingLoad>,
@@ -83,11 +85,17 @@ pub(crate) struct Plugins {
 }
 
 impl Plugins {
-    pub(crate) fn new(main: MainThreadMarker, channel: Channel, waker: Waker) -> Plugins {
+    pub(crate) fn new(
+        main: MainThreadMarker,
+        channel: Channel,
+        waker: Waker,
+        on_audio_panic: OnAudioPanic,
+    ) -> Plugins {
         Plugins {
             main,
             channel,
             waker,
+            on_audio_panic,
             plugins: HashMap::new(),
             pending_loads: Vec::new(),
             pending_opens: Vec::new(),
@@ -552,7 +560,8 @@ impl Plugins {
         source: PluginSource,
         (host_name, host_version): (String, String),
     ) {
-        let signal = Arc::new(AudioSignals::new(self.waker.clone()));
+        let on_audio_panic = Arc::clone(&self.on_audio_panic);
+        let signal = Arc::new(AudioSignals::new(self.waker.clone(), on_audio_panic));
         let raise = Arc::clone(&signal);
         let host = Host::new(host_name, host_version).with_notify(move || raise.wake_main());
         let reply = Plugin::load(source, &host, self.main);
