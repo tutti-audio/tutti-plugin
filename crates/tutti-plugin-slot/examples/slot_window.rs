@@ -5,7 +5,8 @@
 //! cargo run -p tutti-plugin-slot --features server --example slot_window
 //! ```
 //!
-//! The program is also the server the plugin runs in.
+//! The program is also the server the plugin runs in. It ends after five minutes, whatever it is
+//! waiting for.
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
@@ -47,6 +48,8 @@ mod window {
 
     const FRAMES: usize = 512;
     const LIMIT: Duration = Duration::from_secs(30);
+    /// For the whole program: the waits for the person and for the plugin add up to more.
+    const WHOLE: Duration = Duration::from_secs(300);
     const DELAY: &str = "au:aufx/dely/appl";
 
     type Slot = PluginSlot<(Plugin, Reports)>;
@@ -63,6 +66,12 @@ mod window {
     }
 
     pub(crate) fn run() -> Result<(), Failure> {
+        // The server ends with this process.
+        thread::spawn(|| {
+            thread::sleep(WHOLE);
+            eprintln!("\nfive minutes are over: send back all of this terminal");
+            std::process::exit(2);
+        });
         let host = Host::new("slot window", "1.0");
         let server =
             Server::spawn(std::env::current_exe()?, Timeouts::new().with_spawn(LIMIT)).wait()?;

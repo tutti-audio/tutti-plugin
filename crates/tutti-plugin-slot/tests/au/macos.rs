@@ -197,6 +197,28 @@ impl Rig {
         Some(controller.value(id).expect("a value").get())
     }
 
+    /// The range and the flags the unit has now, and what the knob and the unit are in it.
+    fn described(&mut self, id: ParamId) -> String {
+        let knob = self.slot.params().param(id).expect("a knob").load();
+        let Some(controller) = self.slot.instance_mut() else {
+            return "no unit".to_owned();
+        };
+        let info = controller
+            .params()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|p| p.id() == id);
+        let unit = controller
+            .value(id)
+            .and_then(|value| controller.to_plain(id, value));
+        format!(
+            "range and flags: {:?}; plain: the knob {:?}, the unit {unit:?}",
+            info.map(|info| (info.range(), info.flags())),
+            controller.to_plain(id, knob),
+        )
+    }
+
     /// The knob, and the unit if one is there, read `expected`.
     #[track_caller]
     fn assert_mix(&mut self, expected: f64) {
@@ -364,10 +386,12 @@ fn another_instance_keeps_the_knobs_and_another_plugin_has_its_own() {
     for param in params {
         let knob = rig.knob(param.id);
         let unit = rig.in_the_unit(param.id);
+        let is_near = unit.is_some_and(|unit| (unit - knob).abs() < 1e-3);
         assert!(
-            unit.is_some_and(|unit| (unit - knob).abs() < 1e-3),
-            "the knob of {:?} reads {knob}, the unit says {unit:?}\n{}",
+            is_near,
+            "the knob of {:?} reads {knob}, the unit says {unit:?}\n{}\n{}",
             param.id,
+            rig.described(param.id),
             rig.log
         );
     }
@@ -426,7 +450,7 @@ impl Random {
 /// settling.
 fn random_lives() {
     for seed in 1..=8_u64 {
-        let mut random = Random(seed * 0x9E37_79B9_7F4A_7C15);
+        let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut rig = Rig::new();
         rig.did(format!("seed {seed}"));
         let mut expected = 0.5;
