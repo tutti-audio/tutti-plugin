@@ -169,6 +169,9 @@ mod measure {
         };
         let mut seen = 0;
         for unit in UNITS {
+            if std::env::var_os("MEASURE_IDLE").is_some() {
+                break;
+            }
             if run(unit, "view") != Some(NOT_THIS_UNIT) {
                 seen += 1;
             }
@@ -241,6 +244,11 @@ mod measure {
             with_view(mtm, &app, plugin, None, scenario, &new_hosting);
         }
         log("the child ends");
+    }
+
+    fn env_secs(name: &str, default: u64) -> Duration {
+        let given = std::env::var(name).ok().and_then(|v| v.parse().ok());
+        Duration::from_secs(given.unwrap_or(default))
     }
 
     fn render(processor: &mut Processor) {
@@ -352,11 +360,15 @@ mod measure {
                 .args(["-KILL", &pid.to_string()])
                 .status();
             log(format!("kill: {killed:?}"));
+            tree(&container, 0);
+            turn(app, Duration::from_millis(200));
+            step("the tree 200 ms after the kill");
+            tree(&container, 0);
             listen(
                 app,
                 &plugin,
-                "with no call, for 10 s",
-                Duration::from_secs(10),
+                "with no call",
+                env_secs("MEASURE_IDLE", 10),
             );
             log(format!(
                 "still listed: {}",
@@ -371,7 +383,7 @@ mod measure {
                         "{latency:?} after {} ms",
                         began.elapsed().as_millis()
                     ));
-                    listen(app, &plugin, "after latency", Duration::from_secs(3));
+                    listen(app, &plugin, "after latency", env_secs("MEASURE_AFTER", 3));
                     step("a call: tail time");
                     let began = Instant::now();
                     let tail = plugin.tail_time();
@@ -386,19 +398,19 @@ mod measure {
                         "{value:?} after {} ms",
                         began.elapsed().as_millis()
                     ));
-                    listen(app, &plugin, "after the value", Duration::from_secs(5));
+                    listen(app, &plugin, "after the value", env_secs("MEASURE_AFTER", 5));
                 }
                 "kill-block" => {
                     step("a block");
                     if let Some(processor) = &mut processor {
                         render(processor);
                     }
-                    listen(app, &plugin, "after the block", Duration::from_secs(5));
+                    listen(app, &plugin, "after the block", env_secs("MEASURE_AFTER", 5));
                 }
                 _ => {
                     step("the view is asked its size");
                     log(format!("{:?}", view.size()));
-                    listen(app, &plugin, "after the size", Duration::from_secs(5));
+                    listen(app, &plugin, "after the size", env_secs("MEASURE_AFTER", 5));
                 }
             }
             step("the dead view");

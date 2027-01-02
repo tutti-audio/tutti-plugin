@@ -11,7 +11,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       - run: cargo build --locked -p tutti-plugin-server --features au --example au_view_measure
-      - run: cargo run --locked -p tutti-plugin-server --features au --example au_view_measure
-      - name: again
+      - name: a call one second after
+        run: MEASURE_IDLE=1 MEASURE_AFTER=14 cargo run --locked -p tutti-plugin-server --features au --example au_view_measure
+      - name: no call for 25 s
         if: always()
-        run: cargo run --locked -p tutti-plugin-server --features au --example au_view_measure
+        run: MEASURE_IDLE=25 MEASURE_AFTER=3 cargo run --locked -p tutti-plugin-server --features au --example au_view_measure
