@@ -10,6 +10,7 @@ use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 
 use crate::format::{Loaded, each_format};
 use crate::menu::Menus;
+use crate::open_gestures::end_notices;
 use crate::{Controller, Plugin};
 use tutti_plugin_types::Reply;
 
@@ -38,11 +39,65 @@ fn drop_resize_answer(resize: &ResizeAnswer, menus: &Menus) {
 }
 
 /// Drops the app's answer and the plugin's menu of an editor that a take ended, as
-/// [`Editor::close`] does.
-fn drop_ended_editor_answer(binding: &mut dyn EditorBinding, resize: &ResizeAnswer, menus: &Menus) {
-    if !binding.is_open() {
+/// [`Editor::close`] does, and says whether there is none now.
+fn drop_ended_editor_answer(
+    binding: &mut dyn EditorBinding,
+    resize: &ResizeAnswer,
+    menus: &Menus,
+) -> bool {
+    let is_ended = !binding.is_open();
+    if is_ended {
         *resize.borrow_mut() = no_resize_answer();
         menus.editor_closed();
+    }
+    is_ended
+}
+
+/// What an [`Editor`] is of: the [`Plugin`] or the [`Controller`], which know what its end ends.
+pub(crate) trait EditorOwner {
+    fn editor_binding(&mut self) -> &mut dyn EditorBinding;
+
+    /// An editor is about to be opened: a gesture open now is not of it.
+    fn note_editor_opening(&mut self);
+
+    /// An editor has ended: the gestures it may have left open are ended.
+    fn end_editor_gestures(&mut self);
+}
+
+impl EditorOwner for Plugin {
+    fn editor_binding(&mut self) -> &mut dyn EditorBinding {
+        each_format!(&mut self.loaded, Loaded(plugin) => plugin as &mut dyn EditorBinding)
+    }
+
+    fn note_editor_opening(&mut self) {
+        self.take_in(false);
+        self.carried.gestures.editor_opens();
+    }
+
+    fn end_editor_gestures(&mut self) {
+        // What the plugin said up to its end first, its own ends among it.
+        self.take_in(false);
+        let ids = self.carried.gestures.end_editor();
+        self.edits.notices.extend(end_notices(&ids));
+    }
+}
+
+impl EditorOwner for Controller {
+    fn editor_binding(&mut self) -> &mut dyn EditorBinding {
+        self.binding.editor()
+    }
+
+    fn note_editor_opening(&mut self) {
+        self.collect_edits();
+        self.inner.gestures.editor_opens();
+    }
+
+    fn end_editor_gestures(&mut self) {
+        // What the plugin said up to its end first, its own ends among it.
+        self.collect_edits();
+        let ids = self.inner.gestures.end_editor();
+        self.binding.end_gestures(&ids);
+        self.inner.edits.extend(end_notices(&ids));
     }
 }
 
@@ -183,9 +238,9 @@ pub(crate) trait EditorBinding {
 /// - On X11, set an error handler that returns (`XSetErrorHandler`), as GTK and Qt do. Many plugins
 ///   cause X11 errors when they open, and Xlib's own handler ends your app.
 pub struct Editor<'a> {
-    binding: &'a mut dyn EditorBinding,
-    resize: &'a ResizeAnswer,
-    menus: &'a Menus,
+    owner: &'a mut dyn EditorOwner,
+    resize: ResizeAnswer,
+    menus: Menus,
 }
 
 impl fmt::Debug for Editor<'_> {
@@ -196,12 +251,12 @@ impl fmt::Debug for Editor<'_> {
 
 impl<'a> Editor<'a> {
     fn new(
-        binding: &'a mut dyn EditorBinding,
-        resize: &'a ResizeAnswer,
-        menus: &'a Menus,
+        owner: &'a mut dyn EditorOwner,
+        resize: ResizeAnswer,
+        menus: Menus,
     ) -> Option<Editor<'a>> {
-        binding.has_editor().then_some(Editor {
-            binding,
+        owner.editor_binding().has_editor().then_some(Editor {
+            owner,
             resize,
             menus,
         })
@@ -262,17 +317,18 @@ impl<'a> Editor<'a> {
         sized: Option<BeforeAttach>,
     ) -> Result<OpenProgress, Error> {
         check_scale("open", scale)?;
-        if self.binding.is_open() {
+        if self.is_open() {
             // The binding refuses it; the open editor keeps its answer.
-            return self.binding.open(parent, scale, sized);
+            return self.binding().open(parent, scale, sized);
         }
+        self.owner.note_editor_opening();
         *self.resize.borrow_mut() = resize;
         // Before the plugin is called: it may ask for a menu from inside.
         self.menus.set_in_window(true);
-        match self.binding.open(parent, scale, sized) {
+        match self.binding().open(parent, scale, sized) {
             Ok(OpenProgress::Open) => Ok(OpenProgress::Open),
             Ok(OpenProgress::Opening(reply)) => {
-                let (resize, menus) = (Rc::clone(self.resize), self.menus.clone());
+                let (resize, menus) = (Rc::clone(&self.resize), self.menus.clone());
                 Ok(OpenProgress::Opening(crate::reply::then_on_this_thread(
                     reply,
                     move |opened| {
@@ -286,7 +342,7 @@ impl<'a> Editor<'a> {
                 )))
             }
             Err(error) => {
-                drop_resize_answer(self.resize, self.menus);
+                drop_resize_answer(&self.resize, &self.menus);
                 Err(error)
             }
         }
@@ -332,7 +388,7 @@ impl<'a> Editor<'a> {
     ///
     /// See [`Editor`] for an example.
     pub fn set_focused(&mut self, focused: bool) {
-        self.binding.set_focused(focused);
+        self.binding().set_focused(focused);
     }
 
     /// Sends the editor a key that was pressed or released in your window.
@@ -343,12 +399,12 @@ impl<'a> Editor<'a> {
     ///
     /// See [`Editor`] for an example.
     pub fn key(&mut self, event: &KeyboardEvent) -> bool {
-        self.binding.key(event, event.state == KeyState::Down)
+        self.binding().key(event, event.state == KeyState::Down)
     }
 
     /// Returns whether the editor is open.
     pub fn is_open(&mut self) -> bool {
-        self.binding.is_open()
+        self.binding().is_open()
     }
 
     /// Returns the size of the editor. Make your window this large.
@@ -359,7 +415,7 @@ impl<'a> Editor<'a> {
     /// - [`ErrorKind::Refused`]: the plugin does not say how large it is.
     /// - [`ErrorKind::Malformed`]: the plugin gives an impossible size.
     pub fn size(&mut self) -> Result<EditorSize, Error> {
-        self.binding.size()
+        self.binding().size()
     }
 
     /// Changes the size of the editor, after your window was resized.
@@ -374,12 +430,12 @@ impl<'a> Editor<'a> {
     /// See [`Editor`] for an example.
     pub fn set_size(&mut self, size: EditorSize) -> Result<(), Error> {
         check_size("set_size", size)?;
-        self.binding.set_size(size)
+        self.binding().set_size(size)
     }
 
     /// Returns whether your user may resize the window. This is `false` if the editor is not open.
     pub fn can_resize(&mut self) -> bool {
-        self.binding.can_resize()
+        self.binding().can_resize()
     }
 
     /// Returns the size the plugin would use if you asked for `size`, without changing anything.
@@ -391,7 +447,7 @@ impl<'a> Editor<'a> {
     /// See [`Editor`] for an example.
     pub fn adjust_size(&mut self, size: EditorSize) -> Result<EditorSize, Error> {
         check_size("adjust_size", size)?;
-        self.binding.adjust_size(size)
+        self.binding().adjust_size(size)
     }
 
     /// Tells the editor that the display's scale changed, for example because your window moved to
@@ -404,7 +460,7 @@ impl<'a> Editor<'a> {
     /// [`ErrorKind::InvalidInput`] if the editor is not open or `scale` is not a positive number.
     pub fn set_scale(&mut self, scale: f64) -> Result<(), Error> {
         check_scale("set_scale", scale)?;
-        self.binding.set_scale(scale)
+        self.binding().set_scale(scale)
     }
 
     /// Runs `body`, during which no editor is destroyed on this thread.
@@ -446,12 +502,31 @@ impl<'a> Editor<'a> {
     ///
     /// The context menu the plugin asked for, if any, is gone with it. This does nothing if the
     /// editor is not open.
+    ///
+    /// A gesture the editor left open ends with it: [`take_notices`](crate::Controller::take_notices)
+    /// gives an [`EditKind::End`](crate::EditKind::End) for it, and
+    /// [`in_gesture`](crate::Processor::in_gesture) is false. The plugin's own end of it, if one
+    /// comes later, is not told again. Formats do not say whether a gesture is from the window or
+    /// from elsewhere, such as a hardware controller: only one that was open before the editor
+    /// opened is left. So a gesture that a hardware controller or the plugin's own thread began
+    /// while the window was open ends with the editor, though its knob may still be held. Values
+    /// the plugin gives in it afterwards are still told as edits, until it ends the gesture or
+    /// begins another. The same goes for an editor that a take of the notices ends because the
+    /// plugin says its window is destroyed.
     pub fn close(&mut self) {
-        if self.binding.is_open() {
+        let was_open = self.is_open();
+        if was_open {
             self.menus.editor_closed();
         }
-        self.binding.close();
+        self.binding().close();
         *self.resize.borrow_mut() = no_resize_answer();
+        if was_open {
+            self.owner.end_editor_gestures();
+        }
+    }
+
+    fn binding(&mut self) -> &mut dyn EditorBinding {
+        self.owner.editor_binding()
     }
 }
 
@@ -512,26 +587,34 @@ pub(crate) fn editor_not_open_error(call: &str) -> Error {
 impl Plugin {
     /// Drops the app's answer when no editor is open any more.
     pub(crate) fn drop_answer_if_editor_closed(&mut self) {
-        each_format!(&mut self.loaded, Loaded(plugin) => drop_ended_editor_answer(plugin, &self.resize, &self.menus));
+        let binding =
+            each_format!(&mut self.loaded, Loaded(plugin) => plugin as &mut dyn EditorBinding);
+        if drop_ended_editor_answer(binding, &self.resize, &self.menus) {
+            self.end_editor_gestures();
+        }
     }
 
     /// Returns the plugin's editor, or `None` if the plugin has no window for this platform.
     ///
     /// The editor is not open yet: call [`Editor::open_in`].
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        each_format!(&mut self.loaded, Loaded(plugin) => Editor::new(plugin, &self.resize, &self.menus))
+        let (resize, menus) = (Rc::clone(&self.resize), self.menus.clone());
+        Editor::new(self, resize, menus)
     }
 }
 
 impl Controller {
     /// Drops the app's answer when no editor is open any more.
     pub(crate) fn drop_answer_if_editor_closed(&mut self) {
-        drop_ended_editor_answer(self.binding.editor(), &self.resize, &self.inner.menus);
+        if drop_ended_editor_answer(self.binding.editor(), &self.resize, &self.inner.menus) {
+            self.end_editor_gestures();
+        }
     }
 
     /// Returns the plugin's editor, like [`Plugin::editor`].
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        Editor::new(self.binding.editor(), &self.resize, &self.inner.menus)
+        let (resize, menus) = (Rc::clone(&self.resize), self.inner.menus.clone());
+        Editor::new(self, resize, menus)
     }
 }
 

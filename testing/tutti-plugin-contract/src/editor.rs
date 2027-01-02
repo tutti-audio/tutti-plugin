@@ -2,6 +2,7 @@
 //! the test plugin's fake editor records. The order of the calls is the headers' (`clap/ext/gui.h`, `iplugview.h`,
 //! `iplugviewcontentscalesupport.h`), and the windows are made-up handles, so no display is needed.
 
+mod gestures;
 pub(crate) mod served;
 
 use std::cell::{Cell, RefCell};
@@ -74,7 +75,60 @@ pub(crate) fn cases(format: Format) -> Vec<(&'static str, Case)> {
         ("closing_the_editor_ends_the_plugins_menu", menu_closed),
     ];
     list.extend(format_cases(format));
+    list.extend(gesture_cases(format));
     list
+}
+
+/// The app's calls of the in-process editor, for [`gestures`].
+const CALLS: gestures::EditorCalls = gestures::EditorCalls {
+    open: |context, controller| {
+        open(context.format, &mut editor(controller.editor()));
+    },
+    shut: |controller| editor(controller.editor()).close(),
+    open_inactive: |context, plugin| {
+        open(context.format, &mut editor(plugin.editor()));
+    },
+    shut_inactive: |plugin| editor(plugin.editor()).close(),
+};
+
+fn gesture_cases(format: Format) -> Vec<(&'static str, Case)> {
+    let [ends, unread, before] = gestures::NAMES;
+    let mut list: Vec<(&'static str, Case)> = vec![
+        (ends, |context| {
+            gestures::ends_with_the_editor(context, &CALLS);
+        }),
+        (unread, |context| {
+            gestures::ends_one_not_read_yet(context, &CALLS);
+        }),
+        (before, |context| {
+            gestures::leaves_one_begun_before_it(context, &CALLS);
+        }),
+        ("a_dropped_controller_leaves_no_gesture", dropped_controller),
+    ];
+    if let Some(name) = gestures::inactive_name(format) {
+        list.push((name, |context| {
+            gestures::ends_one_of_an_inactive_plugin(context, &CALLS);
+        }));
+    }
+    if let Some(name) = gestures::destroyed_name(format) {
+        list.push((name, |context| {
+            gestures::ends_with_a_destroyed_editor(context, &CALLS);
+        }));
+    }
+    list
+}
+
+/// With the controller dropped there is nobody to tell, and the processor, which lives on, has no
+/// gesture.
+fn dropped_controller(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = crate::events::start(context, 0);
+    crate::edits::edit(context, &mut controller, &mut processor, trigger::EDIT_OPEN);
+    let _ = controller.take_notices();
+    let gain = tutti_plugin_types::ParamId::new(crate::spec::id::GAIN);
+    assert!(processor.in_gesture(gain));
+    drop(controller);
+    assert!(!processor.in_gesture(gain));
+    drop(processor);
 }
 
 fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
@@ -112,7 +166,7 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
 /// The cases of an Audio Unit's editor: those of the other formats that its interface can express, and its own, for a
 /// view that is made later.
 fn au_cases() -> Vec<(&'static str, Case)> {
-    vec![
+    let mut list: Vec<(&'static str, Case)> = vec![
         ("opening_an_open_editor_is_invalid", open_twice),
         ("without_an_open_editor_nothing_is_called", not_open),
         (
@@ -127,7 +181,9 @@ fn au_cases() -> Vec<(&'static str, Case)> {
         ("a_size_that_overflows_is_malformed", overflow),
         ("sizes_and_scales_out_of_range_are_invalid", out_of_range),
         ("no_editor_from_a_plugin_without_one", none),
-    ]
+    ];
+    list.extend(gesture_cases(Format::Au));
+    list
 }
 
 /// The view is made at the plugin's size, put in the app's view and, on a close, taken out and let go before the app's

@@ -19,7 +19,7 @@ use std::io;
 use std::rc::Rc;
 
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
-use tutti_plugin_host::{Editor, EditorSize};
+use tutti_plugin_host::{Controller, Editor, EditorSize};
 use tutti_plugin_types::Reply;
 use tutti_plugin_types::{
     Error, ErrorKind, InstanceId, MenuAction, Notice, RestartReasons, TryWaitError,
@@ -452,6 +452,7 @@ impl Plugins {
         self.send_message(&Message::Editor {
             plugin: id,
             open: true,
+            ended: Vec::new(),
         });
         Ok(answer)
     }
@@ -563,9 +564,26 @@ impl Plugins {
             );
             return;
         }
+        // The ends of the gestures the editor left open, which nothing else may send for a while
+        // when the editor's window or the plugin closed it.
+        self.send_notices(id);
+        // Those of one that the plugin said was destroyed, ended at a take before, among them.
+        let ended = match self
+            .plugins
+            .get_mut(&id)
+            .map(|instance| &mut instance.state)
+        {
+            Some(State::Active(active)) => active
+                .controller
+                .as_mut()
+                .map(Controller::take_ended_gestures)
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         self.send_message(&Message::Editor {
             plugin: id,
             open: false,
+            ended,
         });
     }
 
