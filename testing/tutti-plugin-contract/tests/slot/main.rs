@@ -1058,6 +1058,7 @@ fn main() {
     over_hostings!(events_left_by_a_processor_end_the_notes);
     over_hostings!(a_gap_sees_the_notes_end_before_it_takes_a_note);
     over_hostings!(a_late_gap_does_not_hide_that_notes_sound);
+    over_hostings!(a_plugin_activated_again_is_at_rest);
     trial(
         "clap::events_left_by_a_processor_lift_the_pedals",
         Box::new(|| {
@@ -1066,6 +1067,47 @@ fn main() {
             let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
             let load = || in_process(&files, Format::Clap, &test_host());
             turns::events_left_by_a_processor_lift_the_pedals(slot, load, &setup);
+        }),
+    );
+    trial(
+        "clap::a_plugin_activated_again_has_its_pedals_up",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::a_plugin_activated_again_has_its_pedals_up(slot, load, &setup);
+        }),
+    );
+    trial(
+        "clap::a_pedal_up_that_never_arrived_is_not_believed",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::a_pedal_up_that_never_arrived_is_not_believed(slot, load, &setup);
+        }),
+    );
+    trial(
+        "clap::server::a_pedal_up_that_never_arrived_is_not_believed",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let server = server();
+            let slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+            let load = || in_server(&server, &files, Format::Clap);
+            turns::a_pedal_up_that_never_arrived_is_not_believed(slot, load, &setup);
+        }),
+    );
+    trial(
+        "clap::a_pedal_pushed_after_the_activation_stays_down",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::a_pedal_pushed_after_the_activation_stays_down(slot, load, &setup);
         }),
     );
     trial(

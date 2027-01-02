@@ -40,6 +40,7 @@ tutti-plugin-host = { version = "0.1.0", path = "../tutti-plugin-host", optional
 # The audio of a block, and the events pushed with it.
 tutti-buffers.workspace = true
 tutti-events.workspace = true
+tutti-midi1.workspace = true
 # The views of a converted block.
 arrayvec.workspace = true
 # The knobs.

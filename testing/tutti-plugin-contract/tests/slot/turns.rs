@@ -2077,3 +2077,141 @@ pub(crate) fn a_late_gap_does_not_hide_that_notes_sound<P: Instance>(
     let mut next = slot.processor();
     assert_eq!(plays_at(&mut next, layout), 0.0);
 }
+
+/// A plugin may keep its voices and its pedals over being activated again, as a CLAP plugin does,
+/// and the notes are said to be over there: it is brought to rest.
+pub(crate) fn a_plugin_activated_again_is_at_rest<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    playing_notes(&mut slot, &mut load, setup);
+    let mut processor = slot.processor();
+    block_with(&mut processor, layout, |block| {
+        block.push_event(note(60, true)).expect("room");
+        block.push_event(sustain(127)).expect("room");
+    });
+    assert_eq!(plays_at(&mut processor, layout), 60.0);
+    let before = notes_epoch(&mut processor, layout);
+
+    // What it was restored to, then the same instance activated again.
+    let call = slot.save().expect("asked");
+    let saved = slot.wait(call).expect("saved");
+    let call = slot.restore(&saved).expect("asked");
+    slot.wait(call).expect("restored");
+    let mut smaller = setup.clone();
+    smaller.max_block = MaxBlock::new(Samples::new(2 * FRAMES)).expect("a block");
+    let call = slot.configure(smaller).expect("asked");
+    slot.wait(call).expect("configured");
+    go_on(&mut slot);
+
+    let mut processor = slot.processor();
+    assert_eq!(plays_at(&mut processor, layout), 0.0);
+    assert_ne!(notes_epoch(&mut processor, layout), before);
+}
+
+/// As [`a_plugin_activated_again_is_at_rest`], for a pedal: the new activation knows of none, and
+/// the slot lifts what was put down.
+pub(crate) fn a_plugin_activated_again_has_its_pedals_up<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    install(&mut slot, load());
+    let mut processor = slot.processor();
+    block_with(&mut processor, layout, |block| {
+        block.push_event(sustain(127)).expect("room");
+    });
+    let mut smaller = setup.clone();
+    smaller.max_block = MaxBlock::new(Samples::new(2 * FRAMES)).expect("a block");
+    let call = slot.configure(smaller).expect("asked");
+    slot.wait(call).expect("configured");
+    go_on(&mut slot);
+    let mut processor = slot.processor();
+    sound(&mut processor, layout);
+    assert_eq!(control_changes(&mut slot), [(64, 127), (64, 0)]);
+}
+
+/// A pedal put down after the activation, in a gap, stays down: only what was down before is
+/// lifted, and that before anything kept, also over a block that is dropped.
+pub(crate) fn a_pedal_pushed_after_the_activation_stays_down<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    install(&mut slot, load());
+    let mut processor = slot.processor();
+    block_with(&mut processor, layout, |block| {
+        block.push_event(sustain(127)).expect("room");
+    });
+    let mut smaller = setup.clone();
+    smaller.max_block = MaxBlock::new(Samples::new(2 * FRAMES)).expect("a block");
+    let call = slot.configure(smaller).expect("asked");
+    slot.wait(call).expect("configured");
+    go_on(&mut slot);
+    let mut holder = slot.processor();
+    let mut next = slot.processor();
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            // A block that is given to no plugin, and a gap of the next processor meanwhile.
+            let held = holder.try_begin().expect("a plugin");
+            let mut gap = next.try_begin().expect_err("the plugin is taken");
+            gap.push_event(sustain(127)).expect("room");
+            drop(gap);
+            drop(held);
+            // And one of its own that is dropped.
+            drop(next.try_begin().expect("a plugin"));
+        });
+        audio.join().expect("a block");
+    });
+    sound(&mut next, layout);
+    assert_eq!(control_changes(&mut slot), [(64, 127), (64, 0), (64, 127)]);
+}
+
+/// A pedal let up in a block the plugin never gets is still down there, and is lifted when the
+/// plugin is activated again.
+pub(crate) fn a_pedal_up_that_never_arrived_is_not_believed<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    install(&mut slot, load());
+    for is_refused in [false, true] {
+        let mut processor = slot.processor();
+        block_with(&mut processor, layout, |block| {
+            block.push_event(sustain(127)).expect("room");
+        });
+        std::thread::scope(|scope| {
+            let audio = scope.spawn(|| {
+                let mut playing = processor.try_begin().expect("a plugin");
+                playing.push_event(sustain(0)).expect("room");
+                if is_refused {
+                    output(layout, |mut block, out| {
+                        // No view for the plugin's outputs.
+                        block.audio_out = &mut [];
+                        let refused = playing.process_deadline(block, Instant::now() + LIMIT, out);
+                        assert_eq!(
+                            refused.expect_err("no outputs").kind(),
+                            ErrorKind::InvalidInput
+                        );
+                    });
+                }
+            });
+            audio.join().expect("a block");
+        });
+        let mut smaller = setup.clone();
+        let frames = if is_refused { 3 } else { 2 } * FRAMES;
+        smaller.max_block = MaxBlock::new(Samples::new(frames)).expect("a block");
+        let call = slot.configure(smaller).expect("asked");
+        slot.wait(call).expect("configured");
+        go_on(&mut slot);
+        let mut processor = slot.processor();
+        sound(&mut processor, layout);
+        let heard = control_changes(&mut slot);
+        assert_eq!(heard.last(), Some(&(64, 0)), "{is_refused}: {heard:?}");
+    }
+}
