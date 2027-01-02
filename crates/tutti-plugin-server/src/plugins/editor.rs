@@ -39,6 +39,9 @@ pub(super) struct EditorWindow {
     /// The reload asked for by a unit whose process ended, which the app is told after its
     /// editor has closed.
     pub(super) reload_after_close: Cell<Option<RestartReasons>>,
+    /// A container in a view of the app's is out of `window` and its editor is being closed: a
+    /// reload asked for now still waits for the close.
+    is_closing_view: Cell<bool>,
 }
 
 pub(super) type Slot = Rc<EditorWindow>;
@@ -535,14 +538,50 @@ impl Plugins {
     /// Ends the editor of `id` and takes its window down. Not inside a wait
     /// ([`Served`](crate::os::Served)).
     pub(super) fn close_editor(&mut self, id: InstanceId) {
-        let Some(instance) = self.plugins.get_mut(&id) else {
+        let slot = self.plugins.get(&id).map(|i| Rc::clone(&i.window));
+        self.take_down_editor(id);
+        if let Some(reasons) = slot.and_then(|slot| slot.reload_after_close.take()) {
+            self.send_closed(id, vec![Notice::Restart(reasons)]);
+        }
+    }
+
+    /// Closes the editor of `id`, which ended on the server's side: by its window, its plugin or
+    /// its unit. The app is told once, and not of one that never was open, whose open fails
+    /// instead. A reload that waited for the close follows.
+    pub(super) fn close_ended_editor(&mut self, id: InstanceId) {
+        let Some(slot) = self.plugins.get(&id).map(|i| Rc::clone(&i.window)) else {
             return;
+        };
+        let mut notices = Vec::new();
+        if self.take_down_editor(id) {
+            notices.push(Notice::EditorClosed);
+        }
+        notices.extend(slot.reload_after_close.take().map(Notice::Restart));
+        if !notices.is_empty() {
+            self.send_closed(id, notices);
+        }
+    }
+
+    fn send_closed(&mut self, plugin: InstanceId, notices: Vec<Notice>) {
+        self.send_message(&Message::Notices {
+            plugin,
+            notices,
+            turns: Vec::new(),
+        });
+    }
+
+    /// Closes the editor of `id` and takes its window down; true when it was open.
+    fn take_down_editor(&mut self, id: InstanceId) -> bool {
+        let Some(instance) = self.plugins.get_mut(&id) else {
+            return false;
         };
         // Out of the slot first: a resize from inside the close is refused.
         let Some(window) = instance.window.window.borrow_mut().take() else {
-            return;
+            return false;
         };
-        instance.window.requested_size.set(None);
+        let slot = Rc::clone(&instance.window);
+        slot.requested_size.set(None);
+        slot.is_closing_view.set(window.is_view());
         window.begin_close();
         if let Some(mut editor) = instance.editor() {
             window.within(|| editor.close());
@@ -562,11 +601,13 @@ impl Plugins {
                 id,
                 Err(Error::new(ErrorKind::Gone, what)),
             );
-            return;
+            slot.is_closing_view.set(false);
+            return false;
         }
         // The ends of the gestures the editor left open, which nothing else may send for a while
         // when the editor's window or the plugin closed it.
         self.send_notices(id);
+        slot.is_closing_view.set(false);
         // Those of one that the plugin said was destroyed, ended at a take before, among them.
         let ended = match self
             .plugins
@@ -585,6 +626,7 @@ impl Plugins {
             open: false,
             ended,
         });
+        true
     }
 
     /// Does what `notices` of `id` ask of its window, and drops those that were the server's alone
@@ -619,20 +661,30 @@ impl Plugins {
             },
             // `gui.h`: after `closed` the host closes, and destroys an editor the plugin says is destroyed. The client
             // is told once that is done.
+            // With no window there is nothing left to close, and the app has been told, or
+            // closed it itself.
             Notice::EditorClosed => {
-                self.report_editor_closed(id);
+                if self.window(id).is_some() {
+                    self.report_editor_closed(id);
+                }
                 false
             }
             // A unit whose process ended asks to be loaded again. A view of it in the app's
             // shows nothing more: the editor closes first, and the app is told in that order.
             Notice::Restart(reasons)
                 if reasons.contains(RestartReasons::RELOAD)
-                    && self.window(id).is_some_and(|window| window.is_view()) =>
+                    && (self.window(id).is_some_and(|window| window.is_view())
+                        || self
+                            .plugins
+                            .get(&id)
+                            .is_some_and(|i| i.window.is_closing_view.get())) =>
             {
                 if let Some(instance) = self.plugins.get(&id) {
                     instance.window.reload_after_close.set(Some(reasons));
                 }
-                self.report_editor_closed(id);
+                if self.window(id).is_some() {
+                    self.report_editor_closed(id);
+                }
                 false
             }
             Notice::EditorRequested => {

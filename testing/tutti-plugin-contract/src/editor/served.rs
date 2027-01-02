@@ -131,6 +131,10 @@ fn gesture_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
             "an_editor_the_plugin_closes_ends_its_gestures",
             lost_with_a_gesture,
         ));
+        list.push((
+            "an_editor_the_app_has_closed_is_not_closed_again",
+            closed_already,
+        ));
     }
     list
 }
@@ -924,6 +928,27 @@ fn lost_with_a_gesture(context: &CaseContext<'_>, _: &Screen) {
     };
     assert!(told.contains(&end), "{told:?}");
     assert!(!processor.in_gesture(ParamId::new(id::GAIN)));
+    crate::process::end(controller, processor);
+}
+
+/// A plugin that says its window is closed after the app has closed it: the app is not told of an
+/// end it made.
+fn closed_already(context: &CaseContext<'_>, _: &Screen) {
+    let (mut controller, processor) = start(context, 0);
+    open(active_editor(&mut controller));
+    active_editor(&mut controller)
+        .close()
+        .wait_timeout(LIMIT)
+        .expect("closes");
+    let _ = controller.take_notices();
+    trigger_controller(&mut controller, 0, trigger::EDITOR_CLOSED, None);
+    let began = Instant::now();
+    let mut told = Vec::new();
+    while began.elapsed() < Duration::from_millis(300) {
+        thread::sleep(Duration::from_millis(5));
+        told.extend(controller.arrived_notices());
+    }
+    assert!(!told.contains(&Notice::EditorClosed), "{told:?}");
     crate::process::end(controller, processor);
 }
 
