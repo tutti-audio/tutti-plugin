@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/views.rs b/crates/tutti-plugin-server/src/os/macos/views.rs
+index cfe8070..19130ae 100644
+--- a/crates/tutti-plugin-server/src/os/macos/views.rs
++++ b/crates/tutti-plugin-server/src/os/macos/views.rs
+@@ -316,7 +316,7 @@ impl Container {
+     /// window, else to `parent`.
+     fn give_focus_back(&self, parent: &NSView) {
+         let Some(window) = self.window() else { return };
+-        if !window
++        if true || !window
+             .firstResponder()
+             .is_some_and(|responder| self.holds(&responder))
+         {

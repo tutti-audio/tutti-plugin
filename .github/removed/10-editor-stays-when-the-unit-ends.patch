@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/plugins/editor.rs b/crates/tutti-plugin-server/src/plugins/editor.rs
+index e7d4b7f..7daf996 100644
+--- a/crates/tutti-plugin-server/src/plugins/editor.rs
++++ b/crates/tutti-plugin-server/src/plugins/editor.rs
+@@ -609,7 +609,7 @@ impl Plugins {
+             // shows nothing more: the editor closes first, and the app is told in that order.
+             Notice::Restart(reasons)
+                 if reasons.contains(RestartReasons::RELOAD)
+-                    && self.window(id).is_some_and(|window| window.is_view()) =>
++                    && self.window(id).is_some_and(|window| window.is_view()) && false =>
+             {
+                 if let Some(instance) = self.plugins.get(&id) {
+                     instance.window.reload_after_close.set(Some(reasons));

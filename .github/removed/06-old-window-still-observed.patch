@@ -1,0 +1,12 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/views.rs b/crates/tutti-plugin-server/src/os/macos/views.rs
+index cfe8070..e87c171 100644
+--- a/crates/tutti-plugin-server/src/os/macos/views.rs
++++ b/crates/tutti-plugin-server/src/os/macos/views.rs
+@@ -248,7 +248,6 @@ define_class!(
+         /// Follows the window it is in now, if any. A move to no window closes nothing.
+         #[unsafe(method(viewDidMoveToWindow))]
+         fn did_move_to_window(&self) {
+-            self.forget_window();
+             let Some(window) = self.window() else { return };
+             let center = NSNotificationCenter::defaultCenter();
+             // SAFETY: the methods take the notification, and `ContainerView`'s drop removes the

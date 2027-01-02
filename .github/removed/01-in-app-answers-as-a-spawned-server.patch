@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-client/src/editor.rs b/crates/tutti-plugin-client/src/editor.rs
+index 7519543..ac523dc 100644
+--- a/crates/tutti-plugin-client/src/editor.rs
++++ b/crates/tutti-plugin-client/src/editor.rs
+@@ -179,7 +179,7 @@ impl<'a> Editor<'a> {
+     pub fn can_open_in(&self, parent: &impl HasWindowHandle) -> bool {
+         !self.connection.is_over()
+             && match self.connection.in_app() {
+-                Some(_) => is_appkit(parent),
++                Some(_) => window_id(parent).is_ok(),
+                 None => window_id(parent).is_ok(),
+             }
+     }
