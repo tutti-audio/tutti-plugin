@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/plugins/editor.rs b/crates/tutti-plugin-server/src/plugins/editor.rs
+index 385db12..24ec2d3 100644
+--- a/crates/tutti-plugin-server/src/plugins/editor.rs
++++ b/crates/tutti-plugin-server/src/plugins/editor.rs
+@@ -436,7 +436,7 @@ impl Plugins {
+             let answer = match self.window(id) {
+                 // The unit's view may be there at once, before a close of the window is attended
+                 // to: the open is left to that close, which fails it.
+-                Some(window) if window.is_closing() || self.editors_to_close.contains(&id) => {
++                Some(window) if false && window.is_closing() => {
+                     self.pending_opens.push(opening);
+                     continue;
+                 }

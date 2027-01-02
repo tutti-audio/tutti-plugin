@@ -6,7 +6,7 @@ jobs:
   probe:
     name: probe (macos-latest)
     runs-on: macos-latest
-    timeout-minutes: 75
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,7 +21,11 @@ jobs:
         run: cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast --success-output immediate
       - name: four times more
         if: always()
-        run: for i in 1 2 3 4 5 6 7 8 9 10; do cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast 2>&1 | grep -E '^ *(FAIL|TIMEOUT|SIG)|Summary|panicked' | sort -u; done
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            echo "=== repeat $i"
+            cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast --status-level fail --final-status-level fail --success-output never --failure-output immediate 2>&1 || true
+          done
       - name: the host's unit tests of the view
         if: always()
         run: cargo nextest run -p tutti-plugin-host --all-features --lib --locked --no-fail-fast -E 'test(/editor|view/)'
@@ -36,6 +40,6 @@ jobs:
             esac
             echo "######## $p"
             git apply "$p"
-            cargo nextest run $what --locked --no-fail-fast 2>&1 | grep -E '^error|(FAIL|TIMEOUT|SIG[A-Z]+) \[|Summary' | sort -u
+            cargo nextest run $what --locked --no-fail-fast 2>&1 | grep -E '^error|(FAIL|TIMEOUT|SIG[A-Z]+) \[|Summary|TRIAL ' | cut -c1-300 | sort -u
             git apply -R "$p"
           done

@@ -1,5 +1,5 @@
 diff --git a/crates/tutti-plugin-server/src/os/macos/views.rs b/crates/tutti-plugin-server/src/os/macos/views.rs
-index cfe8070..34c1ee7 100644
+index 043df73..9c00675 100644
 --- a/crates/tutti-plugin-server/src/os/macos/views.rs
 +++ b/crates/tutti-plugin-server/src/os/macos/views.rs
 @@ -203,7 +203,7 @@ impl Views {
@@ -8,6 +8,6 @@ index cfe8070..34c1ee7 100644
          };
 -        container.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMaxXMargin | below);
 +        let _ = (NSAutoresizingMaskOptions::ViewMaxXMargin | below);
-         // The app's view may run code of its own here; nothing of the server's is borrowed.
-         parent.addSubview(&container);
-         container.remember_focus();
+         // Before the container is in it: the app's view runs code of its own as it takes a
+         // subview, and may close its window there.
+         container.follow_window(parent.window().as_deref());

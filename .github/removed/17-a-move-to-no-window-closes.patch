@@ -1,18 +1,16 @@
 diff --git a/crates/tutti-plugin-server/src/os/macos/views.rs b/crates/tutti-plugin-server/src/os/macos/views.rs
-index cfe8070..0693930 100644
+index 043df73..078978a 100644
 --- a/crates/tutti-plugin-server/src/os/macos/views.rs
 +++ b/crates/tutti-plugin-server/src/os/macos/views.rs
-@@ -249,7 +249,12 @@ define_class!(
+@@ -251,6 +251,11 @@ define_class!(
+         /// Follows the window it is in now, if any. A move to no window closes nothing.
          #[unsafe(method(viewDidMoveToWindow))]
          fn did_move_to_window(&self) {
-             self.forget_window();
--            let Some(window) = self.window() else { return };
-+            let Some(window) = self.window() else {
++            if self.window().is_none() {
 +                let ivars = self.ivars();
 +                ivars.closing.windows.borrow_mut().push_back(ivars.id);
 +                ivars.closing.waker.wake();
-+                return;
-+            };
-             let center = NSNotificationCenter::defaultCenter();
-             // SAFETY: the methods take the notification, and `ContainerView`'s drop removes the
-             // observer. The names are AppKit's.
++            }
+             self.follow_window(self.window().as_deref());
+         }
+ 
