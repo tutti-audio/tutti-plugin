@@ -2,3 +2,8 @@
 # milliseconds, so a limit this generous never judges speed.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+# It prints which app was in front at each step, as a runner may not let a program come to the front.
+[[profile.default.overrides]]
+filter = 'package(tutti-plugin-server) & binary(process) & test(/^floating::/)'
+success-output = 'immediate'
