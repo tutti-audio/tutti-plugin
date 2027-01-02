@@ -110,9 +110,11 @@ use tutti_plugin_wire::{Ask, Parent};
 ///   your last one: `applicationShouldTerminateAfterLastWindowClosed` is not asked as it closes,
 ///   and it does not keep your app open.
 /// - It takes the keyboard as it opens, when your app is active, and gives it back to the window of
-///   yours that had it as it closes.
-/// - It is hidden as soon as your app is not in front, also when the unit's own process comes to
-///   the front, where the window of a spawned server stays.
+///   yours that had it as it closes. After your own `NSWindow` `close` of the panel, AppKit
+///   chooses which window gets it. The panel takes it again when the plugin asks for its editor to
+///   be shown.
+/// - It is hidden as soon as your app is not in front, also when a program your app started comes
+///   to the front, where the window of a spawned server stays.
 /// - The plugin's own windows are not moved, so a dialog of the plugin's may sit behind the
 ///   window.
 ///

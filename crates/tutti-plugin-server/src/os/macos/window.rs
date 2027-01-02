@@ -715,8 +715,7 @@ impl Windows {
                         defer: false
                     ]
                 };
-                // A panel is listed in the app's Windows menu by some systems, and it is not
-                // one of the app's windows.
+                // It is not one of the app's windows, which its Windows menu lists.
                 panel.setExcludedFromWindowsMenu(true);
                 Retained::into_super(Retained::into_super(panel))
             }

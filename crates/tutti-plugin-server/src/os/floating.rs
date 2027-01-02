@@ -1,4 +1,6 @@
-//! Where a window of the server's goes on macOS, by which process is in front: [`place`].
+//! Where a window of the server's goes on macOS, by which process is in front: [`place`]. And for
+//! a panel of the server's inside the app, which window has the keyboard after it: [`had_keyboard`]
+//! and [`next_key`].
 
 /// A process, as far as [`place`] asks about it.
 #[derive(Clone, Copy, Debug)]
