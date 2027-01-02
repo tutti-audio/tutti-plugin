@@ -74,7 +74,6 @@ struct FlushedValues<'a> {
     params: &'a mut ProcessorParams,
     queues: &'a mut Vec<ParamQueue<'static>>,
     changes: &'a mut OutChanges,
-    events: &'a OutEvents,
 }
 
 impl FlushedValues<'_> {
@@ -207,7 +206,6 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
             params: &mut self.params,
             queues: &mut self.queues,
             changes: &mut self.changes,
-            events: &self.events,
         };
         values.flush(&mut audio, input, output)
     }
@@ -234,7 +232,6 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
             params: &mut self.params,
             queues: &mut self.queues,
             changes: &mut self.changes,
-            events: &self.events,
         };
         values.flush(&mut audio, input, output)
     }

@@ -859,6 +859,8 @@ fn the_processors_value_comes_back(context: &CaseContext<'_>) {
     deactivated.plugin.close().expect("a close");
 
     let (mut controller, mut processor) = start(context, 0);
+    // A value that the restore left would come back as pending.
+    refuse_flushes(context.format, &mut controller, 0);
     set_on_the_processor(&mut processor, 0.25);
     controller
         .restore(&state, StatePurpose::Project)

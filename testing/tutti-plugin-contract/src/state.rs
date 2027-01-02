@@ -872,6 +872,8 @@ fn deactivated(context: &CaseContext<'_>) {
     close(gone.plugin);
 
     let (mut controller, mut processor) = start(context, 0);
+    // A value that the block left would come back as pending.
+    refuse_flushes(context.format, &mut controller, 0);
     set(&mut controller, id::GAIN, 0.25);
     controller.wait_for_the_controller();
     run(&mut processor);
