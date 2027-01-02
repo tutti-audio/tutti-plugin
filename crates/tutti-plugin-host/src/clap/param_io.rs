@@ -603,6 +603,14 @@ impl ControllerBinding for ClapControllerBinding {
         take_param_rescan(&self.plugin)
     }
 
+    fn end_gestures(&mut self, ids: &[ParamId]) {
+        let params = &self.params;
+        self.edits.end(
+            ids.iter()
+                .filter_map(|id| params.binary_search_by_key(id, |p| p.id).ok()),
+        );
+    }
+
     fn take_edits(&mut self) -> Edits {
         let params = &self.params;
         self.edits.take(|slot| params[slot].id)

@@ -199,13 +199,14 @@ impl Plugin {
         crate::reply::drop_abandoned_entries();
         self.take_in(true);
         let mut raised = std::mem::take(&mut self.carried.raised);
+        // Before the edits are taken out: an editor that has ended ends its gestures among them.
+        if raised.editor_closed {
+            self.drop_answer_if_editor_closed();
+        }
         // A take returns the values as notices alone.
         let edits = std::mem::take(&mut *self.edits);
         raised.editor |= edits.editor;
         self.carried.notices_lost += raised.param_clears.losses();
-        if raised.editor_closed {
-            self.drop_answer_if_editor_closed();
-        }
         // Those of the last activation that were not read came first.
         let mut notices = drain_notices(&mut self.carried.queued);
         notices.extend(raised.notices(None));
@@ -495,7 +496,8 @@ impl Controller {
                 self.binding.forget_sent_value(slot);
             }
         }
-        let edits = self.binding.take_edits();
+        let mut edits = self.binding.take_edits();
+        self.inner.gestures.follow(&mut edits.notices);
         self.keep_edits(edits);
     }
 

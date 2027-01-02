@@ -5,6 +5,9 @@
 //! changes; the main thread reads the slots at each take and compares each record with the one it
 //! read before. Nothing queues, so nothing fills and an end is never lost.
 
+use std::sync::Arc;
+
+use tutti_plugin_types::gesture_ends::GestureEnds;
 use tutti_plugin_types::{EditKind, Notice, ParamId};
 use tutti_rt_seqlock::{SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::Normalized;
@@ -62,7 +65,9 @@ impl Record {
 /// The two ends of an activation's gestures over `slots` parameters.
 pub(crate) fn channel(slots: usize) -> (Taker, Recorder) {
     let (writer, reader) = seq_slots(slots);
+    let ends = Arc::new(GestureEnds::new(slots));
     let taker = Taker {
+        ends: Arc::clone(&ends),
         reader,
         read: vec![Record::default(); slots].into_boxed_slice(),
     };
@@ -72,6 +77,8 @@ pub(crate) fn channel(slots: usize) -> (Taker, Recorder) {
         written: false,
         changed: Vec::with_capacity(slots),
         listed: vec![false; slots].into_boxed_slice(),
+        ends,
+        seen: 0,
     };
     (taker, recorder)
 }
@@ -86,20 +93,25 @@ pub(crate) struct Recorder {
     /// each at most once, so never longer than the room it was allocated with.
     changed: Vec<usize>,
     listed: Box<[bool]>,
+    /// The gestures the main thread ended, which stay open in the records until the plugin ends
+    /// them or begins others.
+    ends: Arc<GestureEnds>,
+    seen: u32,
 }
 
 impl Recorder {
     /// Whether a gesture is open on the parameter in `slot`.
     pub(crate) fn open(&self, slot: usize) -> bool {
-        self.records[slot].open
+        let record = self.records[slot];
+        record.open && !self.ends.is_ended(slot, record.begins)
     }
 
     /// A gesture begins; `false` when one is open already.
     pub(crate) fn begin(&mut self, slot: usize) -> bool {
-        let record = &mut self.records[slot];
-        if record.open {
+        if self.open(slot) {
             return false;
         }
+        let record = &mut self.records[slot];
         record.open = true;
         record.begins = record.begins.wrapping_add(1);
         self.write(slot);
@@ -108,6 +120,7 @@ impl Recorder {
     }
 
     /// A gesture ends; `false` when none is open.
+    /// True also for a gesture the main thread ended, whose end by the plugin is in order.
     pub(crate) fn end(&mut self, slot: usize) -> bool {
         if !self.records[slot].open {
             return false;
@@ -126,10 +139,19 @@ impl Recorder {
     }
 
     /// Each slot a gesture began or ended on since the last call, with whether one is open now.
+    /// After the main thread ended gestures, every parameter with one is told again, as it is
+    /// now: a plugin server's client forgets them all when its editor closes.
     pub(crate) fn take_changed(&mut self, mut tell: impl FnMut(usize, bool)) {
-        for slot in self.changed.drain(..) {
+        if self.ends.changed(&mut self.seen) {
+            for slot in 0..self.records.len() {
+                if self.records[slot].open {
+                    self.note(slot);
+                }
+            }
+        }
+        while let Some(slot) = self.changed.pop() {
             self.listed[slot] = false;
-            tell(slot, self.records[slot].open);
+            tell(slot, self.open(slot));
         }
     }
 
@@ -157,9 +179,28 @@ pub(crate) struct Taker {
     reader: SeqSlotsReader<[u64; 3]>,
     /// The record the app has been told of, in slot order.
     read: Box<[Record]>,
+    ends: Arc<GestureEnds>,
+}
+
+/// With the controller gone, so is every gesture.
+impl Drop for Taker {
+    fn drop(&mut self) {
+        self.ends.end_all();
+    }
 }
 
 impl Taker {
+    /// Ends the gesture last read of each of `slots`, if one was open. Take first, so that what
+    /// was read is what the plugin said up to now.
+    pub(crate) fn end(&mut self, slots: impl Iterator<Item = usize>) {
+        for slot in slots {
+            if self.read[slot].open {
+                self.ends.end(slot, self.read[slot].begins);
+            }
+        }
+        self.ends.publish();
+    }
+
     /// The edits since the last call, in slot order. `id` names a slot's parameter.
     pub(crate) fn take(&mut self, id: impl Fn(usize) -> ParamId) -> Edits {
         let mut notices = Vec::new();

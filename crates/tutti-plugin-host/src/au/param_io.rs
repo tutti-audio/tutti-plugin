@@ -30,6 +30,7 @@ use crate::format::Loaded;
 use crate::input::{BlockInput, ValueChange};
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
+use crate::open_gestures::HeldFlags;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
@@ -40,7 +41,7 @@ pub(crate) struct AuControllerBinding {
     /// The table's ranges as the processor reads them.
     ranges: Arc<[BlockRange]>,
     /// Which parameters the user has in hand, by slot. The processor reads it.
-    gestures: Arc<[AtomicBool]>,
+    gestures: HeldFlags,
     rate: SampleRate,
 }
 
@@ -78,7 +79,7 @@ pub(crate) fn split(
     rate: SampleRate,
 ) -> (AuControllerBinding, ParamSender, ProcessorParams) {
     let (sender, receiver) = param_sender::channel(table.listed());
-    let gestures: Arc<[AtomicBool]> = table.0.iter().map(|_| AtomicBool::new(false)).collect();
+    let (held, gestures) = HeldFlags::new(table.0.len());
     let params = table.0.iter().map(|p| BlockParam {
         id: p.id,
         address: p.address,
@@ -90,14 +91,14 @@ pub(crate) fn split(
         has_unplayed_value: false,
         params: params.collect(),
         ranges: Arc::clone(&ranges),
-        gestures: Arc::clone(&gestures),
+        gestures,
         pushed,
     };
     let main = AuControllerBinding {
         plugin,
         table,
         ranges,
-        gestures,
+        gestures: held,
         rate,
     };
     (main, sender, audio)
@@ -320,14 +321,22 @@ impl ControllerBinding for AuControllerBinding {
         self.plugin.about.given.forget_set(self.table.0[slot].id);
     }
 
+    fn end_gestures(&mut self, ids: &[ParamId]) {
+        for id in ids {
+            if let Ok(slot) = self.table.0.binary_search_by_key(id, |p| p.id) {
+                self.gestures.set(slot, false);
+            }
+        }
+    }
+
     fn take_edits(&mut self) -> Edits {
         let reported = self.plugin.unit.take_edits();
         let gestures = &self.gestures;
         self.plugin.edits(reported, &self.table, |slot, is_held| {
             if let Some(is_held) = is_held {
-                gestures[slot].store(is_held, Ordering::Release);
+                gestures.set(slot, is_held);
             }
-            gestures[slot].load(Ordering::Acquire)
+            gestures.get(slot)
         })
     }
 

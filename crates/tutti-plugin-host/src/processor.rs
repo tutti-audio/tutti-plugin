@@ -747,7 +747,9 @@ impl<F: Float> Processor<F> {
     /// Returns whether your user is moving this parameter in the plugin's own window right now.
     ///
     /// Use it to pause automation while the user holds a knob. Nothing is paused for you: values
-    /// you set or push are still delivered. It returns `false` if the plugin has no such parameter.
+    /// you set or push are still delivered. It returns `false` if the plugin has no such parameter,
+    /// once [`Editor::close`](crate::Editor::close) has ended the gesture, and once the controller
+    /// is dropped.
     ///
     /// # Format details
     ///

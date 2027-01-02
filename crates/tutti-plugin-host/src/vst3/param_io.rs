@@ -34,6 +34,7 @@ use crate::edits::Edits;
 use crate::input::{BlockInput, ValueChange};
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
+use crate::open_gestures::HeldFlags;
 use crate::param_receiver::ParamReceiver;
 use crate::param_sender::{self, Param, ParamSender};
 use crate::run_loop::RunLoopBinding;
@@ -66,7 +67,7 @@ pub(crate) struct Vst3ControllerBinding {
     event_inputs: Box<[EventPort]>,
     /// Whether a gesture is open on each parameter, in slot order, as of the last read of the
     /// edits.
-    gestures: Arc<[AtomicBool]>,
+    gestures: HeldFlags,
     /// What the blocks did to the parameters, which the controller is to be told.
     changed: SeqSlotsReader<Change>,
     automation: Automation,
@@ -145,13 +146,13 @@ impl Table {
         };
         let items = usize::try_from(setup.capacity.param_changes.get()).unwrap_or(usize::MAX);
         let (sender, receiver) = param_sender::channel(self.0);
-        let gestures: Arc<[AtomicBool]> = ids.iter().map(|_| AtomicBool::new(false)).collect();
+        let (held, gestures) = HeldFlags::new(ids.len());
         let (changed_writer, changed) = seq_slots(ids.len());
         let audio = ProcessorParams {
             told: false,
             changed: changed_writer,
             acts: vec![0; ids.len()].into_boxed_slice(),
-            gestures: Arc::clone(&gestures),
+            gestures,
             receiver,
             params: ids.clone(),
             last,
@@ -163,7 +164,7 @@ impl Table {
             tail,
             mapping,
             event_inputs: event_inputs.into(),
-            gestures,
+            gestures: held,
             changed,
             automation: Automation::default(),
         };
@@ -626,6 +627,14 @@ impl ControllerBinding for Vst3ControllerBinding {
         raised
     }
 
+    fn end_gestures(&mut self, ids: &[ParamId]) {
+        for id in ids {
+            if let Ok(slot) = self.ids.binary_search(id) {
+                self.gestures.set(slot, false);
+            }
+        }
+    }
+
     fn take_edits(&mut self) -> Edits {
         let edits = edits::take(&mut self.plugin);
         for notice in &edits.notices {
@@ -634,7 +643,7 @@ impl ControllerBinding for Vst3ControllerBinding {
             };
             if let (Ok(slot), EditKind::Begin | EditKind::End) = (self.ids.binary_search(&id), kind)
             {
-                self.gestures[slot].store(kind == EditKind::Begin, Ordering::Release);
+                self.gestures.set(slot, kind == EditKind::Begin);
             }
         }
         edits
