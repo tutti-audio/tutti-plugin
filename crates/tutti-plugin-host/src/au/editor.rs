@@ -172,7 +172,7 @@ fn attach_view(
 
 impl<S: State> EditorBinding for AuPlugin<S> {
     fn has_editor(&mut self) -> bool {
-        self.unit.provides_user_interface()
+        self.about.has_editor
     }
 
     fn is_open(&mut self) -> bool {

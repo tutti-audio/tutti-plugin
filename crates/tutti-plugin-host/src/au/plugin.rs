@@ -37,6 +37,8 @@ pub(crate) struct AuPlugin<S: Activity = Inactive> {
 #[derive(Debug)]
 pub(crate) struct About {
     pub(crate) editor: AuEditorSlot,
+    /// Whether the unit has a view, asked at the load: one whose process ended says it has none.
+    pub(crate) has_editor: bool,
     pub(crate) name: String,
     pub(crate) vendor: Option<String>,
     pub(crate) version: Option<String>,
@@ -119,6 +121,7 @@ impl AuPlugin {
         AuPlugin {
             about: Box::new(About {
                 editor: AuEditorSlot::default(),
+                has_editor: unit.provides_user_interface(),
                 name,
                 vendor,
                 version,
