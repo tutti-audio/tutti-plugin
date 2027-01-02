@@ -317,6 +317,10 @@ pub(crate) fn a_reading_asked_before_a_block_took_a_turn_does_not_undo_it<P: Ins
     go_on(&mut slot);
     assert_eq!(knob_value(&slot, spec::id::GAIN), 0.5);
     assert!(is_level(plays_at(&mut processor, layout), 0.5));
+    go_on(&mut slot);
+    // No block takes a value now, so the asking is over.
+    let said = go_on(&mut slot);
+    assert!(said.is_empty(), "the slot goes on saying {said:?}");
 }
 
 pub(crate) fn a_later_turn_wins_over_a_set_not_yet_answered<P: Instance>(
