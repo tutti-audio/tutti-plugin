@@ -1045,6 +1045,35 @@ fn main() {
     over_hostings!(a_knob_no_block_has_played_is_saved);
     over_hostings!(a_waiting_value_of_no_parameter_does_not_fail_the_install);
     over_hostings!(events_that_are_not_taken_are_merged);
+    over_hostings!(events_of_a_busy_gap_reach_the_plugin);
+    over_hostings!(blocks_that_never_fit_end_at_full);
+    trial(
+        "clap::end_notes_lifts_the_pedals",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::end_notes_lifts_the_pedals(slot, load, &setup);
+        }),
+    );
+    trial(
+        "clap::a_pedal_up_of_a_busy_gap_arrives",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::a_pedal_up_of_a_busy_gap_arrives(slot, load, &setup);
+        }),
+    );
+    #[cfg(target_os = "linux")]
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::server::late_blocks_do_not_end_the_notes"),
+            Box::new(move || turns::late_blocks_do_not_end_the_notes(format)),
+        );
+    }
     for format in [Format::Clap, Format::Vst3] {
         trial(
             &format!("{format}::server::a_knob_turned_after_a_save_reaches_the_next_instance"),

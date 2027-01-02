@@ -921,6 +921,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             Arc::clone(&self.knobs),
             self.processors,
             Joint::new(self.activation.as_ref().map(Activation::layout)),
+            self.setup.capacity,
         )
     }
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `PushErrorKind::NoPlugin`: no plugin takes what is pushed now, as in a gap of a plugin slot.
 - `Capacity::notes` is also the number of places a block keeps for Note Offs beyond
   `Capacity::events`.
 - In the hidden module `turn_table`, `Blocks` knows the newest load asked of the plugin, so that a

@@ -7,10 +7,13 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 
 use tutti_events::Timed;
-use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::U7;
+use tutti_midi1::channel_voice::{Message, NoteNumber};
+use tutti_midi1::control_change::ControllerNumber;
 use tutti_param::Controls;
-use tutti_plugin_slot::SlotBlock;
-use tutti_plugin_types::{ErrorKind, Event, Notice, ProcessStatus};
+use tutti_plugin_slot::{Gap, SlotBlock};
+use tutti_plugin_types::{ErrorKind, Event, Notice, ProcessStatus, PushErrorKind};
+use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Samples, Tail, Velocity};
 
 use super::*;
@@ -1268,33 +1271,14 @@ pub(crate) fn every_call_is_answered_when_the_server_ends(format: Format) {
 pub(crate) fn a_stopped_server_holds_nobody_up(format: Format) {
     let files = PluginFiles::new();
     let setup = setup(&files, format);
-    // A name of its own, to find this server's process by.
-    let directory = tempfile::tempdir().expect("a directory");
-    let link = directory.path().join("stopped-server");
-    std::os::unix::fs::symlink(server_path(), &link).expect("a link");
-    let server = Server::spawn(link.clone(), Timeouts::new().with_spawn(LIMIT))
-        .wait()
-        .expect("the server starts");
+    let held = HeldServer::new();
+    let server = &held.server;
     let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
-    install(&mut slot, in_server(&server, &files, format));
+    install(&mut slot, in_server(server, &files, format));
     let mut processor = slot.processor();
     sound(&mut processor, &setup.layout);
 
-    let process = std::fs::read_dir("/proc")
-        .expect("the processes")
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .find(|process| {
-            std::fs::read(format!("/proc/{process}/cmdline"))
-                .is_ok_and(|line| line.starts_with(link.as_os_str().as_encoded_bytes()))
-        })
-        .expect("the server's process");
-    let signal = |name: &str| {
-        let sent = std::process::Command::new("kill")
-            .args([name, &process])
-            .status();
-        assert!(sent.expect("kill runs").success());
-    };
-    signal("-STOP");
+    held.stop();
     let start = Instant::now();
     let save = slot.save().expect("asked");
     knob(&slot, spec::id::GAIN, 0.25);
@@ -1302,8 +1286,7 @@ pub(crate) fn a_stopped_server_holds_nobody_up(format: Format) {
     drop(save);
     drop(slot);
     let took = start.elapsed();
-    signal("-CONT");
-    server.kill();
+    held.go_on();
     assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
@@ -1328,4 +1311,405 @@ pub(crate) fn events_that_are_not_taken_are_merged<P: Instance>(
         "{said:?}"
     );
     assert_eq!(count(|e| matches!(e, SlotEvent::ValuesRead)), 1, "{said:?}");
+}
+
+fn sustain(value: u8) -> Timed<Event<'static>> {
+    Timed::new(
+        Samples::ZERO,
+        Event::Midi {
+            port: 0,
+            channel: 0,
+            message: Message::ControlChange {
+                controller: ControllerNumber::new(64).expect("the sustain pedal"),
+                value: U7::new(value).expect("a data byte"),
+            },
+        },
+    )
+}
+
+/// The control changes the CLAP test plugin was given: controller and value.
+fn control_changes<P: Instance>(slot: &mut PluginSlot<P>) -> Vec<(u8, u8)> {
+    let call = slot.save().expect("asked");
+    let saved = slot.wait(call).expect("saved");
+    let state = saved.state.expect("a state");
+    let transcript = transcript::parse(&state.component).expect("the plugin's state");
+    transcript
+        .records
+        .iter()
+        .filter(|record| record.kind == Kind::Midi)
+        .filter_map(|record| {
+            let [_, status, number, value] = (record.value as u32).to_be_bytes();
+            (status & 0xF0 == 0xB0).then_some((number, value))
+        })
+        .collect()
+}
+
+/// A loaded slot whose plugin writes the highest key that is down.
+fn playing_notes<P: Instance>(
+    slot: &mut PluginSlot<P>,
+    load: &mut dyn FnMut() -> P,
+    setup: &Setup,
+) {
+    install(slot, load());
+    let instrument = State::new(transcript::encode(&Saved {
+        word: spec::script::NOTES,
+        values: [0.5, 0.0, 0.0, 0.0, 0.0, 0.5],
+        ..Saved::default()
+    }));
+    let call = slot
+        .restore(&SavedSlot {
+            state: Some(instrument),
+            ..SavedSlot::default()
+        })
+        .expect("asked");
+    slot.wait(call).expect("restored");
+    go_on(slot);
+    let call = slot.configure(setup.clone()).expect("asked");
+    slot.wait(call).expect("configured");
+    go_on(slot);
+}
+
+/// What is pushed to a gap that is only for the moment goes with the next block.
+pub(crate) fn events_of_a_busy_gap_reach_the_plugin<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let mut small = setup.clone();
+    small.capacity.events = NonZeroU32::new(4).expect("four");
+    small.capacity.notes = NonZeroU32::new(8).expect("eight");
+    playing_notes(&mut slot, &mut load, &small);
+    let mut old = slot.processor();
+    let mut new = slot.processor();
+    block_with(&mut old, layout, |block| {
+        block.push_event(note(60, true)).expect("room");
+        let _ = block.push_event(sustain(127));
+    });
+    assert_eq!(plays_at(&mut old, layout), 60.0);
+
+    // The old processor has the plugin for a moment.
+    let busy = |new: &mut SlotProcessor<P, f32>,
+                old: &mut SlotProcessor<P, f32>,
+                push: &(dyn Fn(&mut Gap<'_, f32>) + Sync)| {
+        std::thread::scope(|scope| {
+            let audio = scope.spawn(|| {
+                let held = old.try_begin().expect("a plugin");
+                let mut gap = new.try_begin().expect_err("the plugin is taken");
+                assert_eq!(gap.away(), Away::Busy);
+                push(&mut gap);
+                drop(gap);
+                drop(held);
+            });
+            audio.join().expect("a block");
+        });
+    };
+    busy(&mut new, &mut old, &|gap| {
+        let mut late = note(67, true);
+        late.offset = Samples::new(FRAMES / 2);
+        gap.push_event(note(60, false)).expect("room");
+        gap.push_event(late).expect("room");
+        gap.push_event(sustain(0)).expect("room");
+    });
+    assert!(new.has_work());
+    let first = block_with(&mut new, layout, |_| {});
+    // The block fades in after the gap, so its frames are looked at only for a sound at the
+    // start, where a note at half the block would have none.
+    assert!(first[1] > 0.0, "at the first frame: {first:?}");
+    assert_eq!(plays_at(&mut new, layout), 67.0);
+    block_with(&mut new, layout, |block| {
+        block.push_event(note(67, false)).expect("room");
+    });
+    assert_eq!(plays_at(&mut new, layout), 0.0);
+
+    // A gap takes as much as a block, and then still Note Offs.
+    let mut newer = slot.processor();
+    busy(&mut newer, &mut new, &|gap| {
+        for key in 40..44 {
+            gap.push_event(note(key, true)).expect("room");
+        }
+        let full = gap.push_event(note(44, true)).expect_err("full");
+        assert_eq!(full.kind(), PushErrorKind::Full);
+        gap.push_event(note(40, false)).expect("room for an off");
+    });
+    assert_eq!(plays_at(&mut newer, layout), 43.0);
+
+    // What was kept for a plugin whose notes are over since is not given.
+    let mut newest = slot.processor();
+    busy(&mut newest, &mut newer, &|gap| {
+        gap.push_event(note(72, true)).expect("room");
+    });
+    let call = slot.configure(setup.clone()).expect("asked");
+    slot.wait(call).expect("configured");
+    go_on(&mut slot);
+    // The CLAP test plugin holds its own keys across this, so only the kept one is asked for.
+    assert!(plays_at(&mut newest, layout) < 72.0);
+
+    // Nor after another instance took the place. A restore does not end the notes, so what was
+    // kept over one is still given.
+    let mut holding = newest;
+    for ending in ["replace", "restore"] {
+        let mut next = slot.processor();
+        busy(&mut next, &mut holding, &|gap| {
+            gap.push_event(note(72, true)).expect("room");
+        });
+        let instrument = SavedSlot {
+            state: Some(State::new(transcript::encode(&Saved {
+                word: spec::script::NOTES,
+                values: [0.5, 0.0, 0.0, 0.0, 0.0, 0.5],
+                ..Saved::default()
+            }))),
+            ..SavedSlot::default()
+        };
+        if ending == "replace" {
+            let call = slot.replace(load(), setup.clone()).expect("asked");
+            slot.wait(call).expect("replaced");
+            go_on(&mut slot);
+        }
+        let call = slot.restore(&instrument).expect("asked");
+        slot.wait(call).expect("restored");
+        go_on(&mut slot);
+        let kept = if ending == "replace" { 0.0 } else { 72.0 };
+        assert_eq!(plays_at(&mut next, layout), kept, "{ending}");
+        holding = next;
+    }
+    let mut newest = holding;
+
+    // With no plugin there is nothing to keep it for.
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+    let mut gap = newest.try_begin().expect_err("no plugin");
+    let refused = gap.push_event(note(60, true)).expect_err("no plugin");
+    assert_eq!(refused.kind(), PushErrorKind::NoPlugin);
+}
+
+/// A pedal up pushed in a busy gap arrives. Only the CLAP test plugin records it.
+pub(crate) fn a_pedal_up_of_a_busy_gap_arrives<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    install(&mut slot, load());
+    let mut old = slot.processor();
+    block_with(&mut old, layout, |block| {
+        block.push_event(sustain(127)).expect("room");
+    });
+    let mut newer = slot.processor();
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            let held = old.try_begin().expect("a plugin");
+            let mut gap = newer.try_begin().expect_err("the plugin is taken");
+            gap.push_event(sustain(0)).expect("room");
+            drop(gap);
+            drop(held);
+        });
+        audio.join().expect("a block");
+    });
+    sound(&mut newer, layout);
+    assert_eq!(control_changes(&mut slot), [(64, 127), (64, 0)]);
+}
+
+/// A server that answers late does not lose the notes: a plugin that still owes an answer is not
+/// reset, and what a refused block had goes with the next.
+#[cfg(target_os = "linux")]
+pub(crate) fn late_blocks_do_not_end_the_notes(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let layout = &setup.layout;
+    let held = HeldServer::new();
+    let server = &held.server;
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    playing_notes(&mut slot, &mut || in_server(server, &files, format), &setup);
+    let mut processor = slot.processor();
+    block_with(&mut processor, layout, |block| {
+        block.push_event(note(60, true)).expect("room");
+        block.push_event(note(64, true)).expect("room");
+    });
+    assert_eq!(plays_at(&mut processor, layout), 64.0);
+
+    // A block of a server that does not run: its status, or why it has none.
+    let late = |processor: &mut SlotProcessor<P0, f32>, event: Option<Timed<Event<'static>>>| {
+        std::thread::scope(|scope| {
+            let audio = scope.spawn(|| {
+                let mut playing = processor.try_begin().expect("a plugin");
+                if let Some(event) = event {
+                    playing.push_event(event).expect("room");
+                }
+                let mut kind = None;
+                output(layout, |block, out| {
+                    let deadline = Instant::now() + Duration::from_millis(30);
+                    let played = playing.process_deadline(block, deadline, out);
+                    kind = played.err().map(|error| error.kind());
+                });
+                kind
+            });
+            audio.join().expect("a block")
+        })
+    };
+    for (first, next, then) in [
+        // Nothing pushed: both keys stay down.
+        (None, [None, None, None], 64.0),
+        // A Note Off in a block the slot could not send.
+        (None, [Some(note(64, false)), None, None], 60.0),
+        // A Note Off in the block that was late.
+        (Some(note(60, false)), [None, None, None], 0.0),
+    ] {
+        let epoch = notes_epoch(&mut processor, layout);
+        held.stop();
+        assert_eq!(late(&mut processor, first), Some(ErrorKind::TimedOut));
+        for event in next {
+            assert_eq!(late(&mut processor, event), Some(ErrorKind::Busy));
+        }
+        held.go_on();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(plays_at(&mut processor, layout), then);
+        assert_eq!(notes_epoch(&mut processor, layout), epoch);
+    }
+
+    // What a late block had was sent: it is not given again.
+    held.stop();
+    assert_eq!(
+        late(&mut processor, Some(note(70, true))),
+        Some(ErrorKind::TimedOut)
+    );
+    held.go_on();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(plays_at(&mut processor, layout), 70.0);
+    let call = slot.save().expect("asked");
+    let saved = slot.wait(call).expect("saved");
+    let state = saved.state.expect("a state");
+    let transcript = transcript::parse(&state.component).expect("the plugin's state");
+    let given = transcript
+        .records
+        .iter()
+        .filter(|record| record.kind == Kind::NoteOn && record.id & 0xFF == 70);
+    assert_eq!(given.count(), 1);
+}
+
+#[cfg(target_os = "linux")]
+type P0 = Served;
+
+#[cfg(target_os = "linux")]
+fn notes_epoch<P: Instance>(
+    processor: &mut SlotProcessor<P, f32>,
+    layout: &Layout,
+) -> tutti_plugin_slot::Epoch {
+    let mut epoch = None;
+    block_with(processor, layout, |block| epoch = Some(block.notes_epoch()));
+    epoch.expect("a block")
+}
+
+/// A server that can be stopped and let run again, as one a debugger holds. It is killed when
+/// dropped.
+#[cfg(target_os = "linux")]
+struct HeldServer {
+    server: Server,
+    process: String,
+    _directory: tempfile::TempDir,
+}
+
+#[cfg(target_os = "linux")]
+impl HeldServer {
+    fn new() -> HeldServer {
+        // A name of its own, to find this server's process by.
+        let directory = tempfile::tempdir().expect("a directory");
+        let link = directory.path().join("held-server");
+        std::os::unix::fs::symlink(server_path(), &link).expect("a link");
+        let server = Server::spawn(link.clone(), Timeouts::new().with_spawn(LIMIT))
+            .wait()
+            .expect("the server starts");
+        let process = std::fs::read_dir("/proc")
+            .expect("the processes")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .find(|process| {
+                std::fs::read(format!("/proc/{process}/cmdline"))
+                    .is_ok_and(|line| line.starts_with(link.as_os_str().as_encoded_bytes()))
+            })
+            .expect("the server's process");
+        HeldServer {
+            server,
+            process,
+            _directory: directory,
+        }
+    }
+
+    fn signal(&self, name: &str) {
+        let sent = std::process::Command::new("kill")
+            .args([name, &self.process])
+            .status();
+        assert!(sent.expect("kill runs").success());
+    }
+
+    fn stop(&self) {
+        self.signal("-STOP");
+    }
+
+    fn go_on(&self) {
+        self.signal("-CONT");
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for HeldServer {
+    fn drop(&mut self) {
+        self.server.kill();
+    }
+}
+
+/// A caller whose blocks never fit fills the room of one block and no more.
+pub(crate) fn blocks_that_never_fit_end_at_full<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let mut small = setup.clone();
+    small.capacity.events = NonZeroU32::new(4).expect("four");
+    playing_notes(&mut slot, &mut load, &small);
+    let mut processor = slot.processor();
+    let mut taken = Vec::new();
+    for key in 40..60 {
+        std::thread::scope(|scope| {
+            let audio = scope.spawn(|| {
+                let mut playing = processor.try_begin().expect("a plugin");
+                match playing.push_event(note(key, true)) {
+                    Ok(()) => taken.push(key),
+                    Err(full) => assert_eq!(full.kind(), PushErrorKind::Full),
+                }
+                output(layout, |mut block, out| {
+                    // No view for the plugin's outputs.
+                    block.audio_out = &mut [];
+                    let refused = playing.process_deadline(block, Instant::now() + LIMIT, out);
+                    assert_eq!(
+                        refused.expect_err("no outputs").kind(),
+                        ErrorKind::InvalidInput
+                    );
+                });
+            });
+            audio.join().expect("a block");
+        });
+    }
+    assert_eq!(taken, [40, 41, 42, 43]);
+    assert_eq!(plays_at(&mut processor, layout), 43.0);
+}
+
+/// `end_notes` leaves the instrument at rest: pedals that are down are lifted, once. Only the CLAP
+/// test plugin records it.
+pub(crate) fn end_notes_lifts_the_pedals<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    install(&mut slot, load());
+    let mut processor = slot.processor();
+    block_with(&mut processor, layout, |block| {
+        block.push_event(sustain(127)).expect("room");
+    });
+    block_with(&mut processor, layout, |block| block.end_notes());
+    sound(&mut processor, layout);
+    block_with(&mut processor, layout, |block| block.end_notes());
+    sound(&mut processor, layout);
+    assert_eq!(control_changes(&mut slot), [(64, 127), (64, 0)]);
 }

@@ -126,6 +126,7 @@ mod events;
 mod fade;
 mod handover;
 mod hosting;
+mod kept;
 mod knobs;
 mod processor;
 mod queue;

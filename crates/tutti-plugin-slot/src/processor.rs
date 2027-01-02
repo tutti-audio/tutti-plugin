@@ -8,14 +8,15 @@ use std::time::Instant;
 use tutti_buffers::{Float, MaxBlock, PlanesMut};
 use tutti_events::Timed;
 use tutti_plugin_types::{
-    Accepts, ErrorKind, Event, Output, ParamChange, ParamModulation, Process, ProcessError,
-    ProcessStatus, PushError,
+    Accepts, Capacity, ErrorKind, Event, Output, ParamChange, ParamModulation, Process,
+    ProcessError, ProcessStatus, PushError, PushErrorKind,
 };
 use tutti_units::{Samples, Tail};
 
 use crate::Instance;
 use crate::fade::Joint;
 use crate::handover::{Handover, NOT_YET, PlayingProcessor, ProcessorPlace};
+use crate::kept::Kept;
 use crate::knobs::Knobs;
 
 /// Differs from an earlier one if something changed in between. It has no order.
@@ -44,6 +45,8 @@ pub struct SlotProcessor<P: Instance, F: Float = f32> {
     /// The instance its last block played.
     instance: Option<u64>,
     joint: Joint<F>,
+    /// What was pushed for blocks that were not played.
+    kept: Kept,
 }
 
 impl<P: Instance, F: Float> fmt::Debug for SlotProcessor<P, F> {
@@ -87,8 +90,10 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         knobs: Arc<Mutex<Knobs>>,
         number: u64,
         joint: Joint<F>,
+        capacity: Capacity,
     ) -> SlotProcessor<P, F> {
         let shape = slot.shape.load(Ordering::Relaxed);
+        let kept = Kept::new(capacity, Epoch(slot.notes_epoch.load(Ordering::Relaxed)));
         SlotProcessor {
             slot,
             knobs,
@@ -97,6 +102,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             seen: None,
             instance: None,
             joint,
+            kept,
         }
     }
 
@@ -119,7 +125,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             return Err(Gap::new(away, &mut self.joint));
         }
         let Some(place) = self.slot.try_lock() else {
-            return Err(silent_gap(&self.slot, &mut self.joint, Away::Busy));
+            return Err(busy_gap(&self.slot, &mut self.joint, &mut self.kept));
         };
         Self::enter(
             place,
@@ -127,7 +133,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             &self.knobs,
             (self.number, self.shape),
             (&mut self.seen, &mut self.instance),
-            &mut self.joint,
+            (&mut self.joint, &mut self.kept),
         )
     }
 
@@ -148,7 +154,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             return Err(Gap::new(away, &mut self.joint));
         }
         if self.slot.flags.has_block_here() {
-            return Err(silent_gap(&self.slot, &mut self.joint, Away::Busy));
+            return Err(busy_gap(&self.slot, &mut self.joint, &mut self.kept));
         }
         let place = self.slot.lock();
         Self::enter(
@@ -157,7 +163,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             &self.knobs,
             (self.number, self.shape),
             (&mut self.seen, &mut self.instance),
-            &mut self.joint,
+            (&mut self.joint, &mut self.kept),
         )
     }
 
@@ -167,7 +173,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         knobs: &'a Mutex<Knobs>,
         (number, shape): (u64, u64),
         (seen, instance): (&'a mut Option<u64>, &mut Option<u64>),
-        joint: &'a mut Joint<F>,
+        (joint, kept): (&'a mut Joint<F>, &'a mut Kept),
     ) -> Result<SlotBlock<'a, P, F>, Gap<'a, F>> {
         if slot.newest.load(Ordering::Relaxed) > number
             || slot.shape.load(Ordering::Relaxed) != shape
@@ -182,6 +188,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             .as_mut()
             .filter(|_| slot.is_there.load(Ordering::Relaxed))
         else {
+            kept.clear();
             return Err(silent_gap(slot, joint, Away::Empty));
         };
         let has_changed = instance
@@ -195,6 +202,18 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             joint.go_on();
         } else if has_changed {
             joint.change_instance();
+        }
+        // What earlier blocks did not get to the plugin goes first, at this block's start, and
+        // before the knobs are pushed, which clearing would undo. One the plugin does not take is
+        // counted by its hosting.
+        kept.follow(Epoch(slot.notes_epoch.load(Ordering::Relaxed)));
+        let carried = kept.len();
+        if carried > 0 {
+            // The hosting may still have what a refused block left.
+            P::clear_input::<F>(&mut now.processor);
+            for event in kept.events() {
+                let _ = P::push_event::<F>(&mut now.processor, event);
+            }
         }
         // From here a value can be out of its cell and not in the plugin, until a block has played.
         *seen = None;
@@ -221,13 +240,16 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             Epoch(slot.values_epoch.load(Ordering::Acquire)),
         );
         Ok(SlotBlock {
+            kept,
+            carried,
+            has_run: false,
             place: Some(place),
             slot,
             knobs,
             epochs,
             raised: has_knobs.then_some(raised),
             has_values_on_way,
-            has_input: has_values_on_way,
+            has_input: has_values_on_way || carried > 0,
             is_sent: false,
             seen,
             joint,
@@ -249,7 +271,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             Err(TryLockError::Poisoned(knobs)) => knobs.into_inner().has_writes(),
             Err(TryLockError::WouldBlock) => true,
         };
-        self.joint.is_fading() || is_raised || has_writes
+        self.joint.is_fading() || is_raised || has_writes || self.kept.len() > 0
     }
 }
 
@@ -261,6 +283,18 @@ fn silent_gap<'a, B, F: Float>(
 ) -> Gap<'a, F> {
     slot.heard.store(0, Ordering::Relaxed);
     Gap::new(away, joint)
+}
+
+/// No block for the moment, as another thread has the plugin: events can be pushed all the same.
+fn busy_gap<'a, B, F: Float>(
+    slot: &Handover<B>,
+    joint: &'a mut Joint<F>,
+    kept: &'a mut Kept,
+) -> Gap<'a, F> {
+    kept.follow(Epoch(slot.notes_epoch.load(Ordering::Relaxed)));
+    let mut gap = silent_gap(slot, joint, Away::Busy);
+    gap.kept = Some(kept);
+    gap
 }
 
 /// Pushes every knob turned to `processor`, which its next block plays; what it refuses stays
@@ -282,6 +316,8 @@ fn push_knobs<P: Instance, F: Float>(
 pub struct Gap<'a, F: Float> {
     away: Away,
     joint: &'a mut Joint<F>,
+    /// With [`Away::Busy`], where events go until the next block.
+    kept: Option<&'a mut Kept>,
 }
 
 impl<F: Float> fmt::Debug for Gap<'_, F> {
@@ -294,13 +330,41 @@ impl<F: Float> fmt::Debug for Gap<'_, F> {
 
 impl<'a, F: Float> Gap<'a, F> {
     fn new(away: Away, joint: &'a mut Joint<F>) -> Gap<'a, F> {
-        Gap { away, joint }
+        Gap {
+            away,
+            joint,
+            kept: None,
+        }
     }
 
     /// Why there is no plugin.
     #[must_use]
     pub fn away(&self) -> Away {
         self.away
+    }
+
+    /// Keeps an event for the next block, when the plugin is only [busy](Away::Busy): it goes
+    /// first in that block, after those kept before it. Its offset is not kept: all of them are
+    /// at the block's first frame. They are dropped if the notes end before, as when another
+    /// instance takes the place or a restore ends them: see
+    /// [`notes_epoch`](SlotBlock::notes_epoch).
+    ///
+    /// Whether the plugin takes it at all is seen when it is given, and one it does not take is
+    /// then counted with the events its processor lost.
+    ///
+    /// # Errors
+    ///
+    /// The event back: [`Full`](PushErrorKind::Full) when a block would have no room for it, and
+    /// [`NoPlugin`](PushErrorKind::NoPlugin) for a gap of another kind, where there is no plugin
+    /// for it.
+    pub fn push_event<'e>(
+        &mut self,
+        event: Timed<Event<'e>>,
+    ) -> Result<(), PushError<Timed<Event<'e>>>> {
+        match &mut self.kept {
+            Some(kept) => kept.push(event),
+            None => Err(PushError::new(PushErrorKind::NoPlugin, event)),
+        }
     }
 
     /// Fills the outputs with what the plugin played last, faded to silence. Returns whether only
@@ -357,6 +421,11 @@ pub struct SlotBlock<'a, P: Instance, F: Float = f32> {
     is_sent: bool,
     seen: &'a mut Option<u64>,
     joint: &'a mut Joint<F>,
+    kept: &'a mut Kept,
+    /// How many of `kept` are of earlier blocks.
+    carried: usize,
+    /// `process_deadline` has been through.
+    has_run: bool,
 }
 
 impl<P: Instance, F: Float> fmt::Debug for SlotBlock<'_, P, F> {
@@ -369,6 +438,9 @@ impl<P: Instance, F: Float> Drop for SlotBlock<'_, P, F> {
     /// What was pushed belongs to this block: unplayed, it is forgotten. The knob values it took
     /// are then turned again, whatever becomes of the processor.
     fn drop(&mut self) {
+        if !self.has_run {
+            self.kept.truncate(self.carried);
+        }
         if self.has_input
             && let Some(now) = self.place.as_mut().and_then(|place| place.playing.as_mut())
         {
@@ -452,8 +524,10 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         self.slot.tail()
     }
 
-    /// Ends every note that is sounding at the start of this block, and leaves the sound the
-    /// plugin still has: releases and tails go on. For whoever drives a plugin and no longer knows
+    /// Ends every note that is sounding at the start of this block, and lifts the sustain,
+    /// sostenuto and soft pedals pushed to the plugin, so that the instrument comes to rest. It
+    /// leaves the sound the plugin still has: releases and tails go on. A VST 3 plugin has a
+    /// pedal as the parameter it maps it to; one pressed in its own window is not known. For whoever drives a plugin and no longer knows
     /// which notes were started on it. A block dropped unplayed leaves the note-offs to the next
     /// one.
     pub fn end_notes(&mut self) {
@@ -470,7 +544,9 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         event: Timed<Event<'e>>,
     ) -> Result<(), PushError<Timed<Event<'e>>>> {
         self.has_input = true;
-        P::push_event::<F>(&mut self.playing().processor, event)
+        P::push_event::<F>(&mut self.playing().processor, event)?;
+        // Kept too, until the block is played. There is room for all that a block takes.
+        self.kept.record(event)
     }
 
     /// Pushes a change of a value.
@@ -509,10 +585,17 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
     /// A plugin in a server that has not answered by `deadline` is late. A block in this process
     /// cannot be cut short, so `deadline` does nothing for one.
     ///
-    /// A block that fails or is late is filled as [`Gap::fill`] does. A late one has what was
-    /// pushed, and its notes go on. One that fails may have played in part or not at all: the
-    /// plugin is reset, the next block's epochs differ, and the knob values it took go with a
-    /// later one.
+    /// A block that fails or is late is filled as [`Gap::fill`] does. The events of a late one
+    /// were sent, and are not given again; its notes go on. Notes go on too when the plugin was
+    /// given nothing, as while it has not finished a late block ([`Busy`](ErrorKind::Busy)) or
+    /// for a block that does not fit. The events pushed then go first in the next block, in order
+    /// and all at its first frame, unless the notes end before
+    /// ([`notes_epoch`](Self::notes_epoch)). They have the room of one block, so a caller whose
+    /// blocks never fit ends with pushes that answer [`Full`](PushErrorKind::Full).
+    ///
+    /// A plugin that fails in a block may have played it in part: it is reset, and the next
+    /// block's epochs differ. The knob values of a block that the plugin did not take go with a
+    /// later one. Parameter changes and modulations pushed for such a block are not kept.
     ///
     /// # Errors
     ///
@@ -554,6 +637,17 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         }
         let heard = if is_heard { instance } else { 0 };
         self.slot.heard.store(heard, Ordering::Relaxed);
+        self.has_run = true;
+        // Nothing was given to the plugin: the events go with the next block.
+        let was_not_given = played.as_ref().is_err_and(|error| {
+            matches!(
+                error.kind(),
+                ErrorKind::Busy | ErrorKind::InvalidInput | ErrorKind::WrongThread
+            )
+        });
+        if !was_not_given {
+            self.kept.clear();
+        }
         // The processor keeps nothing of a block it has run or refused.
         self.has_input = false;
         // A late one has what was pushed too.
@@ -567,11 +661,25 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
                     *self.seen = self.raised;
                 }
             }
-            Err(error) if error.kind() == ErrorKind::TimedOut => {}
-            Err(_) => {
-                P::reset::<F>(processor);
-                self.slot.begin_epochs();
-            }
+            Err(error) => match error.kind() {
+                // Late, and it will be played.
+                ErrorKind::TimedOut
+                // The plugin was given nothing, as while it still owes a late answer: it is not
+                // at fault, and its notes go on.
+                | ErrorKind::Busy
+                | ErrorKind::InvalidInput
+                | ErrorKind::WrongThread
+                // No plugin is left to reset.
+                | ErrorKind::Gone
+                // Its answer could not be read; what it was given it has.
+                | ErrorKind::Malformed => {}
+                // It failed in the block, which may have played in part: nobody knows what it
+                // has sounding.
+                _ => {
+                    P::reset::<F>(processor);
+                    self.slot.begin_epochs();
+                }
+            },
         }
         if P::has_news::<F>(processor) {
             self.slot.notifier.notify();

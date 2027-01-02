@@ -84,6 +84,8 @@ pub enum PushErrorKind {
     /// The value of a note expression is too large: a volume above 4, or a tuning of more than 120
     /// semitones.
     OutOfRange,
+    /// No plugin takes it now.
+    NoPlugin,
 }
 
 impl PushErrorKind {
@@ -102,6 +104,7 @@ impl PushErrorKind {
             PushErrorKind::NoteAsMidi => "push: a note is pushed as a note, not as a MIDI message",
             PushErrorKind::UnsupportedEvent => "push: this event is not delivered to this port",
             PushErrorKind::OutOfRange => "push: the expression's value is out of range",
+            PushErrorKind::NoPlugin => "push: no plugin takes it now",
         }
     }
 }
@@ -115,6 +118,7 @@ impl PushErrorKind {
             | PushErrorKind::PastBlock
             | PushErrorKind::NoteAsMidi
             | PushErrorKind::OutOfRange => ErrorKind::InvalidInput,
+            PushErrorKind::NoPlugin => ErrorKind::Gone,
             PushErrorKind::NoSuchPort
             | PushErrorKind::NoSuchChannel
             | PushErrorKind::NoSuchParam => ErrorKind::NotFound,
