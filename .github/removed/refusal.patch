@@ -1,0 +1,14 @@
+diff --git a/crates/tutti-plugin-server/src/plugins/front.rs b/crates/tutti-plugin-server/src/plugins/front.rs
+index e48d9e9..6a5d708 100644
+--- a/crates/tutti-plugin-server/src/plugins/front.rs
++++ b/crates/tutti-plugin-server/src/plugins/front.rs
+@@ -76,7 +76,8 @@ impl Fronted {
+             Ask::Ara(_) if !self.has_ara => "ara: the server in your app has no ARA yet",
+             _ => return None,
+         };
+-        Some(Error::new(ErrorKind::Unsupported, what))
++        let _ = what;
++        None
+     }
+ }
+ 

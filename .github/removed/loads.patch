@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/in_app/connection.rs b/crates/tutti-plugin-server/src/in_app/connection.rs
+index aa0d562..09e5b80 100644
+--- a/crates/tutti-plugin-server/src/in_app/connection.rs
++++ b/crates/tutti-plugin-server/src/in_app/connection.rs
+@@ -72,7 +72,7 @@ impl Connection {
+         let taken = progress.clone();
+         let fronted = Fronted {
+             on_audio_panic,
+-            loads: Loads::SeparateAudioUnits,
++            loads: Loads::Any,
+             windows: None,
+             has_ara: false,
+             on_take: Some(Box::new(move |call| taken.record_taken(call))),

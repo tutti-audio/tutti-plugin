@@ -1,0 +1,12 @@
+diff --git a/crates/tutti-plugin-server/src/in_app/mac.rs b/crates/tutti-plugin-server/src/in_app/mac.rs
+index ffd1337..19de2aa 100644
+--- a/crates/tutti-plugin-server/src/in_app/mac.rs
++++ b/crates/tutti-plugin-server/src/in_app/mac.rs
+@@ -174,7 +174,6 @@ impl Guard {
+ impl Drop for Guard {
+     fn drop(&mut self) {
+         self.is_open.store(false, Ordering::Release);
+-        self.front.lines.borrow().iter().for_each(Line::cut);
+         self.front.has_server.set(false);
+         // What is offered and not taken is closed, and what is there ends, in turns to come.
+         self.front.waker.wake();

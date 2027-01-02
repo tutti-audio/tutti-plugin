@@ -1,0 +1,12 @@
+diff --git a/crates/tutti-plugin-server/src/plugins/end.rs b/crates/tutti-plugin-server/src/plugins/end.rs
+index f3ee664..d6cfa29 100644
+--- a/crates/tutti-plugin-server/src/plugins/end.rs
++++ b/crates/tutti-plugin-server/src/plugins/end.rs
+@@ -28,7 +28,6 @@ impl Plugins {
+                 continue;
+             };
+             if let State::Active(active) = &mut instance.state {
+-                active.stop();
+                 active.join_if_stopped(&instance.signal);
+                 // Dropped only once its thread has stopped: a controller's drop waits for a block.
+                 if active.processor.is_none() {

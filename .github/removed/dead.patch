@@ -1,0 +1,14 @@
+diff --git a/crates/tutti-plugin-server/src/in_app/connection.rs b/crates/tutti-plugin-server/src/in_app/connection.rs
+index aa0d562..463eab2 100644
+--- a/crates/tutti-plugin-server/src/in_app/connection.rs
++++ b/crates/tutti-plugin-server/src/in_app/connection.rs
+@@ -152,6 +152,9 @@ impl Visit for Connection {
+         if is_nested {
+             return idle;
+         }
++        if !std::hint::black_box(false) {
++            return idle;
++        }
+         // Dead: the client is told, and what can be ended is. A thread that stops later wakes the loop.
+         self.shutdown.shutdown();
+         let is_gone = self.server.plugins().end_all();
