@@ -523,6 +523,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// # Examples
     ///
     /// ```no_run
+    /// # #[cfg(feature = "server")]
+    /// # mod with_a_server {
     /// use std::path::Path;
     ///
     /// use tutti_plugin_client::{Host, Plugin, Reports, Timeouts, load};
@@ -535,6 +537,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     ///     let call = slot.load(loading)?;
     ///     slot.wait(call)
     /// }
+    /// # }
     /// ```
     pub fn load(&mut self, loading: Reply<P::Loaded>) -> Result<Call<()>, Error> {
         self.finish_move();
