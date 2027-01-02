@@ -24,7 +24,10 @@ impl InAppConnector {
         InAppConnector { front }
     }
 
-    pub(crate) fn front(&self) -> &dyn Front {
+    /// The front it leads to, for a server's own side of the seam.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn front(&self) -> &dyn Front {
         &*self.front
     }
 }
