@@ -305,6 +305,10 @@ pub(super) struct PendingOpen {
     reply: Reply<()>,
     /// When the plugin was asked.
     since: Instant,
+    /// When to look at the reply although nothing has woken the server.
+    look_again: Option<Instant>,
+    /// Whether the plugin may be asked a second time, as only one whose open wants a look is.
+    can_ask_again: bool,
 }
 
 /// How long a plugin may take to make its editor: an open that is not answered by then fails, and
@@ -314,6 +318,15 @@ const OPEN_LIMIT: Duration = Duration::from_secs(30);
 
 /// [`OPEN_LIMIT`], or what a trial has put in its place.
 static OPEN_LIMIT_MILLIS: AtomicU64 = AtomicU64::new(OPEN_LIMIT.as_millis() as u64);
+
+/// The opens of this program's servers that asked their plugin a second time for its editor.
+static OPENS_ASKED_AGAIN: AtomicU64 = AtomicU64::new(0);
+
+/// [`OPENS_ASKED_AGAIN`], for a trial to print.
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+pub(crate) fn opens_asked_again() -> u64 {
+    OPENS_ASKED_AGAIN.load(Ordering::Relaxed)
+}
 
 fn open_limit() -> Duration {
     Duration::from_millis(OPEN_LIMIT_MILLIS.load(Ordering::Relaxed))
@@ -463,11 +476,15 @@ impl Plugins {
             )
         });
         let since = Instant::now();
+        // Asked of the editor at hand: getting a plugin's editor anew calls into the plugin.
+        let look_again = editor.look_again_at();
         self.pending_opens.push(PendingOpen {
             id,
             call,
             reply,
             since,
+            look_again,
+            can_ask_again: look_again.is_some(),
         });
         // The window of an open that failed goes before the app is told.
         drop(window);
@@ -480,6 +497,11 @@ impl Plugins {
         let mut any = false;
         for mut opening in std::mem::take(&mut self.pending_opens) {
             let id = opening.id;
+            // The look below is the one that was due, if its time has come. The time is taken
+            // first, so that one coming meanwhile still wakes.
+            if opening.look_again.is_some_and(|at| at <= Instant::now()) {
+                opening.look_again = None;
+            }
             let answer = match self.window(id) {
                 // The unit's view may be there at once, before a close of the window is attended
                 // to: the open is left to that close, which fails it.
@@ -499,6 +521,13 @@ impl Plugins {
                 None => Err(closed("open")),
             };
             any = true;
+            if opening.can_ask_again
+                && self
+                    .editor(id)
+                    .is_some_and(|mut editor| editor.has_asked_again())
+            {
+                OPENS_ASKED_AGAIN.fetch_add(1, Ordering::Relaxed);
+            }
             if answer.is_err()
                 && let Some(instance) = self.plugins.get(&id)
             {
@@ -512,12 +541,14 @@ impl Plugins {
         any
     }
 
-    /// When the first of the pending opens is to be given up, for the main loop to wake then.
+    /// When the first of the pending opens is to be looked at again or given up, for the main loop
+    /// to wake then.
     pub(super) fn open_deadline(&self) -> Option<Instant> {
         let limit = open_limit();
         self.pending_opens
             .iter()
-            .map(|opening| opening.since + limit)
+            .flat_map(|opening| [Some(opening.since + limit), opening.look_again])
+            .flatten()
             .min()
     }
 

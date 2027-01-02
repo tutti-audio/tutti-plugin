@@ -170,7 +170,7 @@ mod server;
 pub use in_app::InAppServer;
 #[cfg(all(feature = "in-app", target_os = "macos"))]
 #[doc(hidden)]
-pub use in_app::{in_app_state, set_in_app_open_limit};
+pub use in_app::{in_app_opens_asked_again, in_app_state, set_in_app_open_limit};
 pub use process::{run, started_as_server};
 #[cfg(feature = "in-app")]
 pub use tutti_plugin_client::InAppConnector;

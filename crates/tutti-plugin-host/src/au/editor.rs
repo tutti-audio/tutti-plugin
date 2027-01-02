@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::task::Poll;
 
 use raw_window_handle::HasWindowHandle;
-use tutti_au::{State, View, ViewSize};
+use tutti_au::{State, View, ViewRequest, ViewSize};
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
 use web_time::Instant;
 
@@ -19,38 +19,38 @@ use crate::editor::{
 #[derive(Debug)]
 pub(crate) struct OpenTrace {
     asked: Instant,
-    /// The unit's wakes when it was asked for its view.
-    wakes_before: (u64, u64),
+    has_asked_again: bool,
     look_count: u32,
     last_look: Option<Instant>,
     answer: Option<(Instant, &'static str)>,
 }
 
 impl OpenTrace {
-    fn new(wakes: (u64, u64)) -> OpenTrace {
+    fn new() -> OpenTrace {
         OpenTrace {
             asked: Instant::now(),
-            wakes_before: wakes,
+            has_asked_again: false,
             look_count: 0,
             last_look: None,
             answer: None,
         }
     }
 
-    /// `wakes` as they are now.
-    fn describe(&self, wakes: (u64, u64)) -> String {
+    fn describe(&self) -> String {
         let answer = match self.answer {
             Some((at, what)) => format!("answered {what} after {:?}", at - self.asked),
             None => "not answered".to_owned(),
         };
+        let times = if self.has_asked_again {
+            "twice"
+        } else {
+            "once"
+        };
         format!(
-            "view asked {:?} ago, {answer}; looked {} times, last {:?} ago; the unit has woken its \
-             host {} times since it was asked, {} of them off the main thread",
+            "view asked {:?} ago, {times}, {answer}; looked {} times, last {:?} ago",
             self.asked.elapsed(),
             self.look_count,
             self.last_look.map(|at| at.elapsed()),
-            wakes.0 - self.wakes_before.0,
-            wakes.1 - self.wakes_before.1,
         )
     }
 }
@@ -234,8 +234,9 @@ impl<S: State> EditorBinding for AuPlugin<S> {
         }
         let opening = Opening::begin_open(&self.about.editor);
         let trace = Rc::clone(&self.about.open_trace);
-        *trace.borrow_mut() = Some(OpenTrace::new(self.about.waker.wakes()));
         let mut request = self.unit.request_view();
+        // After the request, so that a look this long after `asked` finds its time come.
+        *trace.borrow_mut() = Some(OpenTrace::new());
         let mut window = Some((parent, sized));
         let completion = self.about.waker.clone();
         Ok(OpenProgress::Opening(crate::reply::on_main_thread(
@@ -246,6 +247,7 @@ impl<S: State> EditorBinding for AuPlugin<S> {
                 completion.register(cx.waker());
                 let answer = request.try_take();
                 if let Some(trace) = trace.borrow_mut().as_mut() {
+                    trace.has_asked_again = request.has_asked_again();
                     trace.look_count += 1;
                     trace.last_look = Some(Instant::now());
                     if let Some(answer) = &answer {
@@ -278,9 +280,21 @@ impl<S: State> EditorBinding for AuPlugin<S> {
     }
 
     fn open_trace(&mut self) -> Option<String> {
-        let wakes = self.about.waker.wakes();
         let trace = self.about.open_trace.borrow();
-        trace.as_ref().map(|trace| trace.describe(wakes))
+        trace.as_ref().map(OpenTrace::describe)
+    }
+
+    fn look_again_at(&mut self) -> Option<Instant> {
+        let trace = self.about.open_trace.borrow();
+        trace
+            .as_ref()
+            .filter(|trace| trace.answer.is_none())
+            .map(|trace| trace.asked + ViewRequest::ASK_AGAIN_AFTER)
+    }
+
+    fn has_asked_again(&mut self) -> bool {
+        let trace = self.about.open_trace.borrow();
+        trace.as_ref().is_some_and(|trace| trace.has_asked_again)
     }
 
     fn size(&mut self) -> Result<EditorSize, Error> {

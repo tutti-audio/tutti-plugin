@@ -4,7 +4,6 @@ use crate::au::control_pages;
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Waker;
 
@@ -17,7 +16,6 @@ use tutti_plugin_types::{
     NoteName, Notice, ParamId, ParamInfo, PortConfig, PortConfigId, Ports, PresetLocation,
     ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
-use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Normalized;
 
 use crate::activate::Activated;
@@ -63,7 +61,7 @@ pub(crate) struct About {
     pub(crate) waker: CompletionWaker,
 }
 
-/// The waker of the reply that waits for a completion of the system's, which the unit's notify
+/// The waker of the reply that waits for a completion of the system's, which the unit's completion
 /// function wakes. One waits at a time: a load, then an editor.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CompletionWaker(Arc<Waiting>);
@@ -71,9 +69,6 @@ pub(crate) struct CompletionWaker(Arc<Waiting>);
 #[derive(Debug, Default)]
 struct Waiting {
     waker: Mutex<Option<Waker>>,
-    /// How often the unit has woken its host, and how often of those off the main thread.
-    wakes: AtomicU64,
-    off_main_wakes: AtomicU64,
 }
 
 impl CompletionWaker {
@@ -81,19 +76,7 @@ impl CompletionWaker {
         *self.0.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker.clone());
     }
 
-    /// The wakes so far, and those of them off the main thread.
-    pub(crate) fn wakes(&self) -> (u64, u64) {
-        (
-            self.0.wakes.load(Ordering::Relaxed),
-            self.0.off_main_wakes.load(Ordering::Relaxed),
-        )
-    }
-
     pub(crate) fn wake(&self) {
-        self.0.wakes.fetch_add(1, Ordering::Relaxed);
-        if MainThreadMarker::new().is_none() {
-            self.0.off_main_wakes.fetch_add(1, Ordering::Relaxed);
-        }
         let waker = self
             .0
             .waker

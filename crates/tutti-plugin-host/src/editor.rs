@@ -7,6 +7,7 @@ use std::rc::Rc;
 use keyboard_types::{KeyState, KeyboardEvent};
 use raw_window_handle::HasWindowHandle;
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
+use web_time::Instant;
 
 use crate::format::{Loaded, each_format};
 use crate::menu::Menus;
@@ -125,6 +126,17 @@ pub(crate) trait EditorBinding {
     /// format whose opens never do.
     fn open_trace(&mut self) -> Option<String> {
         None
+    }
+
+    /// When an open on its way is to be looked at although nothing wakes it; `None` when a wake
+    /// is all it waits for.
+    fn look_again_at(&mut self) -> Option<Instant> {
+        None
+    }
+
+    /// Whether the last open asked the plugin a second time for its editor.
+    fn has_asked_again(&mut self) -> bool {
+        false
     }
 
     /// Makes the editor in `parent`; a failure leaves none. `sized` is called before the editor is
@@ -299,6 +311,10 @@ impl<'a> Editor<'a> {
     /// If the plugin asks for another size from a thread other than the main one, you get
     /// [`Notice::EditorResize`](crate::Notice::EditorResize) instead of a call to `resize`.
     ///
+    /// macOS leaves some requests for an Audio Unit's view unanswered. The unit is asked once more
+    /// when the reply is looked at two seconds or more after the open, and nothing wakes your app
+    /// for that: look at the reply again then, and give it up after as long as you see fit.
+    ///
     /// For an Audio Unit in another process, your app must have its `NSApplication` before it
     /// opens the editor. This crate makes none: without one the open fails with
     /// [`ErrorKind::Refused`](crate::ErrorKind::Refused).
@@ -413,6 +429,19 @@ impl<'a> Editor<'a> {
     #[doc(hidden)]
     pub fn open_trace(&mut self) -> Option<String> {
         self.binding().open_trace()
+    }
+
+    /// When to look at the reply of an open on its way although nothing wakes it, for a server
+    /// that sleeps between wakes.
+    #[doc(hidden)]
+    pub fn look_again_at(&mut self) -> Option<Instant> {
+        self.binding().look_again_at()
+    }
+
+    /// Whether the last open asked the plugin a second time, for a server's trials to count.
+    #[doc(hidden)]
+    pub fn has_asked_again(&mut self) -> bool {
+        self.binding().has_asked_again()
     }
 
     /// Returns whether the editor is open.
