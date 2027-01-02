@@ -237,6 +237,9 @@ impl<'a> Editor<'a> {
     ///
     /// If the plugin asks for another size from a thread other than the main one, you get
     /// [`Notice::EditorResize`](crate::Notice::EditorResize) instead of a call to `resize`.
+    ///
+    /// For an Audio Unit in another process, your app must have its `NSApplication` before it
+    /// opens the editor. This crate makes none.
     pub fn open_in(
         &mut self,
         parent: impl HasWindowHandle + 'static,

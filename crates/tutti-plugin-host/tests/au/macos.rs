@@ -5,6 +5,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSDate, NSRunLoop};
 use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_events::Timed;
@@ -446,6 +447,9 @@ impl HasWindowHandle for NoWindow {
 }
 
 fn an_editor_on_its_way_ends_with_its_plugin() {
+    // Apple's view of a unit in another process needs the application object.
+    let main = objc2::MainThreadMarker::new().expect("the main thread");
+    let _application = NSApplication::sharedApplication(main);
     let mut plugin = load(DELAY);
     let mut editor = plugin.editor().expect("Apple's delay has a view");
     let mut reply = editor.open_in(NoWindow, 1.0, |_| true);
