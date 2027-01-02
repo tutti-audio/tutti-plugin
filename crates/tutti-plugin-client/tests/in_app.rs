@@ -299,7 +299,9 @@ fn a_killer_tells_the_processors_while_the_reader_is_in_a_notify_function() {
     assert_eq!(error.kind(), ErrorKind::Gone);
     // The reader says the rest, once the function returns.
     assert!(matches!(ended.try_wait(), Err(TryWaitError::Pending)));
-    release.send(()).expect("the function waits");
+    // For every later run of the function too: the one that holds may be the activation's, which the
+    // reader runs after the answer.
+    drop(release);
     let exit = ended.wait_timeout(LONG).expect("it ends");
     assert_eq!(exit.cause(), ExitCause::Killed);
 }
@@ -326,7 +328,7 @@ fn dropping_the_last_handle_waits_for_neither_the_server_nor_the_notify_function
         .recv_timeout(LONG / 2)
         .expect("the drop returns while the function runs");
     dropping.join().expect("dropped");
-    release.send(()).expect("the function waits");
+    drop(release);
 }
 
 #[test]
