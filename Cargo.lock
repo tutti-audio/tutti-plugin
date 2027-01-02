@@ -1380,7 +1380,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-channel"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a#a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=2b5f4c992172c498005f5109bd2dadaf7acff44e#2b5f4c992172c498005f5109bd2dadaf7acff44e"
 dependencies = [
  "rustix",
  "thiserror",
@@ -1391,7 +1391,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-exchange"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a#a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=2b5f4c992172c498005f5109bd2dadaf7acff44e#2b5f4c992172c498005f5109bd2dadaf7acff44e"
 dependencies = [
  "loom",
  "thiserror",
@@ -1402,7 +1402,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-notify"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a#a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=2b5f4c992172c498005f5109bd2dadaf7acff44e#2b5f4c992172c498005f5109bd2dadaf7acff44e"
 dependencies = [
  "libc",
  "loom",
@@ -1415,8 +1415,9 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-shm"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a#a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=2b5f4c992172c498005f5109bd2dadaf7acff44e#2b5f4c992172c498005f5109bd2dadaf7acff44e"
 dependencies = [
+ "libc",
  "rustix",
  "thiserror",
  "windows-sys 0.61.2",
@@ -1425,7 +1426,7 @@ dependencies = [
 [[package]]
 name = "tutti-ipc-workgroup"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a#a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=2b5f4c992172c498005f5109bd2dadaf7acff44e#2b5f4c992172c498005f5109bd2dadaf7acff44e"
 dependencies = [
  "mach2",
  "objc2-core-audio",
@@ -1597,6 +1598,7 @@ dependencies = [
  "tutti-events",
  "tutti-ipc-channel",
  "tutti-ipc-exchange",
+ "tutti-ipc-shm",
  "tutti-ipc-workgroup",
  "tutti-midi1",
  "tutti-music",
@@ -1716,6 +1718,7 @@ dependencies = [
  "tutti-clap",
  "tutti-clap-test-plugin",
  "tutti-fault-plugin",
+ "tutti-ipc-shm",
  "tutti-plugin-child",
  "tutti-plugin-db",
  "tutti-plugin-types",

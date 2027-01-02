@@ -5,6 +5,7 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Poll, ready};
+use std::thread;
 
 use tutti_plugin_types::{Error, ErrorKind, Host, InstanceId, PluginSource, Ports};
 
@@ -186,6 +187,29 @@ fn load_once_started(starting: Reply<Server>, source: PluginSource, host: Host) 
     })
 }
 
+/// What `start` answers, which runs on a thread of its own: making a process can be slow, and no
+/// caller waits for it. A connection it makes for a reply that is dropped by then ends there.
+fn started_on_own_thread(start: impl FnOnce() -> Reply<Server> + Send + 'static) -> Reply<Server> {
+    let (sender, mut starting) = hosting::channel::<Reply<Server>, Error>();
+    let thread = thread::Builder::new()
+        .name("tp-server-start".to_owned())
+        .spawn(move || sender.send(Ok(start())));
+    if let Err(error) = thread {
+        let error =
+            Error::new(ErrorKind::Io, "spawn: no thread to start the server").with_source(error);
+        return Reply::ready(Err(error));
+    }
+    let mut greeting: Option<Reply<Server>> = None;
+    hosting::from_poll(move |cx| {
+        loop {
+            match &mut greeting {
+                Some(reply) => return Pin::new(reply).poll(cx),
+                None => greeting = Some(ready!(Pin::new(&mut starting).poll(cx))?),
+            }
+        }
+    })
+}
+
 /// The [`Server`] of a connection just started, once its first message has come.
 fn once_greeted(
     started: Result<(Arc<Connection>, Reply<()>), Error>,
@@ -212,10 +236,20 @@ fn once_greeted(
 impl Server {
     /// Starts a server process. The reply has the server once it is ready.
     ///
+    /// The process is made on a thread of its own, so this returns at once, however long the
+    /// system takes to make it.
+    ///
+    /// So the process gets the environment and the working directory as they are when it is made,
+    /// which may be after this returns: do not change either for one server. A `program` with a
+    /// folder in its path is the exception, and is followed from the directory of the call. A bare
+    /// name is searched for, with the `PATH` of the moment the process is made.
+    ///
     /// `program` is the program to run as the server. With the `tutti-plugin` crate, pass its
     /// `ChildProgram`, which uses your own app. The server is killed past the limits of
     /// `timeouts`, from its start on. It has 30 seconds to be ready, unless `timeouts` says
-    /// [otherwise](Timeouts::with_spawn). Dropping the reply kills it.
+    /// [otherwise](Timeouts::with_spawn). Dropping the reply kills it, also while it is being
+    /// made. On Windows, an app that exits between the making of the process and its entry into
+    /// its job leaves it behind, suspended.
     ///
     /// What a plugin prints appears in your app's output.
     ///
@@ -228,7 +262,16 @@ impl Server {
     ///   is not a server.
     /// - [`ErrorKind::Io`]: the system could not start the process.
     pub fn spawn(program: impl AsRef<Path>, timeouts: Timeouts) -> Reply<Server> {
-        once_greeted(Connection::spawn(program.as_ref(), timeouts), "spawn")
+        let mut program = program.as_ref().to_owned();
+        // A path with a folder in it is followed from where the app stands now, not from where it
+        // stands when the thread gets to it. A bare name is searched for, as `Command` does.
+        if program.is_relative()
+            && program.components().count() > 1
+            && let Ok(full) = std::path::absolute(&program)
+        {
+            program = full;
+        }
+        started_on_own_thread(move || once_greeted(Connection::spawn(&program, timeouts), "spawn"))
     }
 
     /// Connects to a server that runs on your app's main thread, which `connector` leads to. The

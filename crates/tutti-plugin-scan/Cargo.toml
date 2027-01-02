@@ -56,6 +56,8 @@ tutti-clap = { workspace = true, optional = true }
 tutti-vst3 = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# A probe gets none of the app's descriptors.
+tutti-ipc-shm.workspace = true
 tutti-au = { workspace = true, optional = true }
 # The main run loop turns while the system makes a unit.
 objc2-foundation = { workspace = true, optional = true }

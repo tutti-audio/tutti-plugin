@@ -19,6 +19,7 @@
 //! `read-stdin` (to its end, then enters) and `fork-and-linger(PATH)` (Unix: a forked copy of the process lives until
 //! the file exists or its folder is gone, holding what the process held, and the module enters; on Windows a process of
 //! its own that lasts a minute), and `fork-and-escape(PATH)` (the same, in a session of its own, out of reach of the process's group).
+//! `count-sockets(PATH)` writes how many sockets the process holds to a file of the folder, named by its id, and enters.
 //!
 //! In what the factory lists: `duplicate-id` (the one plugin twice) and `empty` (no plugin).
 //!

@@ -533,6 +533,13 @@ impl Connection {
         let stop = receiver.shutdown_handle();
         let mut command = Command::new(program);
         command.arg(SERVER_FLAG).stdin(Stdio::piped());
+        // macOS marks a socket or a pipe not to be inherited a moment after it makes it, so a
+        // start meanwhile would give its server an end of another's channel, and that one would
+        // not see its client go. The server gets what is shared with it after this, and nothing
+        // else of this process. A child marks them as it starts and holds them until its program
+        // runs; a process that the app, or a library in it, starts by itself is not covered.
+        #[cfg(target_os = "macos")]
+        tutti_ipc_shm::pass_nothing_on(&mut command);
         let share = child_end.share_with(&mut command);
         let (mut leader, group) = Group::spawn(command)
             .map_err(|e| failed(&format!("{} did not start", program.display()), e))?;
