@@ -531,9 +531,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// plugin takes none of.
     ///
     /// With a plugin, the plugin gets the state of `saved`, over what it has, with the values
-    /// turned after that state over it (of a save with no state it gets those alone, the ones
-    /// [`is_newer`](crate::SavedParam::is_newer) marks), and the knobs show what it then reads.
-    /// With none, the slot is what `from_saved` makes of
+    /// turned after that state over it. Of a save with no state it gets every knob value the save
+    /// names, and the knobs it doesn't name stay as the plugin has them. The knobs then show what
+    /// the plugin reads. With none, the slot is what `from_saved` makes of
     /// `saved`: its state and its knobs and no others, for the next plugin.
     /// [`ParamsReplaced`](SlotEvent::ParamsReplaced) says that the handles of
     /// [`params`](Self::params) from before are not the slot's any more.
@@ -579,10 +579,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 })
             });
         } else {
-            // Saved before the plugin had a state: only knobs, which enter as knobs do.
-            for (id, value) in last.over {
-                if let Some(param) = self.params.param(id) {
-                    param.store(value);
+            // No state holds any of them, so each enters as a knob does.
+            for saved in &saved.params {
+                if let Some(param) = self.params.param(saved.id) {
+                    param.store(saved.value);
                 }
             }
             self.answer(Some(call.id), Ok(Answer::Restored(Vec::new())));

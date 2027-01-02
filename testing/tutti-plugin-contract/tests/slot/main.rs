@@ -584,6 +584,31 @@ fn a_restore_with_no_plugin_is_from_saved<P: Instance>(
     }
 }
 
+/// A save with no state gives the plugin every knob value it names, also one no state would go
+/// under, and leaves the other knobs as the plugin has them.
+fn a_restore_of_no_state_gives_every_knob<P: Instance>(
+    mut load: impl FnMut() -> P,
+    mut make: impl FnMut(SavedSlot) -> PluginSlot<P>,
+) {
+    let mut slot = make(SavedSlot::default());
+    install(&mut slot, load());
+    knob(&slot, spec::id::GAIN, 0.75);
+    knob(&slot, spec::id::MODE, 1.0);
+    assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.75);
+    let saved = SavedSlot {
+        params: vec![SavedParam {
+            id: id(spec::id::GAIN),
+            value: n(0.125),
+            is_newer: false,
+        }],
+        ..SavedSlot::default()
+    };
+    let call = slot.restore(&saved).expect("asked");
+    assert!(slot.wait(call).expect("restored").is_empty());
+    assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.125);
+    assert_eq!(saved_value(&mut slot, spec::id::MODE), 1.0);
+}
+
 /// A VST 3 plugin in a server gets a value through its controller, on the server's main thread.
 fn the_first_block_has_the_knobs() {
     let files = PluginFiles::new();
@@ -832,6 +857,21 @@ fn main() {
             }),
         );
         trial(
+            &format!("{format}::a_restore_of_no_state_gives_every_knob"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let (notifiers, tick) = Notifiers::new();
+                std::thread::spawn(move || tick.expect("a tick").run());
+                let make = |saved| {
+                    let setup = setup.clone();
+                    PluginSlot::in_process_from_saved(saved, setup, &notifiers, test_host()).0
+                };
+                let load = || in_process(&files, format, &test_host());
+                a_restore_of_no_state_gives_every_knob(load, make);
+            }),
+        );
+        trial(
             &format!("{format}::server::a_restore_with_no_plugin_is_from_saved"),
             Box::new(move || {
                 let files = PluginFiles::new();
@@ -841,6 +881,18 @@ fn main() {
                     |saved| PluginSlot::<Served>::from_saved(saved, setup.clone(), notifiers());
                 let load = || in_server(&server, &files, format);
                 a_restore_with_no_plugin_is_from_saved(load, make);
+            }),
+        );
+        trial(
+            &format!("{format}::server::a_restore_of_no_state_gives_every_knob"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let server = server();
+                let make =
+                    |saved| PluginSlot::<Served>::from_saved(saved, setup.clone(), notifiers());
+                let load = || in_server(&server, &files, format);
+                a_restore_of_no_state_gives_every_knob(load, make);
             }),
         );
         trial(
