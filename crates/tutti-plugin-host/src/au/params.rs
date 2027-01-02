@@ -217,7 +217,8 @@ impl Table {
     }
 
     /// Takes the parameters the unit has now in place of those with the same ids. One it lists no
-    /// more stays as it was. The processor keeps the addresses and ranges of the activation.
+    /// more stays as it was. The processor uses the ranges read here too, and keeps the
+    /// addresses of the activation.
     pub(crate) fn follow<S: Activity>(&mut self, unit: &Plugin<S>) {
         for now in Table::read(unit).0 {
             if let Ok(slot) = self.0.binary_search_by_key(&now.id, |p| p.id) {

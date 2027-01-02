@@ -169,7 +169,7 @@ mod window {
             ));
 
             println!("\n3. Now the program turns the knob, four times. Watch the window.");
-            for to in [0.1, 0.9, 0.1, 0.9] {
+            for to in [0.9, 0.1, 0.9, 0.1] {
                 println!("   {to:.1}");
                 knob.store(Normalized::clamped(to));
                 self.go_on(Duration::from_secs(3));
@@ -210,6 +210,8 @@ mod window {
 
         /// A line from the terminal, while the slot is looked after.
         fn line(&mut self, knob: &Param<Normalized>) -> Result<(String, usize), Failure> {
+            // What was typed before the question is no answer to it.
+            while self.lines.try_recv().is_ok() {}
             let end = Instant::now() + Duration::from_secs(90);
             let mut edits = 0;
             let mut last = knob.load().get();
