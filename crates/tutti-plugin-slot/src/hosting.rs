@@ -8,9 +8,9 @@ use tutti_events::Timed;
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::ProcessorCounts;
 use tutti_plugin_types::{
-    Accepts, Activation, Deactivated, Error, Event, Failed, Output, ParamChange, ParamId,
-    ParamInfo, ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError,
-    Reply, Report, Setup, State, TrackInfo, ValueMark,
+    Accepts, Activation, Deactivated, Error, Event, Exit, Failed, Output, ParamChange, ParamId,
+    ParamInfo, ParamModulation, Ports, PresetLocation, Process, ProcessError, ProcessStatus,
+    PushError, Reply, Report, Setup, State, TrackInfo, ValueMark,
 };
 use tutti_units::Normalized;
 
@@ -39,6 +39,10 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
     /// The audio-thread half.
     type Processor<F: Float>: Send;
 
+    /// What a load of one answers with, which [`PluginSlot::load`](crate::PluginSlot::load)
+    /// takes.
+    type Loaded: 'static;
+
     /// What the slot keeps on the main thread while it is active.
     #[doc(hidden)]
     type Control;
@@ -47,6 +51,9 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
     #[doc(hidden)]
     type Deactivating<F: Float>: Future<Output = Deactivation<Self, F>> + Unpin;
 
+    /// The plugin that was loaded, and its ports.
+    #[doc(hidden)]
+    fn take_loaded(loaded: Self::Loaded) -> (Self, Result<Ports, Error>);
     /// Which plugin it is, its format with it.
     #[doc(hidden)]
     fn plugin_id(&self) -> PluginId;
@@ -60,6 +67,11 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
 
     #[doc(hidden)]
     fn controller(control: &mut Self::Control) -> &mut Self::Controller;
+    /// How the server it is in ended, once it has. It can be known before the report says so.
+    #[doc(hidden)]
+    fn server_exit(control: &Self::Control) -> Option<Exit>;
+    #[doc(hidden)]
+    fn has_open_editor(control: &mut Self::Control) -> bool;
     #[doc(hidden)]
     fn poll_report(control: &mut Self::Control, cx: &mut Context<'_>) -> Poll<Report>;
     /// The parameters, as the plugin describes them now.

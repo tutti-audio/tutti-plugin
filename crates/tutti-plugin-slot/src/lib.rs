@@ -160,7 +160,7 @@ mod saved;
 mod slot;
 mod width;
 
-pub use calls::{Call, CallId, InstallError, SaveError, Setting, SlotEvent};
+pub use calls::{Call, CallId, InstallError, SaveError, Setting, SlotEvent, Status};
 pub use hosting::Instance;
 #[cfg(feature = "server")]
 #[doc(hidden)]

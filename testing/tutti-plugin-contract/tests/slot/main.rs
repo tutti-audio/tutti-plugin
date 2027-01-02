@@ -42,6 +42,7 @@ mod app;
 /// What a block does to the slot, and the slot does between blocks.
 mod ara;
 mod lives;
+mod loading;
 mod session;
 mod turns;
 /// A slot and a plugin that play different sample types.
@@ -1106,6 +1107,62 @@ fn main() {
         trial(
             &format!("{format}::server::random_lives"),
             Box::new(move || lives::server_lives(format)),
+        );
+    }
+    macro_rules! loading_over_hostings {
+        ($test:ident) => {
+            for format in [Format::Clap, Format::Vst3] {
+                trial(
+                    &format!("{format}::{}", stringify!($test)),
+                    Box::new(move || {
+                        let files = PluginFiles::new();
+                        let mut setup = setup(&files, format);
+                        setup.layout = Layout::default();
+                        let (notifiers, tick) = Notifiers::new();
+                        std::thread::spawn(move || tick.expect("a tick").run());
+                        let slot = PluginSlot::in_process(setup, &notifiers, test_host()).0;
+                        let load = |source| {
+                            let main = MainThreadMarker::new().expect("a trial's main thread");
+                            host::Plugin::load(source, &test_host(), main)
+                        };
+                        loading::$test(slot, load, &files, format);
+                    }),
+                );
+                trial(
+                    &format!("{format}::server::{}", stringify!($test)),
+                    Box::new(move || {
+                        let files = PluginFiles::new();
+                        let mut setup = setup(&files, format);
+                        setup.layout = Layout::default();
+                        let slot = PluginSlot::<Served>::new(setup, notifiers());
+                        let load = |source| {
+                            let timeouts = Timeouts::new().with_spawn(LIMIT).with_load(LIMIT);
+                            tutti_plugin_client::load(server_path(), source, &test_host(), timeouts)
+                        };
+                        loading::$test(slot, load, &files, format);
+                    }),
+                );
+            }
+        };
+    }
+    loading_over_hostings!(a_load_plays_with_the_default_layout);
+    loading_over_hostings!(a_load_that_fails_is_its_answer);
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::server::a_dropped_load_stops"),
+            Box::new(move || loading::a_dropped_load_stops(format)),
+        );
+        trial(
+            &format!("{format}::server::a_save_during_a_load_is_answered_at_once"),
+            Box::new(move || loading::a_save_during_a_load_is_answered_at_once(format)),
+        );
+        trial(
+            &format!("{format}::server::an_ended_server_is_seen_before_its_report"),
+            Box::new(move || loading::an_ended_server_is_seen_before_its_report(format)),
+        );
+        trial(
+            &format!("{format}::server::a_replacement_says_the_window_closed"),
+            Box::new(move || loading::a_replacement_says_the_window_closed(format)),
         );
     }
     session_over_hostings!(the_node_epoch_changes_when_a_node_no_longer_fits);

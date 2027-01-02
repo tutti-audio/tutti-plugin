@@ -848,6 +848,11 @@ impl Connection {
         }
     }
 
+    /// How the server ended, once it has: recorded before any processor is told.
+    pub(crate) fn server_exit(&self) -> Option<Exit> {
+        self.shared.ended.get().cloned()
+    }
+
     pub(crate) fn flag_at_exit(&self, flag: Weak<AtomicBool>) {
         let mut state = self.shared.state();
         // Under the lock that `end` takes after it has recorded the end.

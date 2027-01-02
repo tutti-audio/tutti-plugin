@@ -7,3 +7,7 @@
   export.
 - A restart that a plugin asks for without a reason, as a CLAP plugin's `request_restart` does, is done. One asked
   less than a second after a restart it asked for is done when that second is over, once for however often it was asked.
+- `PluginSlot::load` takes the reply of a load and installs what it gives, with the default layout. Dropping the
+  call stops the load.
+- `PluginSlot::status` says whether the plugin plays, loads, or why it does not play.
+- A replacement that closes the window of the plugin before says `Notice::EditorClosed`.

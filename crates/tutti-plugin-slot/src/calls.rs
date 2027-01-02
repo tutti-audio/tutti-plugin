@@ -1,11 +1,12 @@
 //! The calls that are answered later, and what a slot says.
 
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{Error, ErrorKind, Notice, ParamId};
+use tutti_rt_notify::Notifier;
 use tutti_units::{Latency, Losses};
 
 use crate::SavedSlot;
@@ -34,6 +35,21 @@ pub struct Call<T, E = Error> {
     pub(crate) take: fn(Result<Answer, Error>) -> Result<T, E>,
     /// Its answer was taken.
     pub(crate) is_answered: bool,
+    /// A [`load`](crate::PluginSlot::load) is told that its call was dropped.
+    pub(crate) on_drop: Option<OnDrop>,
+}
+
+/// Tells the slot, as it goes, that the call was dropped.
+pub(crate) struct OnDrop {
+    pub(crate) is_dropped: Arc<AtomicBool>,
+    pub(crate) notifier: Notifier,
+}
+
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        self.is_dropped.store(true, Ordering::Release);
+        self.notifier.notify();
+    }
 }
 
 impl<T, E> Call<T, E> {
@@ -59,6 +75,25 @@ impl<T, E> fmt::Debug for Call<T, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Call").field("id", &self.id).finish()
     }
+}
+
+/// Whether a slot's plugin plays, and if not, why: [`PluginSlot::status`](crate::PluginSlot::status).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum Status {
+    /// An instance plays. Another can be on its way to take over from it.
+    Playing,
+    /// None plays, and one is on its way: from a [`load`](crate::PluginSlot::load), an install,
+    /// or between two activations of the same one.
+    Loading,
+    /// There is none: none was installed, or it was [removed](crate::PluginSlot::remove).
+    Empty,
+    /// There is none: the one that was on its way did not come to play, for this reason. A load
+    /// that fails while another plays is only that call's answer.
+    Failed(Error),
+    /// There is none: the one that played is gone though not replaced, as
+    /// [`SlotEvent::Ended`] said.
+    Ended(Error),
 }
 
 /// What a slot says, from [`PluginSlot::try_next_event`](crate::PluginSlot::try_next_event) or
