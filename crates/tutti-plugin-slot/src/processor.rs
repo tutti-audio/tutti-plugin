@@ -15,7 +15,7 @@ use tutti_units::{Losses, Samples, Tail};
 
 use crate::Instance;
 use crate::fade::Joint;
-use crate::handover::{Handover, NOT_YET, PlayingProcessor, ProcessorPlace};
+use crate::handover::{Handover, NOT_YET, PlayingProcessor, ProcessorPlace, Unsent};
 use crate::kept::Kept;
 use crate::knobs::Knobs;
 use crate::width::AnyProcessor;
@@ -113,11 +113,13 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         is_stale.then_some(Away::Stale)
     }
 
-    /// The events that were kept for a later block and then dropped, in all: the notes ended
-    /// before there was one, or the plugin left.
+    /// The events that were kept for a later block and then dropped, in all, by every processor
+    /// of the slot: the notes ended before there was one, the plugin left, or another processor
+    /// played the plugin first. It only grows. Those of a processor that is gone are counted when
+    /// the next one has a block or a gap.
     #[must_use]
     pub fn events_dropped(&self) -> Losses {
-        self.kept.dropped()
+        Losses::refused(self.slot.unsent.dropped())
     }
 
     /// Takes the plugin for one block, and gives it the knobs turned by now. It never waits.
@@ -130,10 +132,15 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         // the lock; and looked at again under it.
         self.slot.newest.fetch_max(self.number, Ordering::Relaxed);
         if let Some(away) = self.away() {
-            return Err(Gap::new(away, &mut self.joint));
+            return Err(Gap::new(away, &self.slot, &mut self.joint));
         }
         let Some(place) = self.slot.try_lock() else {
-            return Err(busy_gap(&self.slot, &mut self.joint, &mut self.kept));
+            return Err(busy_gap(
+                &self.slot,
+                self.number,
+                &mut self.joint,
+                &mut self.kept,
+            ));
         };
         Self::enter(
             place,
@@ -159,10 +166,15 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
     pub fn begin(&mut self) -> Result<SlotBlock<'_, P, F>, Gap<'_, F>> {
         self.slot.newest.fetch_max(self.number, Ordering::Relaxed);
         if let Some(away) = self.away() {
-            return Err(Gap::new(away, &mut self.joint));
+            return Err(Gap::new(away, &self.slot, &mut self.joint));
         }
         if self.slot.flags.has_block_here() {
-            return Err(busy_gap(&self.slot, &mut self.joint, &mut self.kept));
+            return Err(busy_gap(
+                &self.slot,
+                self.number,
+                &mut self.joint,
+                &mut self.kept,
+            ));
         }
         let place = self.slot.lock();
         Self::enter(
@@ -186,19 +198,32 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         if slot.newest.load(Ordering::Relaxed) > number
             || slot.shape.load(Ordering::Relaxed) != shape
         {
-            return Err(Gap::new(Away::Stale, joint));
+            return Err(Gap::new(Away::Stale, slot, joint));
         }
         // Before the knobs are looked at: what is turned after this is another count.
         let raised = slot.raised.load(Ordering::Acquire);
         let now_instance = place.instance;
+        // This processor's events wait no more; had another left them, that one counted them.
+        if !slot.unsent.take(number) {
+            kept.clear();
+        }
         let Some(now) = place
             .playing
             .as_mut()
             .filter(|_| slot.is_there.load(Ordering::Relaxed))
         else {
-            kept.drop_all();
+            let dropped = kept.drop_all();
+            slot.unsent.count_dropped(dropped);
+            slot.unsent.drop_left();
+            slot.unsent.take_rest_due();
             return Err(silent_gap(slot, joint, Away::Empty));
         };
+        // Another processor kept events and this one plays first: nobody knows what they would
+        // have ended, so the plugin comes to rest, and whoever holds a record of notes is told.
+        slot.end_what_was_left();
+        if slot.unsent.take_rest_due() {
+            now.processor.end_notes();
+        }
         // A block that failed after its deadline ends the notes as one that failed in time.
         if now.processor.take_late_failure() {
             now.processor.reset();
@@ -219,7 +244,8 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         // What earlier blocks did not get to the plugin goes first, at this block's start, and
         // before the knobs are pushed, which clearing would undo. One the plugin does not take is
         // counted by its hosting.
-        kept.follow(Epoch(slot.notes_epoch.load(Ordering::Relaxed)));
+        let dropped = kept.follow(Epoch(slot.notes_epoch.load(Ordering::Relaxed)));
+        slot.unsent.count_dropped(dropped);
         // The hosting may still have what a refused block left.
         if kept.len() > 0 {
             now.processor.clear_input();
@@ -252,6 +278,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             Epoch(slot.values_epoch.load(Ordering::Acquire)),
         );
         Ok(SlotBlock {
+            number,
             kept,
             carried,
             has_run: false,
@@ -294,18 +321,36 @@ fn silent_gap<'a, B, F: Float>(
     away: Away,
 ) -> Gap<'a, F> {
     slot.heard.store(0, Ordering::Relaxed);
-    Gap::new(away, joint)
+    Gap::new(away, slot, joint)
 }
 
 /// No block for the moment, as another thread has the plugin: events can be pushed all the same.
 fn busy_gap<'a, B, F: Float>(
-    slot: &Handover<B>,
+    slot: &'a Handover<B>,
+    number: u64,
     joint: &'a mut Joint<F>,
     kept: &'a mut Kept,
 ) -> Gap<'a, F> {
-    kept.follow(Epoch(slot.notes_epoch.load(Ordering::Relaxed)));
+    // What another processor has left is counted, and is not to be given after all.
+    if !slot.unsent.take(number) {
+        kept.clear();
+    }
+    // Before this gap takes an event: what others left has ended the notes, if they had any.
+    slot.end_what_was_left();
+    let epoch = slot.notes_epoch.load(Ordering::Relaxed);
+    let dropped = kept.follow(Epoch(epoch));
+    slot.unsent.count_dropped(dropped);
+    // Said again, as the swap above took it.
+    if kept.len() > 0 && !slot.unsent.add(number, kept.len(), epoch) {
+        kept.clear();
+    }
     let mut gap = silent_gap(slot, joint, Away::Busy);
-    gap.kept = Some(kept);
+    gap.kept = Some(Keep {
+        kept,
+        unsent: &slot.unsent,
+        number,
+        epoch,
+    });
     gap
 }
 
@@ -327,9 +372,18 @@ fn push_knobs<P: Instance, F: Float>(
 #[must_use = "the outputs are to be filled"]
 pub struct Gap<'a, F: Float> {
     away: Away,
+    notes_epoch: Epoch,
     joint: &'a mut Joint<F>,
     /// With [`Away::Busy`], where events go until the next block.
-    kept: Option<&'a mut Kept>,
+    kept: Option<Keep<'a>>,
+}
+
+/// Where a busy gap keeps events, and where it says that it does.
+struct Keep<'a> {
+    kept: &'a mut Kept,
+    unsent: &'a Unsent,
+    number: u64,
+    epoch: u64,
 }
 
 impl<F: Float> fmt::Debug for Gap<'_, F> {
@@ -341,9 +395,10 @@ impl<F: Float> fmt::Debug for Gap<'_, F> {
 }
 
 impl<'a, F: Float> Gap<'a, F> {
-    fn new(away: Away, joint: &'a mut Joint<F>) -> Gap<'a, F> {
+    fn new<B>(away: Away, slot: &Handover<B>, joint: &'a mut Joint<F>) -> Gap<'a, F> {
         Gap {
             away,
+            notes_epoch: Epoch(slot.notes_epoch.load(Ordering::Relaxed)),
             joint,
             kept: None,
         }
@@ -353,6 +408,17 @@ impl<'a, F: Float> Gap<'a, F> {
     #[must_use]
     pub fn away(&self) -> Away {
         self.away
+    }
+
+    /// [`SlotBlock::notes_epoch`], as it is for what is pushed to this gap: where the notes have
+    /// ended, it differs already here. Read it before you push a note.
+    ///
+    /// What you push comes after the plugin is put at rest for those. It can still be lost: where
+    /// an older processor's block ends after your push and leaves events not given, the next
+    /// block drops them and yours, counted, and the epoch moves again.
+    #[must_use]
+    pub fn notes_epoch(&self) -> Epoch {
+        self.notes_epoch
     }
 
     /// Keeps an event for the next block, when the plugin is only [busy](Away::Busy): it goes
@@ -365,6 +431,10 @@ impl<'a, F: Float> Gap<'a, F> {
     /// then counted in [`SlotBlock::counts`]. Those that are dropped are counted in
     /// [`SlotProcessor::events_dropped`].
     ///
+    /// Should another processor of the slot play the plugin before this one does, as a graph
+    /// built again, they are dropped, and that one puts the plugin at rest as
+    /// [`SlotBlock::end_notes`] does and moves the notes epoch.
+    ///
     /// # Errors
     ///
     /// The event back: [`Full`](PushErrorKind::Full) when a block would have no room for it, and
@@ -375,7 +445,13 @@ impl<'a, F: Float> Gap<'a, F> {
         event: Timed<Event<'e>>,
     ) -> Result<(), PushError<Timed<Event<'e>>>> {
         match &mut self.kept {
-            Some(kept) => kept.push(event),
+            Some(keep) => {
+                keep.kept.push(event)?;
+                if !keep.unsent.add(keep.number, 1, keep.epoch) {
+                    keep.kept.clear();
+                }
+                Ok(())
+            }
             None => Err(PushError::new(PushErrorKind::NoPlugin, event)),
         }
     }
@@ -423,6 +499,8 @@ pub struct SlotBlock<'a, P: Instance, F: Float = f32> {
     /// `None` only while it is dropped.
     place: Option<MutexGuard<'a, ProcessorPlace<AnyProcessor<P, F>>>>,
     slot: &'a Handover<AnyProcessor<P, F>>,
+    /// The processor's.
+    number: u64,
     knobs: &'a Mutex<Knobs>,
     epochs: (Epoch, Epoch),
     raised: Option<u64>,
@@ -453,6 +531,13 @@ impl<P: Instance, F: Float> Drop for SlotBlock<'_, P, F> {
     fn drop(&mut self) {
         if !self.has_run {
             self.kept.truncate(self.carried);
+        }
+        // Said while the plugin is still this block's: whoever takes it next finds it.
+        if self.kept.len() > 0 {
+            let epoch = self.slot.notes_epoch.load(Ordering::Relaxed);
+            if !self.slot.unsent.add(self.number, self.kept.len(), epoch) {
+                self.kept.clear();
+            }
         }
         if self.has_input
             && let Some(now) = self.place.as_mut().and_then(|place| place.playing.as_mut())

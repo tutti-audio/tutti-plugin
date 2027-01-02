@@ -1055,6 +1055,19 @@ fn main() {
     over_hostings!(events_of_a_busy_gap_reach_the_plugin);
     over_hostings!(blocks_that_never_fit_end_at_full);
     over_hostings!(one_frame_goes_as_pushed);
+    over_hostings!(events_left_by_a_processor_end_the_notes);
+    over_hostings!(a_gap_sees_the_notes_end_before_it_takes_a_note);
+    over_hostings!(a_late_gap_does_not_hide_that_notes_sound);
+    trial(
+        "clap::events_left_by_a_processor_lift_the_pedals",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::events_left_by_a_processor_lift_the_pedals(slot, load, &setup);
+        }),
+    );
     trial(
         "clap::end_notes_lifts_the_pedals",
         Box::new(|| {

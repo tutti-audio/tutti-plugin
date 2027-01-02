@@ -26,6 +26,124 @@ fn thread_number() -> u64 {
     })
 }
 
+/// The events that processors keep for a later block, as far as the others have to know of them:
+/// none is lost without a trace when another processor plays before its own one has.
+pub(crate) struct Unsent {
+    /// The processor that has events waiting, in the upper half, and how many, in the lower; or 0.
+    waiting: AtomicU64,
+    /// The newest notes epoch that any of them was kept in.
+    epoch: AtomicU64,
+    /// Those that no block will give the plugin, until a block has put the plugin at rest.
+    left: AtomicU64,
+    /// Those that were dropped, in all.
+    dropped: AtomicU64,
+    /// The notes are over for what was left, and no block has put the plugin at rest yet.
+    is_rest_due: AtomicBool,
+}
+
+const COUNT: u64 = 0xffff_ffff;
+
+/// The processor's number as `Unsent::waiting` has it.
+fn owner(processor: u64) -> u64 {
+    processor & COUNT
+}
+
+impl Unsent {
+    pub(crate) fn new() -> Unsent {
+        Unsent {
+            waiting: AtomicU64::new(0),
+            epoch: AtomicU64::new(0),
+            left: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            is_rest_due: AtomicBool::new(false),
+        }
+    }
+
+    /// `processor` keeps `count` more events, of the notes epoch `epoch`. Returns `false` when a
+    /// newer processor has events waiting: these are then left, and no block of this one gives
+    /// them to the plugin.
+    pub(crate) fn add(&self, processor: u64, count: usize, epoch: u64) -> bool {
+        let me = owner(processor);
+        let count = u64::try_from(count).unwrap_or(COUNT).min(COUNT);
+        // Seen by whoever sees the count. A processor can come late with an older epoch, which
+        // is not to hide a newer one.
+        self.epoch.fetch_max(epoch, Ordering::AcqRel);
+        let mut now = self.waiting.load(Ordering::Acquire);
+        loop {
+            let (theirs, waiting) = (now >> 32, now & COUNT);
+            if theirs > me {
+                self.left.fetch_add(count, Ordering::AcqRel);
+                return false;
+            }
+            let mine = if theirs == me { waiting } else { 0 };
+            let new = (me << 32) | mine.saturating_add(count).min(COUNT);
+            match self
+                .waiting
+                .compare_exchange(now, new, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => {
+                    if theirs != me {
+                        self.left.fetch_add(waiting, Ordering::AcqRel);
+                    }
+                    return true;
+                }
+                Err(other) => now = other,
+            }
+        }
+    }
+
+    pub(crate) fn set_rest_due(&self) {
+        self.is_rest_due.store(true, Ordering::Release);
+    }
+
+    /// Whether the plugin is to be put at rest before what comes next, since the last call.
+    pub(crate) fn take_rest_due(&self) -> bool {
+        self.is_rest_due.swap(false, Ordering::AcqRel)
+    }
+
+    /// `processor` has the plugin, or a gap: its own events no longer wait, and those of an
+    /// older one are left. A newer one's stay as they are. Returns whether its own were still
+    /// waiting.
+    pub(crate) fn take(&self, processor: u64) -> bool {
+        let me = owner(processor);
+        let mut now = self.waiting.load(Ordering::Acquire);
+        loop {
+            if now >> 32 > me {
+                return false;
+            }
+            match self
+                .waiting
+                .compare_exchange(now, 0, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => break,
+                Err(other) => now = other,
+            }
+        }
+        let is_mine = now >> 32 == me;
+        if !is_mine {
+            self.left.fetch_add(now & COUNT, Ordering::AcqRel);
+        }
+        is_mine
+    }
+
+    /// Counts those that were left since the last call as dropped. Returns the notes epoch they
+    /// were kept in, if there are any: a plugin still in it is to be put at rest.
+    pub(crate) fn drop_left(&self) -> Option<u64> {
+        let left = self.left.swap(0, Ordering::AcqRel);
+        self.count_dropped(left);
+        (left > 0).then(|| self.epoch.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn count_dropped(&self, events: u64) {
+        // Relaxed: one number that only grows.
+        self.dropped.fetch_add(events, Ordering::Relaxed);
+    }
+
+    pub(crate) fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+}
+
 /// What the two sides tell each other beside the lock of the processor.
 pub(crate) struct BlockFlags {
     /// The thread that has a block now, or 0.
@@ -133,6 +251,7 @@ const FOREVER: u64 = u64::MAX - 1;
 pub(crate) struct Handover<B> {
     place: Mutex<ProcessorPlace<B>>,
     pub(crate) flags: BlockFlags,
+    pub(crate) unsent: Unsent,
     /// The highest number of a processor that has begun a block, or 0. `Relaxed`: the lock orders
     /// what depends on it.
     pub(crate) newest: AtomicU64,
@@ -165,6 +284,7 @@ impl<B> Handover<B> {
                 instance: 0,
             }),
             flags: BlockFlags::new(),
+            unsent: Unsent::new(),
             newest: AtomicU64::new(0),
             shape: AtomicU64::new(0),
             notes_epoch: AtomicU64::new(0),
@@ -210,6 +330,17 @@ impl<B> Handover<B> {
     pub(crate) fn begin_epochs(&self) {
         self.notes_epoch.fetch_add(1, Ordering::Relaxed);
         self.values_epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts the events that were left as dropped. If the plugin still has the notes they were
+    /// for, these are over from now: the epoch moves, and the next block puts the plugin at
+    /// rest. Whoever has a block or a gap of the processor that plays calls this before it takes
+    /// an event, so that what is pushed to it is of the new epoch.
+    pub(crate) fn end_what_was_left(&self) {
+        if self.unsent.drop_left() == Some(self.notes_epoch.load(Ordering::Relaxed)) {
+            self.notes_epoch.fetch_add(1, Ordering::Relaxed);
+            self.unsent.set_rest_due();
+        }
     }
 
     /// After what a block is to find is there: a block that sees this finds it.
@@ -292,6 +423,77 @@ mod loom_tests {
                 assert_eq!(sent.load(Ordering::Relaxed), 1);
             }
             block.join().expect("the block");
+        });
+    }
+
+    /// An older processor ends its block with events of it not given, while a newer one, in a gap,
+    /// keeps one of its own: every event waits or is left, once.
+    #[test]
+    fn an_event_that_two_processors_keep_is_counted_once() {
+        loom::model(|| {
+            let unsent = Arc::new(Unsent::new());
+            let older = {
+                let unsent = Arc::clone(&unsent);
+                thread::spawn(move || unsent.add(1, 3, 0))
+            };
+            assert!(unsent.add(2, 1, 0));
+            let is_kept = older.join().expect("the older one");
+            // The newer one plays: its own wait no more.
+            assert!(unsent.take(2));
+            assert!(unsent.drop_left().is_some());
+            assert_eq!(unsent.dropped(), 3, "kept by the older one: {is_kept}");
+        });
+    }
+
+    /// A processor takes the plugin while an older one keeps an event: it is left now or at the
+    /// next block, and is not lost.
+    #[test]
+    fn an_event_kept_as_another_takes_the_plugin_is_not_lost() {
+        loom::model(|| {
+            let unsent = Arc::new(Unsent::new());
+            let older = {
+                let unsent = Arc::clone(&unsent);
+                thread::spawn(move || unsent.add(1, 1, 0))
+            };
+            unsent.take(2);
+            unsent.drop_left();
+            older.join().expect("the older one");
+            unsent.take(2);
+            unsent.drop_left();
+            assert_eq!(unsent.dropped(), 1);
+        });
+    }
+
+    /// A processor that comes late keeps an event of an older notes epoch while a newer one
+    /// keeps one: what is left is still known to be of the newer epoch.
+    #[test]
+    fn a_late_processor_does_not_hide_the_newer_epoch() {
+        loom::model(|| {
+            let unsent = Arc::new(Unsent::new());
+            let older = {
+                let unsent = Arc::clone(&unsent);
+                thread::spawn(move || unsent.add(1, 1, 0))
+            };
+            unsent.add(2, 1, 1);
+            older.join().expect("the older one");
+            unsent.take(3);
+            assert_eq!(unsent.drop_left(), Some(1));
+        });
+    }
+
+    /// An older processor's gap takes nothing of a newer one's.
+    #[test]
+    fn an_older_processor_leaves_a_newer_ones_events() {
+        loom::model(|| {
+            let unsent = Arc::new(Unsent::new());
+            let older = {
+                let unsent = Arc::clone(&unsent);
+                thread::spawn(move || unsent.take(1))
+            };
+            assert!(unsent.add(2, 1, 0));
+            assert!(!older.join().expect("the older one"));
+            assert!(unsent.take(2));
+            assert_eq!(unsent.drop_left(), None);
         });
     }
 }
