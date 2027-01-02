@@ -66,10 +66,6 @@ pub(crate) enum BlockEvent {
 }
 
 impl BlockEvent {
-    fn is_note_on(&self) -> bool {
-        matches!(self, BlockEvent::Note(note) if note.on)
-    }
-
     /// Whether it is a channel mode message that ends notes: all sound or all notes off, and
     /// those that do that too.
     fn ends_notes(&self) -> bool {
@@ -113,13 +109,6 @@ struct Target {
     channel: u16,
     key: NoteNumber,
     id: Option<NoteId>,
-}
-
-impl Target {
-    fn is_for(&self, on: &Note) -> bool {
-        (self.port, self.channel, self.key) == (on.port, on.channel, on.key)
-            && self.id.is_none_or(|id| on.id == Some(id))
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
