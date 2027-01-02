@@ -239,7 +239,8 @@ impl<'a> Editor<'a> {
     /// [`Notice::EditorResize`](crate::Notice::EditorResize) instead of a call to `resize`.
     ///
     /// For an Audio Unit in another process, your app must have its `NSApplication` before it
-    /// opens the editor. This crate makes none.
+    /// opens the editor. This crate makes none: without one the open fails with
+    /// [`ErrorKind::Refused`](crate::ErrorKind::Refused).
     pub fn open_in(
         &mut self,
         parent: impl HasWindowHandle + 'static,
