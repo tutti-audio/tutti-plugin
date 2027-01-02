@@ -1731,8 +1731,6 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
     }
 
-    /// It takes over in one go, as soon as no block is in the way: the old one's blocks go on
-    /// until then, and the first block after has the new one.
     /// A block has the processor's place: the next call that finds it gone tries again.
     fn still_arriving(
         old: Option<Live<P>>,
@@ -1747,6 +1745,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         (Life::Moving { old, step, call }, false)
     }
 
+    /// It takes over in one go, as soon as no block is in the way: the old one's blocks go on
+    /// until then, and the first block after has the new one.
     fn arrive(
         &mut self,
         old: Option<Live<P>>,

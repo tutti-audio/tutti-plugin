@@ -233,8 +233,10 @@ impl BlockParams {
         }
     }
 
-    /// Forgets the changes pushed by name, and keeps those of controllers.
-    pub(crate) fn drop_named_changes(&mut self) {
+    /// Forgets the changes pushed by name, and keeps those of controllers. Returns how many it
+    /// forgot.
+    pub(crate) fn drop_named_changes(&mut self) -> usize {
+        let before = self.changes.len();
         for change in &self.changes {
             self.changed.remove(change.value.slot);
         }
@@ -243,6 +245,7 @@ impl BlockParams {
         for change in &self.changes {
             self.changed.insert(change.value.slot);
         }
+        before - self.changes.len()
     }
 
     fn clear(&mut self) {
@@ -572,6 +575,12 @@ impl BlockInput {
             self.counts.params_lost += lost(1);
             PushError::new(kind, change)
         })
+    }
+
+    /// Leaves out the changes pushed by name before a load that replaces them, and counts them
+    /// as refused.
+    pub(crate) fn drop_replaced_changes(&mut self) {
+        self.counts.params_lost += lost(self.params.drop_named_changes());
     }
 
     /// Makes the block of `frames` frames: its events are put in order. On an error there is

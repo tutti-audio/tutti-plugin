@@ -272,15 +272,17 @@ impl Blocks {
 }
 
 impl Blocks {
-    /// A load of the act of `turn` begins: from here on a block [replaces](Self::is_replaced)
-    /// nothing with what was pushed before it. Returns what [`fail_load`](Self::fail_load) is
-    /// given if it fails. Call it before [`wait_for_running`](Self::wait_for_running).
+    /// A load of the act of `turn` begins: it replaces what was pushed before it, so a block that
+    /// enters from here on leaves that out ([`is_replaced`](Self::is_replaced)). Returns what
+    /// [`fail_load`](Self::fail_load) is given if it fails. Call it before
+    /// [`wait_for_running`](Self::wait_for_running).
     pub fn begin_load(&self, turn: u64) -> u64 {
         // Relaxed: the fences of `wait_for_running` and `enter` order it.
         self.load.swap(turn, Ordering::Relaxed)
     }
 
-    /// The load failed, and what was pushed before it stands again. `before` is what its
+    /// The load failed, and what was pushed before it stands again, save what a block that
+    /// entered during the load has left out: that is gone. `before` is what its
     /// [`begin_load`](Self::begin_load) returned.
     pub fn fail_load(&self, before: u64) {
         self.load.store(before, Ordering::Relaxed);

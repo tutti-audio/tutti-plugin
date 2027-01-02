@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
+use tutti_units::Losses;
 
 use tutti_plugin_types::{
     EditKind, Notice, ParamId, PresetLocation, State, StatePurpose, TrackInfo,
@@ -261,6 +262,14 @@ fn over_a_push_not_begun(context: &CaseContext<'_>) {
         .expect("a restore");
     push_value(&mut processor, 0, id::GAIN, 0.25);
     run(&mut processor);
+    if let Processor::Local(local, _) = &processor {
+        let left_out = local.counts().input_params_lost;
+        assert_eq!(
+            left_out,
+            Losses::refused(1),
+            "the change left out is counted"
+        );
+    }
     assert_eq!(
         has(&mut controller, id::GAIN),
         (0.75, 0.75),

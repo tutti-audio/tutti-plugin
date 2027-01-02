@@ -536,7 +536,7 @@ impl<F: Float> Processor<F> {
             // A load asked since they were pushed, which did not wait for this block: a plugin
             // server's client pushed them before the server began it.
             if self.counts_and_turns.blocks.is_replaced(turn) {
-                self.input.params.drop_named_changes();
+                self.input.drop_replaced_changes();
             }
             self.input.params.turn = turn;
         }
