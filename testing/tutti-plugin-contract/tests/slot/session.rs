@@ -553,6 +553,34 @@ pub(crate) fn a_restart_asked_after_a_configure_is_done_at_once<P: Instance>(
     assert_eq!(restarts, 1, "{said:?}");
 }
 
+/// A knob turned while no block runs is what the plugin restarts with.
+pub(crate) fn a_knob_turned_with_no_block_is_what_the_plugin_restarts_with<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    _setup: &Setup,
+) {
+    install(&mut slot, load());
+    load_scripted(&mut slot, 0, spec::trigger::LATENCY_KNOB, 0.5);
+    // A processor that never plays.
+    let _processor = slot.processor();
+    while slot.try_next_event().is_some() {}
+    knob(&slot, spec::id::TONE, 1.0);
+    let latency = |slot: &PluginSlot<P>| {
+        let active = slot.activation();
+        active.map(|active| active.latency().get().get())
+    };
+    let start = Instant::now();
+    while latency(&slot) != Some(spec::trigger::LATENCY_STEP as usize) {
+        while slot.try_next_event().is_some() {}
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "the latency stayed {:?}",
+            latency(&slot)
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// A restart that a plugin asks for while another is on its way, which then fails, is done by the one that plays on.
 pub(crate) fn a_restart_asked_as_a_replacement_fails_is_done<P: Instance>(
     mut slot: PluginSlot<P>,

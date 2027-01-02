@@ -12,8 +12,8 @@ use tutti_shared_plugin::transcript::Kind;
 use tutti_units::{Latency, Losses, Normalized, Samples, Tail};
 
 use crate::cases::{
-    Case, CaseContext, controller_transcripts, deactivate, transcripts, trigger_controller,
-    trigger_plugin, try_load,
+    Case, CaseContext, controller_transcripts, deactivate, last_given, transcripts,
+    trigger_controller, trigger_plugin, try_load,
 };
 use crate::process::{Audio, block, end, layout, main_signal, records, setup};
 use crate::spec::{id, script, trigger};
@@ -382,11 +382,13 @@ fn waiting_values(context: &CaseContext<'_>) {
     let deactivated = controller
         .deactivate(processor)
         .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
-    let waiting = match context.format {
-        Format::Clap | Format::Au => vec![],
-        Format::Vst3 => vec![(gain, n(0.25))],
-    };
-    assert_eq!(deactivated.pending, waiting);
+    // VST 3 gives the plugin the value in a flush before it is deactivated.
+    assert_eq!(deactivated.pending, []);
+    let mut plugin = deactivated.plugin;
+    if context.format == Format::Vst3 {
+        let given = spec::sent(context.format, id::GAIN, 0.25);
+        assert_eq!(last_given(&mut plugin, id::GAIN), Some(given));
+    }
 }
 
 /// The test plugin, loaded by a host that counts its wakes.

@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::fmt;
 
 use flush_denormals::with_no_denormals;
@@ -7,8 +8,8 @@ use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_plugin_types::turn_table::{Blocks, TurnTable};
 use tutti_plugin_types::{
-    Accepts, ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation, Process,
-    ProcessStatus, ProcessorCounts,
+    Accepts, Capacity, ErrorKind, Event, InstanceId, Output, ParamChange, ParamId, ParamModulation,
+    Process, ProcessStatus, ProcessorCounts,
 };
 use tutti_units::{Losses, Normalized, Samples, Tail};
 
@@ -35,6 +36,19 @@ pub(crate) trait ProcessorBinding<F: Float>: Send {
     /// Gives the plugin the waiting values with no audio, and writes what it wrote to `out`. What
     /// `input` has pushed for the next block is left alone.
     fn flush(&mut self, input: &mut BlockInput, out: &mut Output) -> Result<(), ProcessError>;
+
+    /// Gives a plugin that is about to be deactivated the waiting values, on its own thread, where
+    /// a format reads its parameters as it is activated and has no flush for an inactive plugin.
+    /// `plugin` is the controller's. The default does nothing: the values wait for the next
+    /// activation.
+    fn flush_at_deactivation(
+        &mut self,
+        _plugin: &mut dyn Any,
+        _input: &mut BlockInput,
+        _out: &mut Output,
+    ) -> Result<(), ProcessError> {
+        Ok(())
+    }
 
     /// Clears the plugin's audio state.
     fn reset(&mut self) -> Result<(), ProcessError>;
@@ -435,7 +449,8 @@ impl<F: Float> Processor<F> {
     /// [`State::pending`](crate::State::pending) of [`Controller::save`](crate::Controller::save),
     /// and [`Controller::value`](crate::Controller::value) does not answer it.
     /// [`Controller::deactivate`](crate::Controller::deactivate) returns it in
-    /// [`Deactivated::pending`](crate::Deactivated::pending). A state or preset that loads replaces
+    /// [`Deactivated::pending`](crate::Deactivated::pending), unless it could give it to a VST 3
+    /// plugin itself. A state or preset that loads replaces
     /// it, also one set while the load runs; a load that fails keeps it.
     ///
     /// Like [`process`](Self::process) it never allocates, frees, locks or waits.
@@ -689,6 +704,24 @@ impl<F: Float> Processor<F> {
         drop(running);
         self.say_taken(asked);
         Ok(())
+    }
+
+    /// One flush of what waits, if anything does, before the plugin is deactivated: see
+    /// [`ProcessorBinding::flush_at_deactivation`]. A flush that fails or panics leaves the values
+    /// waiting, as one of [`flush`](Self::flush) does.
+    pub(crate) fn flush_at_deactivation(&mut self, plugin: &mut dyn Any) {
+        if !self.binding.has_pending_values() {
+            return;
+        }
+        // What the plugin writes has no block to arrive in; its parameters' values reach the controller all the same.
+        let mut out = Output::new(&Capacity::default());
+        let binding = &mut *self.binding;
+        let input = &mut *self.input;
+        let reads = &mut self.counts_and_turns.counts.ara_reads_refused;
+        // The values of a refused one are `Deactivated::pending`'s.
+        let _ = in_plugin(reads, move || {
+            binding.flush_at_deactivation(plugin, input, &mut out)
+        });
     }
 
     /// For a plugin slot, which keeps the events of a block the plugin is not given.

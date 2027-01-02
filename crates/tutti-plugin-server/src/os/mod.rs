@@ -54,6 +54,8 @@ use tutti_plugin_host::keyboard_types::{Key, KeyState, KeyboardEvent, Location, 
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use linux::{MainLoop, Window, Windows, pool, realtime};
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+pub(crate) use macos::app_loop;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{CurrentWorkgroup, MainLoop, Membership, Window, Windows, pool, realtime};
 #[cfg(all(target_os = "macos", feature = "in-app"))]

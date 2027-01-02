@@ -483,6 +483,11 @@ impl Controller {
     /// A CLAP plugin that asked for a flush while it was active is flushed here, also if you have
     /// run a block or a flush since: what your user changed in its window is among what it told.
     ///
+    /// A VST 3 plugin that has values waiting is flushed here once, while it is still active, so
+    /// that one that works out its latency or its ports as it is activated does so from them.
+    /// `pending` then has only what that flush had no room for, or all of it if the plugin refused.
+    /// What the plugin wrote in the flush, other than its parameters' values, is dropped.
+    ///
     /// # Errors
     ///
     /// The error holds the controller and the processor, unchanged.
@@ -517,6 +522,9 @@ impl Controller {
         }
         // What the plugin did to its values first, which may replace some of the processor's.
         self.sync_controller();
+        // While the plugin is still active: one that computes its latency or its ports as it is
+        // activated does so from the values it has then.
+        old.flush_at_deactivation(self.binding.plugin());
         // Read before the processor is dropped: what was set on it is newer than what was set here.
         let untaken = old.untaken_values();
         match self.end(untaken) {

@@ -35,6 +35,8 @@ use crate::turns::{note, output, sustain};
 /// Enough for seconds of a run.
 const LIVES: u64 = 60;
 const STEPS: u32 = 30;
+/// One life in so many waits out the spacing between restarts, and the others start a kept one.
+const PATIENT: u64 = 16;
 /// The parameters the app turns, and where a state of the test plugin has each.
 const KNOBS: [(u32, usize); 2] = [(spec::id::GAIN, 0), (spec::id::TONE, 5)];
 /// The test plugin's knob for its bypass, where it has one: off and on are its ends.
@@ -252,6 +254,8 @@ struct Life<'a, P: Instance> {
     /// How often the plugin has said it has no bypass.
     bypass_refusals: u32,
     pushes: Pushes,
+    /// This life waits out the spacing between restarts.
+    is_patient: bool,
 }
 
 /// The pushes to a plugin, and how many of them were taken.
@@ -645,10 +649,12 @@ impl<P: Instance> Life<'_, P> {
         }
     }
 
-    /// A restored state can have the plugin ask for a restart, which takes a moment.
+    /// A restored state can have the plugin ask for a restart, which takes a moment, or, soon
+    /// after another, up to a second: most lives start it then, as an app does before an export.
     fn wait_for_latency(&mut self) {
         let start = Instant::now();
         let wanted = Some(self.model.latency);
+        let mut is_started = self.is_patient;
         while self.slot.is_moving() || self.slot.activation().map(Activation::latency) != wanted {
             assert!(
                 start.elapsed() < LIMIT,
@@ -657,6 +663,9 @@ impl<P: Instance> Life<'_, P> {
             );
             self.go_on();
             self.block(End::Played, &[]);
+            if !is_started {
+                is_started = self.slot.start_kept_restart();
+            }
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -811,6 +820,7 @@ fn live<P: Instance>(
         may_end_notes: true,
         bypass_refusals: 0,
         pushes: Pushes::default(),
+        is_patient: seed.is_multiple_of(PATIENT),
     };
     life.first_save();
     if start == Start::Latency {
