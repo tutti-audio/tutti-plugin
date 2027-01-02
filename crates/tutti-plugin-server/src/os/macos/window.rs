@@ -51,7 +51,7 @@ use raw_window_handle::{
 use tutti_plugin_host::EditorSize;
 use tutti_plugin_host::keyboard_types::{Key, NamedKey};
 
-use crate::os::floating::{self, Place, Process};
+use crate::os::floating::{self, ComesToFront, Place, Process};
 use crate::os::macos::Descriptor;
 use crate::os::{Event, WindowId, key_event, served};
 
@@ -76,6 +76,8 @@ thread_local! {
     static OURS: RefCell<Vec<Weak<KeyWindow>>> = const { RefCell::new(Vec::new()) };
     /// Where the windows were last put.
     static PLACE: Cell<Place> = const { Cell::new(Place::Ordinary) };
+    /// What the system last said the app is.
+    static APP_COMES_TO_FRONT: Cell<ComesToFront> = const { Cell::new(ComesToFront::NOT_TOLD) };
     /// A plugin's own windows that were raised above the normal level.
     static RAISED: RefCell<Vec<Weak<NSWindow>>> = const { RefCell::new(Vec::new()) };
 }
@@ -232,13 +234,17 @@ fn parent_of(id: u32) -> Option<u32> {
 
 /// Where the windows go while `front` is in front. Only an ordinary app, with a Dock icon, is one a
 /// user can always bring in front: a command-line program is none, and an accessory app may have no
-/// window of its own to click.
+/// window of its own to click. When the system has no app to give for the one that started the
+/// server, what it last said holds ([`ComesToFront`]).
 fn place_by(front: Option<Process>) -> Place {
     let app = std::os::unix::process::parent_id();
-    let comes_to_front = libc::pid_t::try_from(app)
+    let answer = libc::pid_t::try_from(app)
         .ok()
         .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
-        .is_some_and(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
+        .map(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
+    let mut known = APP_COMES_TO_FRONT.get();
+    let comes_to_front = known.told(answer);
+    APP_COMES_TO_FRONT.set(known);
     floating::place(app, std::process::id(), comes_to_front, front)
 }
 

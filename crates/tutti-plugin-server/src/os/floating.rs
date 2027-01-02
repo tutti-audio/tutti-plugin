@@ -8,6 +8,25 @@ pub(crate) struct Process {
     pub(crate) parent: Option<u32>,
 }
 
+/// Whether a user can bring the app in front, as the system last said. Asked of it, it says nothing
+/// of a running app for a moment now and then, as it may while another process ends and the app is
+/// activated. What an app is changes rarely, so the last answer stands meanwhile.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ComesToFront(bool);
+
+impl ComesToFront {
+    /// Before any answer: an app never heard of cannot, and so nothing of its is hidden.
+    pub(crate) const NOT_TOLD: ComesToFront = ComesToFront(false);
+
+    /// Takes the system's answer, `None` when it has none, and says what holds now.
+    pub(crate) fn told(&mut self, answer: Option<bool>) -> bool {
+        if let Some(answer) = answer {
+            self.0 = answer;
+        }
+        self.0
+    }
+}
+
 /// Where a window goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -63,7 +82,7 @@ pub(crate) fn place(
 
 #[cfg(test)]
 mod tests {
-    use super::{Lowering, Place, Process, lower, place};
+    use super::{ComesToFront, Lowering, Place, Process, lower, place};
 
     const APP: u32 = 100;
     const SERVER: u32 = 200;
@@ -136,6 +155,30 @@ mod tests {
     #[test]
     fn a_level_the_plugin_has_set_since_is_left() {
         assert!(!lower(Place::Hidden, false, true).sets_level);
+    }
+
+    #[test]
+    fn what_the_system_says_the_app_is_holds() {
+        let mut app = ComesToFront::NOT_TOLD;
+        assert!(app.told(Some(true)));
+        // An app may change what it is while it runs.
+        assert!(!app.told(Some(false)));
+        assert!(app.told(Some(true)));
+    }
+
+    #[test]
+    fn the_last_answer_stands_while_the_system_has_none() {
+        for last in [true, false] {
+            let mut app = ComesToFront::NOT_TOLD;
+            app.told(Some(last));
+            assert_eq!(app.told(None), last);
+        }
+    }
+
+    #[test]
+    fn an_app_the_system_never_told_of_cannot_come_to_the_front() {
+        let mut app = ComesToFront::NOT_TOLD;
+        assert!(!app.told(None));
     }
 
     #[test]
