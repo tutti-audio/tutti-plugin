@@ -57,6 +57,9 @@ pub enum Mode {
     /// Enters, and makes an instance that writes ones to its output while its thread is in an audio workgroup, and zeros
     /// while it is in none (CLAP, macOS).
     WorkgroupInProcess,
+    /// Writes how many of the process's descriptors are sockets to a file of the folder that is
+    /// named by the process's id, and enters. Windows has no such count, and writes 0.
+    CountSockets(PathBuf),
 }
 
 impl Mode {
@@ -88,6 +91,9 @@ impl Mode {
             "crash-in-compat" => Mode::CrashInCompat,
             "segfault-in-process" => Mode::SegfaultInProcess,
             "workgroup-in-process" => Mode::WorkgroupInProcess,
+            _ if text.starts_with("count-sockets(") => {
+                Mode::CountSockets(argument("count-sockets")?.into())
+            }
             _ if text.starts_with("wait-in-process(") => {
                 Mode::WaitInProcess(argument("wait-in-process")?.into())
             }
@@ -143,6 +149,7 @@ impl Mode {
             Mode::CloseFd0 => crate::os::close_fd_0(),
             Mode::ForkAndLinger(path) => crate::os::fork_and_linger(path, false),
             Mode::ForkAndEscape(path) => crate::os::fork_and_linger(path, true),
+            Mode::CountSockets(folder) => crate::os::count_sockets(folder),
             Mode::Ok
             | Mode::DuplicateId
             | Mode::Empty

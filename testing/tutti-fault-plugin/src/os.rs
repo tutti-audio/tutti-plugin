@@ -35,6 +35,29 @@ pub(crate) fn read_stdin() {
     let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
 }
 
+/// Writes the count of this process's descriptors that are sockets to `folder`, as the file named
+/// by the process's id.
+pub(crate) fn count_sockets(folder: &Path) {
+    #[cfg(unix)]
+    let sockets = (0..1024)
+        .filter(|&fd| {
+            // SAFETY: an all-zero `stat` is a valid value, and `fstat` writes it or fails for a
+            // number that names no descriptor.
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            // SAFETY: as above; `stat` is writable.
+            let found = unsafe { libc::fstat(fd, &raw mut stat) };
+            found == 0 && stat.st_mode & libc::S_IFMT == libc::S_IFSOCK
+        })
+        .count();
+    #[cfg(not(unix))]
+    let sockets = 0;
+    // Under another name until it is whole, for who reads the folder.
+    let unnamed = folder.join(format!("{}.part", std::process::id()));
+    if std::fs::write(&unnamed, sockets.to_string()).is_ok() {
+        let _ = std::fs::rename(&unnamed, folder.join(std::process::id().to_string()));
+    }
+}
+
 /// Writes through an address no process maps: SIGSEGV, or an access violation.
 pub(crate) fn segfault() -> ! {
     // SAFETY: none; the write is the fault this mode exists for. Address 1 is not null, so the standard library's

@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 use tutti_plugin_client::load;
 use tutti_plugin_client::{ErrorKind, Server, Timeouts, TryWaitError};
-#[cfg(target_os = "linux")]
 use tutti_plugin_db::Format;
 use tutti_plugin_wire::PROTOCOL;
 
@@ -230,4 +229,75 @@ fn a_load_dropped_while_the_plugin_loads_ends_its_server() {
     });
     drop(loading);
     until("the server's end", || processes_of(&path).is_empty());
+}
+
+/// Servers started at once from `program`, each with the fault plugin that counts its sockets loaded.
+fn started_at_once(count: usize, file: &File) -> Vec<Server> {
+    let limits = Timeouts::new().with_spawn(LIMIT);
+    let starting: Vec<_> = (0..count).map(|_| Server::spawn(SERVER, limits)).collect();
+    let servers: Vec<_> = starting.into_iter().map(get).collect();
+    for server in &servers {
+        answer(server.load(file.source(), &host())).expect_err("it makes no instance");
+    }
+    servers
+}
+
+/// What each server wrote into `folder`: its process's id, and its sockets.
+fn counted(folder: &std::path::Path) -> Vec<(u32, usize)> {
+    let files = std::fs::read_dir(folder).expect("the counts");
+    files
+        .map(|file| {
+            let path = file.expect("a count").path();
+            let id = path
+                .file_name()
+                .and_then(|name| name.to_str()?.parse().ok());
+            let sockets = std::fs::read_to_string(&path).expect("a count");
+            (id.expect("an id"), sockets.parse().expect("a number"))
+        })
+        .collect()
+}
+
+/// Starts made at once give no server anything of another: each holds as many sockets as one that
+/// is started alone, and each ends with its own client while the others run.
+#[test]
+fn servers_started_at_once_hold_nothing_of_each_other() {
+    let plugin_files = PluginFiles::new();
+    let counting = |name: &str| {
+        let folder = plugin_files.path(&format!("{name}-counts"));
+        std::fs::create_dir(&folder).expect("a folder");
+        let mode = format!("count-sockets({})", folder.display());
+        (plugin_files.fault(Format::Clap, name, &mode), folder)
+    };
+    let (file, folder) = counting("alone");
+    drop(started_at_once(1, &file));
+    let alone = counted(&folder)[0].1;
+
+    let (file, folder) = counting("together");
+    let mut servers = started_at_once(16, &file);
+    let counts = counted(&folder);
+    assert_eq!(counts.len(), servers.len(), "{counts:?}");
+    assert!(
+        counts.iter().all(|&(_, sockets)| sockets == alone),
+        "one started alone holds {alone} sockets, and these: {counts:?}"
+    );
+
+    while let Some(server) = servers.pop() {
+        drop(server);
+        // Which process was the dropped server's is not to be asked, so they are counted.
+        #[cfg(unix)]
+        until("the server's end", || {
+            let runs = counts.iter().filter(|&&(id, _)| is_running(id)).count();
+            runs == servers.len()
+        });
+        for other in &servers {
+            answer(other.load(file.source(), &host())).expect_err("it answers");
+        }
+    }
+}
+
+#[cfg(unix)]
+fn is_running(id: u32) -> bool {
+    let id = libc::pid_t::try_from(id).expect("a process's id");
+    // SAFETY: signal 0 sends nothing: the call says whether the process is there.
+    unsafe { libc::kill(id, 0) == 0 }
 }
