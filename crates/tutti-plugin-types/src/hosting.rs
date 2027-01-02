@@ -246,6 +246,31 @@ pub fn never_block() -> NeverBlock {
     NeverBlock(PhantomData)
 }
 
+/// Whether the calling thread can block in a wait: `false` while a [`NeverBlock`] of it lives, as
+/// on the main thread of an app with a plugin server in it. For a type of your own that waits by
+/// other means than a [`Reply`], so that it can refuse there too.
+///
+/// It says nothing of a reply that is answered on one thread only: ask that one with
+/// [`Reply::blocking_error`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_plugin_types::hosting;
+///
+/// assert!(hosting::can_block());
+/// let never = hosting::never_block();
+/// assert!(!hosting::can_block());
+/// // It is the thread's own: another can block.
+/// assert!(std::thread::spawn(hosting::can_block).join().expect("asked"));
+/// drop(never);
+/// assert!(hosting::can_block());
+/// ```
+#[must_use]
+pub fn can_block() -> bool {
+    !reply::never_blocks()
+}
+
 /// Returns `reply` keeping `owner` alive as long as itself, beside what it keeps already: the
 /// connection an answer comes on, for example.
 ///

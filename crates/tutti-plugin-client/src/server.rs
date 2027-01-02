@@ -285,10 +285,10 @@ impl Server {
     ///   process.
     /// - The connection ends at once, waiting for nothing, and its [`Exit`] has no status.
     /// - Dropping the last handle waits for neither the server nor the notify function.
-    /// - The server in the app loads Audio Units alone. Their editors go into views of yours
-    ///   ([`Editor::open_in`](crate::Editor#inside-your-view-on-macos)). It makes no window and has
-    ///   no ARA: [`Editor::open_window`](crate::Editor::open_window) and the ARA calls fail with
-    ///   [`ErrorKind::Unsupported`].
+    /// - The server in the app loads Audio Units alone. Their editors go into windows of their own
+    ///   ([`Editor::open_window`](crate::Editor#in-its-own-window)) or into views of yours
+    ///   ([`Editor::open_in`](crate::Editor#inside-your-view-on-macos)). It has no ARA: the ARA calls
+    ///   fail with [`ErrorKind::Unsupported`].
     ///
     /// On that thread, no wait of a [`Reply`] blocks: await it, or look with
     /// [`try_wait`](Reply::try_wait).

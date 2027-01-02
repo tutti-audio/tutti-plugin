@@ -106,6 +106,10 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The trials' app has a menu.
+objc2-app-kit = { workspace = true, features = ["NSMenu", "NSMenuItem"] }
+
 [dev-dependencies]
 tutti-midi1.workspace = true
 tempfile.workspace = true

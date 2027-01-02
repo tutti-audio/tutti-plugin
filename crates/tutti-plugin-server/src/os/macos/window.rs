@@ -1,5 +1,10 @@
 //! The editor windows on macOS: `NSWindow`s of the server's `NSApplication`, which is made for the
-//! first of them as an accessory (no Dock icon, no menu bar).
+//! first of them as an accessory (no Dock icon, no menu bar), and, for the server inside the app,
+//! `NSPanel`s of the app's `NSApplication`. [`Owner`] says which. What follows is of a server that
+//! is a program of its own. One in the app takes no events, makes no application, watches no app
+//! in front and changes none of the app's own windows: for a regular app, AppKit keeps a panel
+//! above them while the app is in front and hides it while it is not. A panel is neither the app's
+//! main window nor its last one.
 //!
 //! The server runs no `[NSApp run]`: it takes the application's events after each wait and sends
 //! them on. While a user drags a window's edge or holds a menu open, AppKit runs the run loop
@@ -32,6 +37,8 @@ use core_foundation_sys::runloop::{
 };
 use core_foundation_sys::string::CFStringRef;
 use objc2::rc::{Retained, Weak};
+#[cfg(feature = "in-app")]
+use objc2::runtime::AnyObject;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
@@ -41,6 +48,10 @@ use objc2_app_kit::{
     NSWindowLevel, NSWindowStyleMask, NSWorkspace, NSWorkspaceApplicationKey,
     NSWorkspaceDidActivateApplicationNotification,
 };
+#[cfg(feature = "in-app")]
+use objc2_app_kit::{NSPanel, NSWindowDidResignKeyNotification};
+#[cfg(feature = "in-app")]
+use objc2_foundation::NSNotificationCenter;
 use objc2_foundation::{
     MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol,
     NSPoint, NSRect, NSSize, NSString,
@@ -82,6 +93,26 @@ thread_local! {
     static SEEN_REGULAR: Cell<SeenRegular> = const { Cell::new(SeenRegular::NOT_YET) };
     /// A plugin's own windows that were raised above the normal level.
     static RAISED: RefCell<Vec<Weak<NSWindow>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whose process the windows are in.
+#[derive(Clone)]
+pub(crate) enum Owner {
+    /// A server that is a program of its own, whose application the windows are.
+    Server,
+    /// The app: what happens to a window is queued for the connection that opened it.
+    #[cfg(feature = "in-app")]
+    App(Rc<crate::os::views::Happened>),
+}
+
+/// A number no other window or container of this thread has had.
+pub(super) fn next_id() -> WindowId {
+    thread_local! {
+        static LAST: Cell<WindowId> = const { Cell::new(0) };
+    }
+    let id = LAST.get() + 1;
+    LAST.set(id);
+    id
 }
 
 /// Takes the application's events and sends them on; true when there was one. Nothing before the
@@ -365,6 +396,7 @@ fn remember_raised(window: &Retained<NSWindow>) {
 
 struct State {
     id: WindowId,
+    owner: Owner,
     /// The size of the content view the server last gave or was last told.
     size: Cell<(u32, u32)>,
     /// The server is changing the window, whose sizes on the way are nobody's news.
@@ -373,6 +405,23 @@ struct State {
     is_shown: Cell<bool>,
     /// It is off the screen because the app is not in front.
     is_held_back: Cell<bool>,
+    /// For a panel, the window of the app's that gave up the keyboard last.
+    #[cfg(feature = "in-app")]
+    had_keyboard: RefCell<Option<Weak<NSWindow>>>,
+}
+
+impl State {
+    /// Says that `event` happened to the window; true for a key the plugin took.
+    fn tell(&self, event: Event) -> bool {
+        match &self.owner {
+            Owner::Server => served::deliver(self.id, event),
+            #[cfg(feature = "in-app")]
+            Owner::App(happened) => {
+                happened.tell(self.id, event);
+                false
+            }
+        }
+    }
 }
 
 define_class!(
@@ -385,16 +434,48 @@ define_class!(
     // SAFETY: the protocol of `NSObject`, which the superclass gives.
     unsafe impl NSObjectProtocol for Delegate {}
 
+    // Not of a protocol: objc2 looks in a protocol's `impl` for the protocol's methods alone.
+    impl Delegate {
+        /// Any window of the app's has given up the keyboard, which is how a panel knows where
+        /// it was before it came to it.
+        #[cfg(feature = "in-app")]
+        #[unsafe(method(anyResignedKey:))]
+        fn any_resigned_key(&self, notification: &NSNotification) {
+            let window = notification.object().and_then(|o| o.downcast::<NSWindow>().ok());
+            let Some(window) = window else { return };
+            // The delegate is this panel's: its own window is not where the keyboard was.
+            let is_own = window
+                .delegate()
+                .is_some_and(|other| ptr::addr_eq(Retained::as_ptr(&other), self));
+            let had = &self.ivars().had_keyboard;
+            let before = had.take();
+            *had.borrow_mut() =
+                floating::had_keyboard(before, Weak::from_retained(&window), is_own);
+        }
+    }
+
     // SAFETY: the methods have the protocol's signatures.
     unsafe impl NSWindowDelegate for Delegate {
         #[unsafe(method(windowShouldClose:))]
         fn should_close(&self, _: &NSWindow) -> bool {
-            served::deliver(self.ivars().id, Event::Close);
+            self.ivars().tell(Event::Close);
             false
+        }
+
+        /// The app may close a window of its process without asking it first.
+        #[unsafe(method(windowWillClose:))]
+        fn will_close(&self, _: &NSNotification) {
+            if !matches!(self.ivars().owner, Owner::Server) {
+                self.ivars().tell(Event::Close);
+            }
         }
 
         #[unsafe(method(windowWillResize:toSize:))]
         fn will_resize(&self, window: &NSWindow, frame: NSSize) -> NSSize {
+            // In the app an Audio Unit's view that resizes takes any size, and no other is asked.
+            if !matches!(self.ivars().owner, Owner::Server) {
+                return frame;
+            }
             let asked = window.contentRectForFrameRect(NSRect::new(NSPoint::ZERO, frame));
             let asked = editor_size(asked.size);
             match served::sizing(self.ivars().id, asked) {
@@ -419,18 +500,18 @@ define_class!(
                 return;
             }
             if state.size.replace((size.width, size.height)) != (size.width, size.height) {
-                served::deliver(state.id, Event::Resized(size));
+                state.tell(Event::Resized(size));
             }
         }
 
         #[unsafe(method(windowDidBecomeKey:))]
         fn did_become_key(&self, _: &NSNotification) {
-            served::deliver(self.ivars().id, Event::Focus(true));
+            self.ivars().tell(Event::Focus(true));
         }
 
         #[unsafe(method(windowDidResignKey:))]
         fn did_resign_key(&self, _: &NSNotification) {
-            served::deliver(self.ivars().id, Event::Focus(false));
+            self.ivars().tell(Event::Focus(false));
         }
     }
 );
@@ -459,6 +540,29 @@ define_class!(
                 let () = unsafe { msg_send![super(self), keyUp: event] };
             }
         }
+    }
+);
+
+#[cfg(feature = "in-app")]
+define_class!(
+    // SAFETY: `NSPanel` may be subclassed, these methods overridden, and there is no `Drop`.
+    #[unsafe(super(NSPanel))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TuttiPluginEditorPanel"]
+    /// A window of the server inside the app. A panel is not counted as the app's last window,
+    /// and closing one asks nothing of `applicationShouldTerminateAfterLastWindowClosed`.
+    struct AppPanel;
+
+    impl AppPanel {
+        /// What the app's menus and dialogs act on stays its own window.
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main_window(&self) -> bool {
+            false
+        }
+
+        /// A panel closes on Escape, which is the plugin's key as in any editor's window.
+        #[unsafe(method(cancelOperation:))]
+        fn cancel_operation(&self, _: Option<&AnyObject>) {}
     }
 );
 
@@ -531,10 +635,10 @@ fn name(code: u16, typed: Option<String>) -> Option<Key> {
 }
 
 /// macOS has no connection of the server's to watch: the run loop has it.
-pub(crate) struct Windows;
+pub(crate) struct Windows(Owner);
 
 pub(crate) struct Window {
-    window: Retained<KeyWindow>,
+    window: Retained<NSWindow>,
     /// The window's delegate, which it does not keep itself.
     _delegate: Retained<Delegate>,
     state: Rc<State>,
@@ -549,7 +653,13 @@ impl Windows {
     pub(crate) fn of_server_program() -> Windows {
         // While the app is surely still the parent.
         app_id();
-        Windows
+        Windows(Owner::Server)
+    }
+
+    /// The windows of one connection of the server inside the app.
+    #[cfg(feature = "in-app")]
+    pub(crate) fn of_app(happened: Rc<crate::os::views::Happened>) -> Windows {
+        Windows(Owner::App(happened))
     }
 
     /// AppKit puts no window of one process into a window of another's.
@@ -561,31 +671,58 @@ impl Windows {
     }
 
     pub(crate) fn create(&mut self, title: &str) -> io::Result<Window> {
-        let (_, mtm) = application()?;
-        thread_local! {
-            static LAST: Cell<WindowId> = const { Cell::new(0) };
-        }
-        let id = LAST.get() + 1;
-        LAST.set(id);
+        let mtm = match &self.0 {
+            Owner::Server => application()?.1,
+            #[cfg(feature = "in-app")]
+            Owner::App(_) => the_apps()?.1,
+        };
+        let id = next_id();
         let state = Rc::new(State {
             id,
+            owner: self.0.clone(),
             size: Cell::new((1, 1)),
             own: Cell::new(false),
             is_shown: Cell::new(false),
             is_held_back: Cell::new(false),
+            #[cfg(feature = "in-app")]
+            had_keyboard: RefCell::new(None),
         });
         let rect = NSRect::new(NSPoint::ZERO, NSSize::new(1.0, 1.0));
-        let window = KeyWindow::alloc(mtm).set_ivars(Rc::clone(&state));
-        // SAFETY: `NSWindow`'s designated initialiser, with its argument types.
-        let window: Retained<KeyWindow> = served::without(|| unsafe {
-            msg_send![
-                super(window),
-                initWithContentRect: rect,
-                styleMask: STYLE,
-                backing: NSBackingStoreType::Buffered,
-                defer: false
-            ]
-        });
+        let window: Retained<NSWindow> = match &self.0 {
+            Owner::Server => {
+                let window = KeyWindow::alloc(mtm).set_ivars(Rc::clone(&state));
+                // SAFETY: `NSWindow`'s designated initialiser, with its argument types.
+                let window: Retained<KeyWindow> = served::without(|| unsafe {
+                    msg_send![
+                        super(window),
+                        initWithContentRect: rect,
+                        styleMask: STYLE,
+                        backing: NSBackingStoreType::Buffered,
+                        defer: false
+                    ]
+                });
+                OURS.with_borrow_mut(|windows| windows.push(Weak::from_retained(&window)));
+                Retained::into_super(window)
+            }
+            #[cfg(feature = "in-app")]
+            Owner::App(_) => {
+                let panel = AppPanel::alloc(mtm).set_ivars(());
+                // SAFETY: `NSWindow`'s designated initialiser, which a panel has, with its
+                // argument types.
+                let panel: Retained<AppPanel> = unsafe {
+                    msg_send![
+                        super(panel),
+                        initWithContentRect: rect,
+                        styleMask: STYLE,
+                        backing: NSBackingStoreType::Buffered,
+                        defer: false
+                    ]
+                };
+                // It is not one of the app's windows, which its Windows menu lists.
+                panel.setExcludedFromWindowsMenu(true);
+                Retained::into_super(Retained::into_super(panel))
+            }
+        };
         let delegate = Delegate::alloc(mtm).set_ivars(Rc::clone(&state));
         // SAFETY: `NSObject`'s initialiser.
         let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
@@ -593,7 +730,24 @@ impl Windows {
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&NSString::from_str(title));
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        OURS.with_borrow_mut(|windows| windows.push(Weak::from_retained(&window)));
+        #[cfg(feature = "in-app")]
+        if matches!(self.0, Owner::App(_)) {
+            // The server alone sizes the unit's view, as in a container: a content view that
+            // grows would grow the unit's view with it, beyond the size it was given.
+            if let Some(view) = window.contentView() {
+                view.setAutoresizesSubviews(false);
+            }
+            // SAFETY: `anyResignedKey:` takes the notification, and the `Window`'s drop removes
+            // the observer. The name is one AppKit defines.
+            unsafe {
+                NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                    &delegate,
+                    sel!(anyResignedKey:),
+                    Some(NSWindowDidResignKeyNotification),
+                    None,
+                );
+            }
+        }
         Ok(Window {
             window,
             _delegate: delegate,
@@ -616,6 +770,44 @@ impl Windows {
 impl Window {
     pub(crate) fn id(&self) -> WindowId {
         self.state.id
+    }
+
+    /// Whether it is in the app's process, where what is in it shows nothing once its unit's
+    /// process has ended.
+    pub(crate) fn is_in_app(&self) -> bool {
+        !matches!(self.state.owner, Owner::Server)
+    }
+
+    /// Whether it was closed, and [`Views::poll`](crate::os::views::Views::poll) has yet to say
+    /// so. A server of its own is told at once.
+    pub(crate) fn is_closing(&self) -> bool {
+        match &self.state.owner {
+            Owner::Server => false,
+            #[cfg(feature = "in-app")]
+            Owner::App(happened) => happened.is_closing(self.state.id),
+        }
+    }
+
+    /// Before the editor in it is closed. In the app this gives the keyboard back to the window
+    /// that had it, and keeps the unit's view past this turn.
+    pub(crate) fn begin_close(&self) {
+        #[cfg(feature = "in-app")]
+        if self.is_in_app() {
+            let before = self
+                .state
+                .had_keyboard
+                .borrow()
+                .as_ref()
+                .and_then(Weak::load);
+            if let Some(next) = floating::next_key(self.window.isKeyWindow(), before, |window| {
+                window.isVisible() && window.canBecomeKeyWindow()
+            }) {
+                next.makeKeyWindow();
+            }
+            if let Some(view) = self.window.contentView() {
+                crate::os::views::keep_past_turn(&view);
+            }
+        }
     }
 
     /// Every window here is the server's own.
@@ -683,7 +875,15 @@ impl Window {
     /// user clicks it.
     ///
     /// While the app is not in front, neither is done: the window is held back until it is.
+    ///
+    /// In the app nothing is activated, and no application's policy is changed: see
+    /// [`show_in_app`](Window::show_in_app).
     pub(crate) fn show(&self) {
+        #[cfg(feature = "in-app")]
+        if self.is_in_app() {
+            self.show_in_app();
+            return;
+        }
         let Ok((app, _)) = application() else { return };
         let place = place_by(front());
         let state = &self.state;
@@ -709,6 +909,51 @@ impl Window {
         });
         follow(&app, place);
     }
+
+    /// Orders the panel in front and gives it the keyboard, as far as the app has it. The panel
+    /// of an app with an icon in the Dock floats, and hides while the app is not in front: any
+    /// other app's is an ordinary one, as the window of such an app's spawned server is.
+    #[cfg(feature = "in-app")]
+    fn show_in_app(&self) {
+        let Ok((app, _)) = the_apps() else { return };
+        let floats = app.activationPolicy() == NSApplicationActivationPolicy::Regular;
+        self.window.setHidesOnDeactivate(floats);
+        set_level(
+            &self.window,
+            if floats {
+                NSFloatingWindowLevel
+            } else {
+                NSNormalWindowLevel
+            },
+        );
+        if !self.state.is_shown.replace(true) {
+            self.window.center();
+        }
+        self.window.makeKeyAndOrderFront(None);
+    }
+}
+
+/// The app's application. The server makes none: the first to ask for the shared one decides its
+/// class.
+#[cfg(feature = "in-app")]
+fn the_apps() -> io::Result<(Retained<NSApplication>, MainThreadMarker)> {
+    let no = || io::Error::other("the program has no NSApplication yet");
+    let mtm = MainThreadMarker::new().ok_or_else(no)?;
+    let app = application_there_is(mtm).ok_or_else(no)?;
+    Ok((app, mtm))
+}
+
+/// The app's application, if it has made one: looked at without making one.
+#[cfg(feature = "in-app")]
+pub(super) fn application_there_is(_: MainThreadMarker) -> Option<Retained<NSApplication>> {
+    unsafe extern "C" {
+        /// `NSApp`, looked at without making an application.
+        #[link_name = "NSApp"]
+        static mut APPLICATION: *mut NSApplication;
+    }
+    // SAFETY: AppKit's global, nil until the application is made, which the main thread does;
+    // this is that thread. The application lives as long as the process.
+    unsafe { Retained::retain((&raw const APPLICATION).read()) }
 }
 
 impl HasWindowHandle for Window {
@@ -722,6 +967,11 @@ impl HasWindowHandle for Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
+        #[cfg(feature = "in-app")]
+        if self.is_in_app() {
+            // SAFETY: the delegate that was added.
+            unsafe { NSNotificationCenter::defaultCenter().removeObserver(&self._delegate) };
+        }
         served::without(|| {
             self.window.setDelegate(None);
             self.window.orderOut(None);
