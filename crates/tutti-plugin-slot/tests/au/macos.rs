@@ -494,7 +494,15 @@ fn random_lives() {
                     expected = (random.below(100) as f64) / 100.0;
                     rig.did(format!("turn the mix to {expected} during a block"));
                     let knob = rig.slot.params().param(rig.mix).expect("the mix's knob");
-                    rig.block_with(true, |_| knob.store(value(expected)));
+                    let mut is_turned = false;
+                    rig.block_with(true, |_| {
+                        knob.store(value(expected));
+                        is_turned = true;
+                    });
+                    // With no plugin there is a gap and no block, and it is turned in that.
+                    if !is_turned {
+                        knob.store(value(expected));
+                    }
                 }
                 2 => {
                     rig.did("a block");
