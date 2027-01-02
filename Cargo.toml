@@ -264,14 +264,14 @@ trybuild = "1"
 assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The format bindings and their test plugins, pinned by revision of their repository until they are on crates.io.
-tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "efd23172f0443a07360c50b9e279ebd7e28b9dbe", version = "0.1.0" }
-tutti-au = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "efd23172f0443a07360c50b9e279ebd7e28b9dbe", version = "0.1.0" }
-tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "efd23172f0443a07360c50b9e279ebd7e28b9dbe", version = "0.1.0" }
-tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "efd23172f0443a07360c50b9e279ebd7e28b9dbe", version = "0.1.0" }
-tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "efd23172f0443a07360c50b9e279ebd7e28b9dbe" }
-tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "efd23172f0443a07360c50b9e279ebd7e28b9dbe" }
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ee74fb38328efb3d53e9f71e1ff8391264d0f406", version = "0.1.0" }
+tutti-au = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ee74fb38328efb3d53e9f71e1ff8391264d0f406", version = "0.1.0" }
+tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ee74fb38328efb3d53e9f71e1ff8391264d0f406", version = "0.1.0" }
+tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ee74fb38328efb3d53e9f71e1ff8391264d0f406", version = "0.1.0" }
+tutti-clap-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ee74fb38328efb3d53e9f71e1ff8391264d0f406" }
+tutti-vst3-test-plugin = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ee74fb38328efb3d53e9f71e1ff8391264d0f406" }
 # The ARA test plugin in its CLAP and VST 3 shells and its Audio Unit, which the contract's ARA tests load.
-tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "efd23172f0443a07360c50b9e279ebd7e28b9dbe" }
+tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "ee74fb38328efb3d53e9f71e1ff8391264d0f406" }
 dpi = "0.1"
 raw-window-handle = { version = "0.6", features = ["std"] }
 # A key press, as VST 3's binding takes it.

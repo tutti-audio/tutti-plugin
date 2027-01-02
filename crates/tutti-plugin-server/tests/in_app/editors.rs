@@ -22,9 +22,8 @@ use tutti_plugin_client::tutti_plugin_db::{AuId, PluginId};
 use tutti_plugin_client::{EditorSize, Loaded, Notice, Report, RestartReasons};
 
 use super::{
-    ErrorKind, LONG, Timeouts, default_mode, drive, host, hosting_processes,
-    in_app_opens_asked_again, load, load_in_app, playing, render, server, set_in_app_open_limit,
-    turn, turn_until,
+    ErrorKind, LONG, Timeouts, default_mode, drive, host, hosting_processes, load, load_in_app,
+    playing, render, server, set_in_app_open_limit, turn, turn_until,
 };
 
 /// The size of the app's view in every trial.
@@ -889,9 +888,6 @@ fn open_and_close(loaded: &mut Loaded) -> Result<(), String> {
     })
 }
 
-/// Before the number of the opens that succeeded after asking their unit more than once.
-const ASKED_AGAIN: &str = "opens that asked the unit more than once: ";
-
 /// One open in some tens was once not answered: enough of them to see it.
 fn an_editor_opens_again_and_again() {
     application();
@@ -906,7 +902,6 @@ fn an_editor_opens_again_and_again() {
         })
         .collect();
     println!("opens failed: {} of {count}", failed.len());
-    println!("{ASKED_AGAIN}{}", in_app_opens_asked_again());
     assert!(failed.is_empty(), "{} of {count}: {failed:?}", failed.len());
 }
 
@@ -930,7 +925,6 @@ pub(super) fn open_as_child(count: &str) -> ! {
         }
     }
     println!("opens failed: {failed} of {count}");
-    println!("{ASKED_AGAIN}{}", in_app_opens_asked_again());
     std::process::exit(i32::from(failed > 0));
 }
 
@@ -945,7 +939,6 @@ fn editors_open_in_processes_at_once() {
         })
         .collect();
     let mut failed = 0;
-    let mut asked_again = 0;
     for (number, app) in apps.into_iter().enumerate() {
         let output = app.join().expect("waits");
         println!(
@@ -955,12 +948,7 @@ fn editors_open_in_processes_at_once() {
             String::from_utf8_lossy(&output.stderr),
         );
         failed += usize::from(!output.status.success());
-        asked_again += String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.strip_prefix(ASKED_AGAIN)?.parse::<u64>().ok())
-            .sum::<u64>();
     }
-    println!("{ASKED_AGAIN}{asked_again}, in all the apps");
     assert_eq!(failed, 0, "apps with an open that failed");
 }
 

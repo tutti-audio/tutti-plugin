@@ -374,11 +374,6 @@ pub(crate) struct ContainerView {
 }
 
 impl ContainerView {
-    /// Whether the container is in a window now.
-    pub(crate) fn is_in_window(&self) -> bool {
-        self.container.window().is_some()
-    }
-
     /// Whether its window is closing, and [`Views::poll`] has yet to say so.
     pub(crate) fn is_closing(&self) -> bool {
         let ivars = self.container.ivars();

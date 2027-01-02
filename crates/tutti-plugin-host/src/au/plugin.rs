@@ -1,9 +1,7 @@
 //! A loaded Audio Unit, and what it does as an inactive plugin.
 
 use crate::au::control_pages;
-use std::cell::RefCell;
 use std::fmt;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Waker;
 
@@ -19,7 +17,7 @@ use tutti_plugin_types::{
 use tutti_units::Normalized;
 
 use crate::activate::Activated;
-use crate::au::editor::{AuEditorSlot, OpenTrace};
+use crate::au::editor::AuEditorSlot;
 use crate::au::params::{Defaults, Table};
 use crate::au::{activate, notices, ports, presets, state};
 use crate::controller::ValueReading;
@@ -40,7 +38,6 @@ pub(crate) struct AuPlugin<S: Activity = Inactive> {
 pub(crate) struct About {
     pub(crate) editor: AuEditorSlot,
     /// What the last open of the editor has got to, shared with that open.
-    pub(crate) open_trace: Rc<RefCell<Option<OpenTrace>>>,
     pub(crate) name: String,
     pub(crate) vendor: Option<String>,
     pub(crate) version: Option<String>,
@@ -123,7 +120,6 @@ impl AuPlugin {
         AuPlugin {
             about: Box::new(About {
                 editor: AuEditorSlot::default(),
-                open_trace: Default::default(),
                 name,
                 vendor,
                 version,

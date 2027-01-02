@@ -198,7 +198,10 @@ impl<'a> Editor<'a> {
     /// - [`ErrorKind::Refused`]: the plugin could not open its editor. A plugin can also fail with
     ///   another kind.
     /// - [`ErrorKind::TimedOut`]: the plugin did not make its editor within 30 seconds, which an
-    ///   Audio Unit may never do. The plugin stays as it was, and you may ask again.
+    ///   Audio Unit may never do. The plugin stays as it was, and you may ask again. To give an
+    ///   open up before that, [close](Self::close) the editor, and the open fails. Dropping the
+    ///   reply, or a wait on it that runs out, ends your waiting alone: the server goes on opening,
+    ///   and another open fails as that of an editor open already until you close.
     ///
     /// See [`Editor`]'s [examples](Editor#examples).
     pub fn open_window(&mut self, title: &str) -> Reply<()> {
