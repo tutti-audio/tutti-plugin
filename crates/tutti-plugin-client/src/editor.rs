@@ -381,6 +381,9 @@ impl<'a> Editor<'a> {
     ///
     /// This does nothing if the editor is not open.
     ///
+    /// For an Audio Unit in a process other than the server's, this hides the editor: the plugin's
+    /// own lives as long as the plugin, and the next open shows it again, as large as it was.
+    ///
     /// A gesture the editor left open ends with it, whoever closes it: you get a
     /// [`Notice::Edit`](crate::Notice::Edit) with [`EditKind::End`](crate::EditKind::End) for it.
     /// One that was open before the editor opened is left. Formats do not say where a gesture comes

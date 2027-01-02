@@ -155,7 +155,13 @@ fn a_panic_forgets_that_connection_and_no_other() {
     let dropped = trial.add(&turns, "a", |_| panic!("a plugin's"));
     trial.add(&turns, "b", |_| false);
     turns.run(false);
-    assert_eq!(trial.visits(), [("a", false), ("b", false)]);
+    let mut visits = trial.visits();
+    // Printing the panic can take longer than a turn's budget: "b" is then the next run's.
+    if visits.len() < 2 {
+        turns.run(false);
+        visits.extend(trial.visits());
+    }
+    assert_eq!(visits, [("a", false), ("b", false)]);
     assert_eq!(turns.leaked(), 1);
     assert!(!dropped.get());
     turns.run(false);

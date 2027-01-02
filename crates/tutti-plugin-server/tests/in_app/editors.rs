@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::ffi::{CStr, c_void};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use libtest_mimic::Trial;
@@ -25,7 +25,7 @@ use tutti_plugin_client::raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
 use tutti_plugin_client::tutti_plugin_db::{AuId, PluginId};
-use tutti_plugin_client::{EditorSize, Loaded, Notice, Report, RestartReasons};
+use tutti_plugin_client::{Editor, EditorSize, Loaded, Notice, Report, RestartReasons};
 
 use super::{
     ErrorKind, LONG, Timeouts, default_mode, drive, host, hosting_processes, load, load_in_app,
@@ -204,6 +204,11 @@ fn shows_the_units_view(view: &NSView, size: EditorSize) -> Result<(), String> {
             "an empty view: {size:?}, with {inside} views in it"
         ))
     }
+}
+
+/// The unit's view, in the container of the one editor in `view`.
+fn the_units_view(view: &NSView) -> Retained<NSView> {
+    the_container(view).subviews().objectAtIndex(0)
 }
 
 fn the_container(view: &NSView) -> Retained<NSView> {
@@ -468,16 +473,16 @@ fn turn_for(time: Duration) {
     }
 }
 
-/// The unit's view and its controller live to the end of the turn that closes the editor, and no
-/// longer. The app may let its own view go while that close is still on its way.
-fn a_close_on_its_way_lets_go_of_the_units_view_and_the_apps() {
+/// The app may let its own view go while a close is still on its way. The unit's view stays with
+/// its plugin, out of any window, and goes with it.
+fn a_close_on_its_way_lets_go_of_the_apps_view() {
     application();
     let server = server();
     let mut loaded = load(&server.connector());
     let (unit, app_view, mut reply) = autoreleasepool(|_| {
         let (window, view) = window(false);
         open(&mut loaded, &view);
-        let unit = Weak::from_retained(&the_container(&view).subviews().objectAtIndex(0));
+        let unit = Weak::from_retained(&the_units_view(&view));
         let reply = loaded.plugin.editor().expect("an editor").close();
         let freed = Arc::clone(&view.ivars().view.freed);
         view.removeFromSuperview();
@@ -485,12 +490,95 @@ fn a_close_on_its_way_lets_go_of_the_units_view_and_the_apps() {
         (unit, freed, reply)
     });
     drive(&mut reply).expect("closes");
-    turn_until("the unit's view is let go of", || {
-        autoreleasepool(|_| unit.load().is_none())
-    });
     turn_until("the app's view is let go of", || {
         app_view.0.load(Ordering::Acquire)
     });
+    autoreleasepool(|_| {
+        let unit = unit.load().expect("kept with its plugin");
+        assert!(unit.window().is_none(), "out of any window");
+    });
+    drop(loaded);
+    turn_until("the unit's view is let go of", || {
+        autoreleasepool(|_| unit.load().is_none())
+    });
+}
+
+/// Opens `editor` and closes it 30 times, each time in a window of its own, with `while_open` run
+/// in between: every open shows the unit's view, which is the one the first showed.
+fn open_again_and_again(editor: &mut Editor<'_>, mut while_open: impl FnMut()) {
+    let mut first = None;
+    for at in 0..30 {
+        autoreleasepool(|_| {
+            let (_window, view) = window(false);
+            let size = drive(&mut editor.open_in(&*view, 1.0)).expect("the editor opens");
+            shows_the_units_view(&view, size).unwrap_or_else(|why| panic!("open {at}: {why}"));
+            let unit = the_units_view(&view);
+            let first = first.get_or_insert_with(|| unit.clone());
+            assert!(std::ptr::eq(&**first, &*unit), "open {at}: another view");
+            while_open();
+            drive(&mut editor.close()).expect("closes");
+            assert_eq!(view.subviews().count(), 0);
+            assert!(unit.window().is_none(), "open {at}: still in a window");
+        });
+    }
+}
+
+fn an_editor_closed_and_opened_again_is_the_same_view() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let mut editor = loaded.plugin.editor().expect("an editor");
+    open_again_and_again(&mut editor, || {});
+}
+
+fn an_editor_opens_again_while_blocks_render() {
+    application();
+    let server = server();
+    let (_client, mut controller, mut processor) = playing(&server.connector());
+    let is_done = Arc::new(Freed::default());
+    let blocks = AtomicU64::new(0);
+    std::thread::scope(|scope| {
+        // Also when what is below panics, so that the scope ends.
+        let _done = SetsWhenDropped(Arc::clone(&is_done));
+        let (is_done, blocks) = (Arc::clone(&is_done), &blocks);
+        scope.spawn(move || {
+            while !is_done.0.load(Ordering::Acquire) {
+                render(&mut processor).expect("a block");
+                blocks.fetch_add(1, Ordering::Release);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let mut editor = controller.editor().expect("an editor");
+        open_again_and_again(&mut editor, || {
+            let before = blocks.load(Ordering::Acquire);
+            turn_until("a block renders while the editor is open", || {
+                blocks.load(Ordering::Acquire) > before
+            });
+        });
+    });
+}
+
+fn a_plugin_dropped_leaves_no_view_of_its_units() {
+    application();
+    let server = server();
+    for is_open in [false, true] {
+        let unit = autoreleasepool(|_| {
+            let mut loaded = load(&server.connector());
+            let (_window, view) = window(false);
+            open(&mut loaded, &view);
+            let unit = Weak::from_retained(&the_units_view(&view));
+            if !is_open {
+                drive(&mut loaded.plugin.editor().expect("an editor").close()).expect("closes");
+                assert!(unit.load().is_some(), "kept with its plugin");
+            }
+            drop(loaded);
+            turn_until_empty(&view);
+            unit
+        });
+        turn_until("the unit's view is let go of", || {
+            autoreleasepool(|_| unit.load().is_none())
+        });
+    }
 }
 
 /// The app lays its view out anew: the editor stays at its top left, as large as it was.
@@ -1072,7 +1160,10 @@ pub(super) fn trials() -> Vec<Trial> {
         a_view_moved_to_another_window_takes_the_editor_with_it,
         a_view_taken_out_of_its_window_and_put_back_keeps_its_editor,
         a_window_closed_while_the_editor_opens_fails_the_open_alone,
-        a_close_on_its_way_lets_go_of_the_units_view_and_the_apps,
+        a_close_on_its_way_lets_go_of_the_apps_view,
+        an_editor_closed_and_opened_again_is_the_same_view,
+        an_editor_opens_again_while_blocks_render,
+        a_plugin_dropped_leaves_no_view_of_its_units,
         the_editor_stays_at_the_top_left_of_a_view_that_is_resized,
         a_size_the_unit_takes_is_followed,
         a_resize_leaves_the_container_as_large_as_the_units_view,

@@ -294,9 +294,10 @@ impl<'a> Editor<'a> {
     /// [`Notice::EditorResize`](crate::Notice::EditorResize) instead of a call to `resize`.
     ///
     /// macOS leaves some requests for the view of an Audio Unit in another process unanswered, and
-    /// answers the next one with an empty view. The unit is then asked again, and no empty view is
-    /// put in your window. The asking has no end of its own: give the open up after as long as you
-    /// see fit.
+    /// answers what follows with views that show nothing. None of those is put in your window: the
+    /// unit is asked again until it gives one that does. The asking has no end of its own: give the
+    /// open up after as long as you see fit. Once a unit has given its view it is not asked again:
+    /// [`close`](Self::close) hides it.
     ///
     /// For an Audio Unit in another process, your app must have its `NSApplication` before it
     /// opens the editor. This crate makes none: without one the open fails with
@@ -518,6 +519,9 @@ impl<'a> Editor<'a> {
     /// the plugin gives in it afterwards are still told as edits, until it ends the gesture or
     /// begins another. The same goes for an editor that a take of the notices ends because the
     /// plugin says its window is destroyed.
+    ///
+    /// For an Audio Unit in a process other than yours this hides the editor: the plugin's own
+    /// lives as long as the plugin, and the next open shows it again, as large as it was.
     pub fn close(&mut self) {
         let was_open = self.is_open();
         if was_open {
