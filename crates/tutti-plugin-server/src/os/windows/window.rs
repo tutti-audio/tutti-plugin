@@ -88,7 +88,7 @@ pub(crate) struct Windows;
 pub(crate) struct Window(Rc<State>);
 
 impl Windows {
-    pub(crate) fn new() -> Windows {
+    pub(crate) fn of_server_program() -> Windows {
         Windows
     }
 

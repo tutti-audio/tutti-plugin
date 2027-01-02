@@ -2,7 +2,7 @@
 
 use std::io;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct CurrentWorkgroup;
 
 impl CurrentWorkgroup {

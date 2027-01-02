@@ -138,17 +138,27 @@
 //! sound starts and ends) is asked of the plugin on the main thread after each edit cycle, and of
 //! those it reports changed, and sent to the client.
 //!
+//! # In your app
+//!
+//! With the `in-app` feature the server also runs on an app's own main thread, on macOS, for Audio
+//! Units alone: a unit renders in a process of Apple's, and what a plugin makes for a window is
+//! then made in the app. It needs no server program. `InAppServer` says
+//! what it asks of the app.
+//!
 //! # Crate features
 //!
 //! - `clap`, `vst3`: the plugin formats, forwarded to `tutti-plugin-host`. Neither is on by
 //!   default, and you need at least one.
 //! - `au` (off by default): Audio Units, on macOS. It does nothing on other systems.
 //! - `ara` (off by default): ARA, above.
+//! - `in-app` (off by default): the server in your app, above. It turns `au` on.
 //! - `rtkit` (on by default): on Linux, RealtimeKit, above.
 
 #![deny(unsafe_code)]
 
 mod audio;
+#[cfg(feature = "in-app")]
+mod in_app;
 mod inbox;
 #[allow(unsafe_code, reason = "the OS calls, which are all in this module")]
 mod os;
@@ -156,4 +166,10 @@ mod plugins;
 mod process;
 mod server;
 
+#[cfg(feature = "in-app")]
+pub use in_app::InAppServer;
 pub use process::{run, started_as_server};
+#[cfg(feature = "in-app")]
+pub use tutti_plugin_client::InAppConnector;
+#[cfg(feature = "in-app")]
+pub use tutti_plugin_host::MainThreadMarker;

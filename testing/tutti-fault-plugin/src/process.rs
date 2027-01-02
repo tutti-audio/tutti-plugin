@@ -42,6 +42,10 @@ unsafe extern "C" fn init(_plugin: *const clap_plugin) -> bool {
 }
 
 unsafe extern "C" fn destroy(plugin: *const clap_plugin) {
+    if let Mode::WaitInProcess(path) = Mode::current() {
+        // A test that does not look is no worse off when this fails.
+        let _ = std::fs::write(path.with_extension("destroyed"), b"");
+    }
     // SAFETY: the host passes the instance [`instance`] made, once.
     drop(unsafe { Box::from_raw(plugin.cast_mut()) });
 }

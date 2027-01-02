@@ -97,6 +97,9 @@ mod accepts;
 mod activation;
 mod automation;
 mod block;
+/// Shared by this repository's host, server and client. Not part of the public API.
+#[doc(hidden)]
+pub mod block_stop;
 mod closed;
 mod control_page;
 mod counts;
@@ -110,6 +113,7 @@ mod flags;
 mod host;
 pub mod hosting;
 mod instance;
+mod last_chosen;
 mod menu;
 mod note;
 mod note_name;
