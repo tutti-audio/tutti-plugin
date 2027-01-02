@@ -1,0 +1,593 @@
+//! An Audio Unit's editor inside a view of the app's. The windows are never put on the screen, and
+//! nothing is heard.
+
+use std::cell::RefCell;
+use std::ffi::CStr;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use libtest_mimic::Trial;
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
+use tutti_plugin_client::raw_window_handle::{
+    AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
+};
+use tutti_plugin_client::tutti_plugin_db::{AuId, PluginId};
+use tutti_plugin_client::{EditorSize, Loaded, Notice, Report, RestartReasons};
+
+use super::{
+    ErrorKind, LONG, Timeouts, default_mode, drive, host, hosting_processes, load, load_in_app,
+    playing, render, server, turn, turn_until,
+};
+
+/// The size of the app's view in every trial.
+const VIEW: NSSize = NSSize {
+    width: 1000.0,
+    height: 800.0,
+};
+
+/// What a view of the app's does and says.
+struct Ivars {
+    is_flipped: bool,
+    /// Set when the view is freed.
+    freed: Arc<Freed>,
+}
+
+#[derive(Default)]
+struct Freed(AtomicBool);
+
+/// Held by a view's ivars, so that the view's end sets the flag.
+struct SetsWhenDropped(Arc<Freed>);
+
+impl Drop for SetsWhenDropped {
+    fn drop(&mut self) {
+        self.0.0.store(true, Ordering::Release);
+    }
+}
+
+struct AppViewIvars {
+    view: Ivars,
+    _end: SetsWhenDropped,
+}
+
+define_class!(
+    // SAFETY: `NSView` may be subclassed, these two methods are for that, and there is no `Drop`.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = AppViewIvars]
+    struct AppView;
+
+    impl AppView {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            self.ivars().view.is_flipped
+        }
+
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+    }
+);
+
+impl HasWindowHandle for AppView {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let view: &NSView = self;
+        let raw = RawWindowHandle::AppKit(AppKitWindowHandle::new(
+            std::ptr::NonNull::from(view).cast(),
+        ));
+        // SAFETY: the view is alive while `self` is borrowed.
+        Ok(unsafe { WindowHandle::borrow_raw(raw) })
+    }
+}
+
+fn marker() -> MainThreadMarker {
+    MainThreadMarker::new().expect("the main thread")
+}
+
+/// The app, which a unit in a process of its own needs for its view.
+fn application() {
+    let _app = NSApplication::sharedApplication(marker());
+}
+
+fn frame(size: NSSize) -> NSRect {
+    NSRect::new(NSPoint::ZERO, size)
+}
+
+/// A view in no window, and the record of its end.
+fn view(is_flipped: bool) -> (Retained<AppView>, Arc<Freed>) {
+    let freed = Arc::new(Freed::default());
+    let ivars = AppViewIvars {
+        view: Ivars {
+            is_flipped,
+            freed: Arc::clone(&freed),
+        },
+        _end: SetsWhenDropped(Arc::clone(&freed)),
+    };
+    let view = AppView::alloc(marker()).set_ivars(ivars);
+    // SAFETY: `NSView`'s designated initialiser.
+    let view: Retained<AppView> = unsafe { msg_send![super(view), initWithFrame: frame(VIEW)] };
+    (view, freed)
+}
+
+/// A window of the app's with one view of it in it, never shown.
+fn window(is_flipped: bool) -> (Retained<NSWindow>, Retained<AppView>) {
+    let mtm = marker();
+    // SAFETY: the designated initialiser, with its argument types.
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            frame(VIEW),
+            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    // SAFETY: the `Retained` keeps the reference, so closing must not release one.
+    unsafe { window.setReleasedWhenClosed(false) };
+    let (view, _) = view(is_flipped);
+    window
+        .contentView()
+        .expect("a content view")
+        .addSubview(&view);
+    (window, view)
+}
+
+fn equalizer() -> PluginId {
+    PluginId::Au(AuId {
+        kind: *b"aufx",
+        subtype: *b"greq",
+        manufacturer: *b"appl",
+    })
+}
+
+/// The reports of `loaded` that have arrived, as notices.
+fn notices(reports: &mut tutti_plugin_client::Reports, into: &mut Vec<Notice>) {
+    while let Some(report) = reports.try_next() {
+        if let Report::Notice(notice) = report {
+            into.push(notice);
+        }
+    }
+}
+
+/// Turns the loop until `view` has no subview.
+fn turn_until_empty(view: &NSView) {
+    turn_until("the editor is out of the view", || {
+        view.subviews().count() == 0
+    });
+}
+
+/// Opens the editor of `loaded` in `view`.
+fn open(loaded: &mut Loaded, view: &AppView) -> EditorSize {
+    let mut editor = loaded.plugin.editor().expect("an editor");
+    drive(&mut editor.open_in(view, 2.0)).expect("the editor opens")
+}
+
+fn the_container(view: &NSView) -> Retained<NSView> {
+    let subviews = view.subviews();
+    assert_eq!(subviews.count(), 1, "one view of the server's");
+    subviews.objectAtIndex(0)
+}
+
+fn an_editor_opens_at_the_top_left_of_the_apps_view_and_closes() {
+    application();
+    let server = server();
+    for is_flipped in [false, true] {
+        let mut loaded = load(&server.connector());
+        let (_window, view) = window(is_flipped);
+        assert!(
+            loaded
+                .plugin
+                .editor()
+                .expect("an editor")
+                .can_open_in(&*view)
+        );
+        let size = open(&mut loaded, &view);
+        let container = the_container(&view);
+        let frame = container.frame();
+        assert_eq!(
+            (frame.size.width, frame.size.height),
+            (f64::from(size.width), f64::from(size.height))
+        );
+        let top = if is_flipped {
+            0.0
+        } else {
+            VIEW.height - frame.size.height
+        };
+        assert_eq!((frame.origin.x, frame.origin.y), (0.0, top), "{is_flipped}");
+        assert_eq!(container.subviews().count(), 1, "the unit's view");
+        let mut editor = loaded.plugin.editor().expect("an editor");
+        assert!(editor.is_open());
+        drive(&mut editor.close()).expect("closes");
+        assert_eq!(view.subviews().count(), 0);
+    }
+}
+
+fn the_server_in_the_app_makes_no_window_and_takes_no_view_out_of_one() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let mut editor = loaded.plugin.editor().expect("an editor");
+    let error = drive(&mut editor.open_window("a trial")).expect_err("no window");
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    let (alone, _) = view(false);
+    let error = drive(&mut editor.open_in(&*alone, 1.0)).expect_err("in no window");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+fn a_server_of_its_own_puts_no_editor_into_a_view() {
+    application();
+    let mut loading = tutti_plugin_client::load(
+        env!("CARGO_BIN_EXE_tutti-plugin-server"),
+        equalizer(),
+        &host(),
+        Timeouts::new(),
+    );
+    let mut loaded = drive(&mut loading).expect("loads");
+    let (_window, view) = window(false);
+    let mut editor = loaded.plugin.editor().expect("an editor");
+    assert!(!editor.can_open_in(&*view));
+    let error = drive(&mut editor.open_in(&*view, 1.0)).expect_err("another process");
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert_eq!(view.subviews().count(), 0);
+}
+
+fn the_editor_goes_with_its_plugin_its_controller_and_the_server() {
+    application();
+    let first = server();
+
+    let mut loaded = load(&first.connector());
+    let (_closing_window, closing) = window(false);
+    open(&mut loaded, &closing);
+    drive(&mut loaded.plugin.close()).expect("closes");
+    assert_eq!(closing.subviews().count(), 0);
+
+    let (_client, mut controller, _processor) = playing(&first.connector());
+    let (_dropping_window, dropping) = window(false);
+    drive(
+        &mut controller
+            .editor()
+            .expect("an editor")
+            .open_in(&*dropping, 1.0),
+    )
+    .expect("opens");
+    drop(controller);
+    turn_until_empty(&dropping);
+
+    let mut left = load(&first.connector());
+    let (_left_window, left_view) = window(false);
+    open(&mut left, &left_view);
+    drop(first);
+    turn_until_empty(&left_view);
+}
+
+fn a_window_the_app_closes_closes_the_editor() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (window, view) = window(false);
+    open(&mut loaded, &view);
+    let mut told = Vec::new();
+    notices(&mut loaded.reports, &mut told);
+    assert!(!told.contains(&Notice::EditorClosed), "{told:?}");
+    window.close();
+    turn_until("the app is told", || {
+        notices(&mut loaded.reports, &mut told);
+        told.contains(&Notice::EditorClosed)
+    });
+    assert_eq!(view.subviews().count(), 0);
+}
+
+/// The container follows the view into another window: a dock, or an undock.
+fn a_view_moved_to_another_window_takes_the_editor_with_it() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (first, view) = window(false);
+    open(&mut loaded, &view);
+    let (second, _other) = window(false);
+    view.removeFromSuperview();
+    second
+        .contentView()
+        .expect("a content view")
+        .addSubview(&view);
+
+    let mut told = Vec::new();
+    first.close();
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        turn(default_mode(), Duration::from_millis(10));
+    }
+    notices(&mut loaded.reports, &mut told);
+    assert!(!told.contains(&Notice::EditorClosed), "{told:?}");
+    assert_eq!(view.subviews().count(), 1);
+
+    second.close();
+    turn_until("the app is told", || {
+        notices(&mut loaded.reports, &mut told);
+        told.contains(&Notice::EditorClosed)
+    });
+    assert_eq!(view.subviews().count(), 0);
+}
+
+/// A handle of the app's view, as another thread of the app's might have one.
+struct At(usize);
+
+impl HasWindowHandle for At {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let view = std::ptr::NonNull::new(self.0 as *mut std::ffi::c_void).expect("a view");
+        let raw = RawWindowHandle::AppKit(AppKitWindowHandle::new(view));
+        // SAFETY: the trial's view outlives the thread that has this.
+        Ok(unsafe { WindowHandle::borrow_raw(raw) })
+    }
+}
+
+fn a_view_is_taken_on_the_main_thread_alone() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (_window, view) = window(false);
+    let address = Retained::as_ptr(&view) as usize;
+    let mut editor = loaded.plugin.editor().expect("an editor");
+    let mut reply = std::thread::scope(|scope| {
+        scope
+            .spawn(|| editor.open_in(&At(address), 1.0))
+            .join()
+            .expect("the thread")
+    });
+    let error = drive(&mut reply).expect_err("not the main thread");
+    assert_eq!(error.kind(), ErrorKind::WrongThread);
+    assert_eq!(view.subviews().count(), 0);
+}
+
+/// The view is kept from the call, not read later by its address.
+fn the_app_may_let_its_view_go_before_the_open_is_served() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (_window, _other) = window(false);
+    let mut reply = autoreleasepool(|_| {
+        let (_gone_window, gone) = window(false);
+        let mut editor = loaded.plugin.editor().expect("an editor");
+        let reply = editor.open_in(&*gone, 1.0);
+        gone.removeFromSuperview();
+        reply
+    });
+    let error = drive(&mut reply).expect_err("the view has left its window");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+/// What the server keeps of the app's view it lets go of, whatever becomes of the open.
+fn the_apps_view_is_let_go_of() {
+    application();
+
+    fn freed(what: &str, record: &Arc<Freed>) {
+        turn_until(what, || record.0.load(Ordering::Acquire));
+    }
+
+    /// Opens in a view of a window of its own with `then`, and gives the record of the view's end.
+    fn in_a_view(then: impl FnOnce(&AppView)) -> Arc<Freed> {
+        autoreleasepool(|_| {
+            let (window, view) = window(false);
+            then(&view);
+            let record = Arc::clone(&view.ivars().view.freed);
+            view.removeFromSuperview();
+            drop(window);
+            record
+        })
+    }
+
+    let first = server();
+    let mut loaded = load(&first.connector());
+    let record = in_a_view(|view| {
+        open(&mut loaded, view);
+        drive(&mut loaded.plugin.editor().expect("an editor").close()).expect("closes");
+    });
+    freed("after a close", &record);
+
+    // The second open is refused: the editor is open.
+    let (_window, shown) = window(false);
+    open(&mut loaded, &shown);
+    let record = in_a_view(|view| {
+        let mut editor = loaded.plugin.editor().expect("an editor");
+        let error = drive(&mut editor.open_in(view, 1.0)).expect_err("open already");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    });
+    freed("after a refused open", &record);
+
+    let mut cut = load(&first.connector());
+    let record = in_a_view(|view| {
+        let mut editor = cut.plugin.editor().expect("an editor");
+        let _unserved = editor.open_in(view, 1.0);
+        cut.server.kill();
+    });
+    freed("after its connection was cut", &record);
+
+    let mut last = load(&first.connector());
+    let record = in_a_view(|view| {
+        let mut editor = last.plugin.editor().expect("an editor");
+        let _unserved = editor.open_in(view, 1.0);
+        drop(first);
+    });
+    freed("after the server was dropped", &record);
+}
+
+/// Every view under `view`.
+fn under(view: &NSView) -> Vec<Retained<NSView>> {
+    let subviews = view.subviews();
+    (0..subviews.count())
+        .map(|index| subviews.objectAtIndex(index))
+        .flat_map(|sub| {
+            let mut views = under(&sub);
+            views.insert(0, sub);
+            views
+        })
+        .collect()
+}
+
+/// A unit's view code runs in the unit's process: what is here is the system's.
+fn every_view_of_the_units_is_of_a_class_of_the_systems() {
+    application();
+    let server = server();
+    for unit in [equalizer(), super::delay()] {
+        let mut loading = load_in_app(&server.connector(), unit, &host(), Timeouts::new());
+        let mut loaded = drive(&mut loading).expect("loads");
+        let (_window, view) = window(false);
+        open(&mut loaded, &view);
+        let views = under(&the_container(&view));
+        assert!(!views.is_empty());
+        for view in views {
+            let class = view.class();
+            // SAFETY: a class of the runtime's; the name it gives lives as long as the image.
+            let image = unsafe {
+                let name = objc2::ffi::class_getImageName(class);
+                assert!(!name.is_null(), "{class:?}");
+                CStr::from_ptr(name).to_string_lossy().into_owned()
+            };
+            println!("{class:?}: {image}");
+            assert!(image.starts_with("/System/"), "{class:?}: {image}");
+        }
+        drive(&mut loaded.plugin.editor().expect("an editor").close()).expect("closes");
+    }
+}
+
+fn the_keyboard_goes_back_when_the_editor_closes() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (window, view) = window(false);
+    assert!(window.makeFirstResponder(Some(&view)));
+    open(&mut loaded, &view);
+    let taken = under(&the_container(&view))
+        .iter()
+        .any(|unit| unit.acceptsFirstResponder() && window.makeFirstResponder(Some(unit)));
+    assert!(taken, "no view of the unit's takes the keyboard");
+    drive(&mut loaded.plugin.editor().expect("an editor").close()).expect("closes");
+    let has = window.firstResponder().expect("one has it");
+    let view: &NSView = &view;
+    assert!(
+        std::ptr::addr_eq(&*has, view),
+        "the app's view has it again: {has:?}"
+    );
+}
+
+/// Loads the equalizer with its editor open, and ends the processes that came to host it.
+fn with_a_killed_unit(while_playing: bool) {
+    application();
+    let server = server();
+    let before = hosting_processes();
+    let mut loading = load_in_app(&server.connector(), equalizer(), &host(), Timeouts::new());
+    let Loaded {
+        server: _client,
+        mut plugin,
+        mut reports,
+        ports,
+    } = drive(&mut loading).expect("loads");
+    let hosts: Vec<u32> = hosting_processes().difference(&before).copied().collect();
+    assert!(
+        !hosts.is_empty(),
+        "no process of Apple's came to host the unit"
+    );
+    let (_window, view) = window(false);
+
+    let mut halves = None;
+    if while_playing {
+        let layout = tutti_plugin_client::Layout::default_for(&ports);
+        let block = tutti_plugin_client::tutti_buffers::MaxBlock::new(
+            tutti_plugin_client::tutti_units::Samples::new(super::FRAMES),
+        )
+        .expect("a block size");
+        let setup = tutti_plugin_client::Setup::new(
+            tutti_plugin_client::tutti_units::SampleRate::HZ_48000,
+            block,
+            layout,
+        );
+        let (mut controller, mut processor) =
+            drive(&mut plugin.activate::<f32>(setup)).expect("activates");
+        render(&mut processor).expect("a block");
+        let mut editor = controller.editor().expect("an editor");
+        drive(&mut editor.open_in(&*view, 1.0)).expect("opens");
+        halves = Some((controller, processor));
+    } else {
+        let mut editor = plugin.editor().expect("an editor");
+        drive(&mut editor.open_in(&*view, 1.0)).expect("opens");
+    }
+    let mut told = Vec::new();
+    notices(&mut reports, &mut told);
+    told.clear();
+
+    for id in hosts {
+        let status = Command::new("kill").args(["-9", &id.to_string()]).status();
+        assert!(status.is_ok_and(|status| status.success()), "kill {id}");
+    }
+    let killed = Instant::now();
+    let reload = Notice::Restart(RestartReasons::RELOAD);
+    let halves = RefCell::new(halves);
+    turn_until("the app is told to load it again", || {
+        if let Some((_, processor)) = halves.borrow_mut().as_mut() {
+            let _ = render(processor);
+        }
+        notices(&mut reports, &mut told);
+        told.contains(&reload)
+    });
+    println!("told after {:?}", killed.elapsed());
+    let closed = told.iter().position(|n| *n == Notice::EditorClosed);
+    let asked = told.iter().position(|n| *n == reload);
+    assert!(
+        closed.is_some() && closed < asked,
+        "the editor closes first: {told:?}"
+    );
+    assert_eq!(view.subviews().count(), 0);
+
+    // The system tells of the end itself some ten seconds after it: that says nothing more.
+    let until = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < until {
+        turn(default_mode(), Duration::from_millis(50));
+    }
+    notices(&mut reports, &mut told);
+    let times = |notice: &Notice| told.iter().filter(|n| *n == notice).count();
+    assert_eq!(
+        (times(&Notice::EditorClosed), times(&reload)),
+        (1, 1),
+        "{told:?}"
+    );
+    assert!(Instant::now() - killed < LONG);
+}
+
+fn a_unit_that_ends_while_it_plays_closes_its_editor_and_asks_for_a_reload() {
+    with_a_killed_unit(true);
+}
+
+fn a_unit_that_ends_while_it_is_idle_closes_its_editor_and_asks_for_a_reload() {
+    with_a_killed_unit(false);
+}
+
+pub(super) fn trials() -> Vec<Trial> {
+    macro_rules! trials {
+        ($($test:ident),* $(,)?) => {
+            vec![$(Trial::test(stringify!($test), || {
+                autoreleasepool(|_| $test());
+                Ok(())
+            })),*]
+        };
+    }
+    trials![
+        an_editor_opens_at_the_top_left_of_the_apps_view_and_closes,
+        the_server_in_the_app_makes_no_window_and_takes_no_view_out_of_one,
+        a_server_of_its_own_puts_no_editor_into_a_view,
+        the_editor_goes_with_its_plugin_its_controller_and_the_server,
+        a_window_the_app_closes_closes_the_editor,
+        a_view_moved_to_another_window_takes_the_editor_with_it,
+        a_view_is_taken_on_the_main_thread_alone,
+        the_app_may_let_its_view_go_before_the_open_is_served,
+        the_apps_view_is_let_go_of,
+        every_view_of_the_units_is_of_a_class_of_the_systems,
+        the_keyboard_goes_back_when_the_editor_closes,
+        a_unit_that_ends_while_it_plays_closes_its_editor_and_asks_for_a_reload,
+        a_unit_that_ends_while_it_is_idle_closes_its_editor_and_asks_for_a_reload,
+    ]
+}

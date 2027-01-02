@@ -1,3 +1,5 @@
+mod editors;
+
 use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::future::Future;
@@ -173,13 +175,11 @@ fn no_wait_blocks_while_the_server_is_there() {
     assert!(started.elapsed() < LONG / 2);
 }
 
-fn what_is_not_an_audio_unit_is_unsupported_and_there_is_no_editor() {
+fn what_is_not_an_audio_unit_is_unsupported() {
     let server = server();
     let mut loading = load_in_app(&server.connector(), "Synth.clap", &host(), Timeouts::new());
     let error = drive(&mut loading).expect_err("a CLAP plugin");
     assert_eq!(error.kind(), ErrorKind::Unsupported);
-    let mut loaded = load(&server.connector());
-    assert!(loaded.plugin.editor().is_none());
 }
 
 fn a_dropped_server_ends_its_connections_and_another_follows() {
@@ -322,8 +322,8 @@ fn a_killed_connection_is_ended_by_the_server_too() {
     });
 }
 
-/// No client of this crate's asks these of a server without editors and ARA, so one by hand does.
-fn editor_and_ara_requests_are_unsupported() {
+/// No client of this crate's asks ARA of a server without it, so one by hand does.
+fn ara_requests_are_unsupported() {
     let server = server();
     let (mut sender, mut receiver, end) = channel(MAX_MESSAGE).expect("a channel");
     server
@@ -348,13 +348,9 @@ fn editor_and_ara_requests_are_unsupported() {
         message.expect("received")
     };
     let _hello = next();
-    let asks = [
-        Ask::EditorSize,
-        Ask::CloseEditor,
-        Ask::Ara(ara::Ask::Factory {
-            factory: InstanceId(2),
-        }),
-    ];
+    let asks = [Ask::Ara(ara::Ask::Factory {
+        factory: InstanceId(2),
+    })];
     for (call, ask) in (1..).zip(&asks) {
         let request = Unnumbered::new(InstanceId(1), ask).expect("encodes");
         sender.send(&request.number(call)).expect("sends");
@@ -546,13 +542,13 @@ pub(crate) fn trials() -> Vec<Trial> {
     let mut trials = trials![
         a_unit_loads_renders_saves_and_closes,
         no_wait_blocks_while_the_server_is_there,
-        what_is_not_an_audio_unit_is_unsupported_and_there_is_no_editor,
+        what_is_not_an_audio_unit_is_unsupported,
         a_dropped_server_ends_its_connections_and_another_follows,
         a_killed_connection_ends_and_the_others_go_on,
         a_killed_connection_is_ended_by_the_server_too,
         a_dropped_server_stops_the_audio_thread_of_a_client_that_ends_nothing,
         a_unit_that_loads_in_this_process_is_refused,
-        editor_and_ara_requests_are_unsupported,
+        ara_requests_are_unsupported,
         a_load_answers_in_the_modal_and_tracking_modes,
         a_close_waits_while_the_loop_is_nested,
     ];
@@ -565,5 +561,6 @@ pub(crate) fn trials() -> Vec<Trial> {
             },
         ));
     }
+    trials.extend(editors::trials());
     trials
 }
