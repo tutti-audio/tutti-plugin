@@ -113,6 +113,9 @@ impl PartialEq for Report {
 
 /// How a plugin server ended.
 ///
+/// A connection to a server in the app's own process ends at once, without a process to wait for,
+/// and so has no [`status`](Exit::status).
+///
 /// # Examples
 ///
 /// ```

@@ -164,6 +164,10 @@ impl<T> NoAnswer for CloseError<T> {
     fn no_answer() -> CloseError<T> {
         CloseError::new(None, super::gone())
     }
+
+    fn would_block() -> CloseError<T> {
+        CloseError::new(None, super::would_block())
+    }
 }
 
 impl<T> fmt::Debug for CloseError<T> {

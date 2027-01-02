@@ -184,7 +184,7 @@ fn calling(made: Instant, asks: &[Ask<'static>]) -> State {
             notify: None,
             answer: Box::new(|_| {}),
             values_plugin: None,
-            limit_counts_from: made,
+            limit_counts_from: Some(made),
         };
         state.calls.insert(call, pending_call);
     }
