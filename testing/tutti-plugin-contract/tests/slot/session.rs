@@ -5,6 +5,8 @@
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Wake;
 
 use tutti_buffers::ChannelMap;
@@ -364,6 +366,169 @@ pub(crate) fn restarts_asked_soon_after_one_are_done_once<P: Instance>(
         Duration::from_millis(1500),
     );
     assert_eq!(after, 0, "{said:?}");
+}
+
+/// A restart kept for the spacing is started when asked for, once, and the slot moves until the plugin plays.
+pub(crate) fn a_kept_restart_is_started_when_asked<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    assert!(!slot.start_kept_restart(), "an empty slot");
+    install(&mut slot, load());
+    assert!(!slot.start_kept_restart(), "nothing is kept");
+    assert!(!slot.is_moving());
+    load_scripted(&mut slot, 0, spec::trigger::LATENCY_KNOB, 0.5);
+    let mut processor = slot.processor();
+    let latency =
+        |slot: &PluginSlot<P>| slot.activation().map(|active| active.latency().get().get());
+    let tone = slot
+        .params()
+        .param(id(spec::id::TONE))
+        .expect("a knob")
+        .load()
+        .get();
+    while slot.try_next_event().is_some() {}
+    for to in [1.0, tone] {
+        knob(&slot, spec::id::TONE, to);
+        let (_, _) = restarts(
+            &mut slot,
+            &mut processor,
+            &setup.layout,
+            Duration::from_millis(100),
+        );
+    }
+    // The first turn was done at once, the turn back is kept.
+    assert_eq!(latency(&slot), Some(spec::trigger::LATENCY_STEP as usize));
+    assert!(!slot.is_moving());
+
+    assert!(slot.start_kept_restart());
+    assert!(slot.is_moving());
+    assert!(!slot.start_kept_restart(), "asked twice");
+    let (started, said) = restarts(
+        &mut slot,
+        &mut processor,
+        &setup.layout,
+        Duration::from_millis(400),
+    );
+    assert_eq!(started, 1, "{said:?}");
+    assert!(!slot.is_moving());
+    assert_eq!(latency(&slot), Some(0));
+    // The kept one was that one: none comes when the second is over.
+    let (later, said) = restarts(
+        &mut slot,
+        &mut processor,
+        &setup.layout,
+        Duration::from_millis(1500),
+    );
+    assert_eq!(later, 0, "{said:?}");
+}
+
+/// What the plugin asks for as it is given a knob, which no poll has looked at yet, is started too.
+pub(crate) fn a_restart_not_yet_looked_at_is_started<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    install(&mut slot, load());
+    load_scripted(&mut slot, 0, spec::trigger::LATENCY_KNOB, 0.5);
+    let mut processor = slot.processor();
+    while slot.try_next_event().is_some() {}
+    knob(&slot, spec::id::TONE, 1.0);
+    let (first, said) = restarts(
+        &mut slot,
+        &mut processor,
+        &setup.layout,
+        Duration::from_millis(200),
+    );
+    assert_eq!(first, 1, "{said:?}");
+    knob(&slot, spec::id::TONE, 0.5);
+    assert!(slot.start_kept_restart());
+    assert!(slot.is_moving());
+}
+
+/// A restart whose second is over is done within the call, and what it says wakes whoever polls.
+pub(crate) fn a_restart_done_within_the_call_wakes<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    struct Woken(AtomicUsize);
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    install(&mut slot, load());
+    load_scripted(&mut slot, 0, spec::trigger::LATENCY_KNOB, 0.5);
+    let mut processor = slot.processor();
+    let tone = slot
+        .params()
+        .param(id(spec::id::TONE))
+        .expect("a knob")
+        .load()
+        .get();
+    while slot.try_next_event().is_some() {}
+    for to in [1.0, tone] {
+        knob(&slot, spec::id::TONE, to);
+        let (_, _) = restarts(
+            &mut slot,
+            &mut processor,
+            &setup.layout,
+            Duration::from_millis(100),
+        );
+    }
+    let woken = Arc::new(Woken(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&woken));
+    let mut cx = Context::from_waker(&waker);
+    while slot.poll_next_event(&mut cx).is_ready() {}
+    // Over the second, with nothing that looks at the slot.
+    std::thread::sleep(Duration::from_millis(1100));
+    let before = woken.0.load(Ordering::SeqCst);
+    let is_on_its_way = slot.start_kept_restart();
+    assert!(
+        woken.0.load(Ordering::SeqCst) > before,
+        "nothing woke the poll: {is_on_its_way}"
+    );
+    let (_, said) = restarts(
+        &mut slot,
+        &mut processor,
+        &setup.layout,
+        Duration::from_millis(300),
+    );
+    let started = |event: &&SlotEvent| matches!(event, SlotEvent::Started { .. });
+    assert_eq!(said.iter().filter(started).count(), 1, "{said:?}");
+}
+
+/// A plugin that asks with each activation has its next restart kept again after a kept one was started.
+pub(crate) fn a_restart_asked_by_a_started_one_is_kept<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    install(&mut slot, load());
+    load_scripted(&mut slot, 0, spec::trigger::AT_ACTIVATION, 0.5);
+    while slot.try_next_event().is_some() {}
+    let mut processor = slot.processor();
+    let configure = slot.configure(narrower(setup)).expect("asked");
+    slot.wait(configure).expect("configured");
+    // The one done at once, whose activation asks for the next, which is kept.
+    let (_, _) = restarts(
+        &mut slot,
+        &mut processor,
+        &setup.layout,
+        Duration::from_millis(200),
+    );
+    assert!(slot.start_kept_restart());
+    let (started, said) = restarts(
+        &mut slot,
+        &mut processor,
+        &setup.layout,
+        Duration::from_millis(400),
+    );
+    assert_eq!(started, 1, "the next is kept: {said:?}");
+    assert!(!slot.is_moving());
 }
 
 /// A move to another setup is no restart of the plugin's: one that it asks for right after is done at once.
