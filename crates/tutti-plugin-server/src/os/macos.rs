@@ -32,6 +32,8 @@ use crate::os::{Served, Woken, served};
 #[cfg(feature = "in-app")]
 pub(crate) mod app_loop;
 mod priority;
+#[cfg(feature = "in-app")]
+pub(crate) mod views;
 mod window;
 mod workgroup;
 

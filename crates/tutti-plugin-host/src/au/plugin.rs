@@ -37,6 +37,8 @@ pub(crate) struct AuPlugin<S: Activity = Inactive> {
 #[derive(Debug)]
 pub(crate) struct About {
     pub(crate) editor: AuEditorSlot,
+    /// Whether the unit had a view when it was last asked.
+    pub(crate) has_editor: bool,
     pub(crate) name: String,
     pub(crate) vendor: Option<String>,
     pub(crate) version: Option<String>,
@@ -47,6 +49,8 @@ pub(crate) struct About {
     pub(crate) is_state_checked: bool,
     /// What the host gave the unit's parameters, to know an edit that only repeats it.
     pub(crate) given: GivenValues,
+    /// A take has told that the unit's process ended. The system says so once more later.
+    pub(crate) has_told_of_end: bool,
     /// The host loaded a state or a preset that no take has told of.
     has_loaded: bool,
     /// The edits the unit made during a load of the host's, for the next take.
@@ -55,18 +59,28 @@ pub(crate) struct About {
     pub(crate) waker: CompletionWaker,
 }
 
-/// The waker of the reply that waits for a completion of the system's, which the unit's notify
+/// The waker of the reply that waits for a completion of the system's, which the unit's completion
 /// function wakes. One waits at a time: a load, then an editor.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct CompletionWaker(Arc<Mutex<Option<Waker>>>);
+pub(crate) struct CompletionWaker(Arc<Waiting>);
+
+#[derive(Debug, Default)]
+struct Waiting {
+    waker: Mutex<Option<Waker>>,
+}
 
 impl CompletionWaker {
     pub(crate) fn register(&self, waker: &Waker) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker.clone());
+        *self.0.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker.clone());
     }
 
     pub(crate) fn wake(&self) {
-        let waker = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let waker = self
+            .0
+            .waker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -107,6 +121,7 @@ impl AuPlugin {
         AuPlugin {
             about: Box::new(About {
                 editor: AuEditorSlot::default(),
+                has_editor: unit.provides_user_interface(),
                 name,
                 vendor,
                 version,
@@ -114,6 +129,7 @@ impl AuPlugin {
                 is_elsewhere,
                 is_state_checked: is_elsewhere || is_version_3,
                 given: GivenValues::default(),
+                has_told_of_end: false,
                 has_loaded: false,
                 load_edits: Vec::new(),
                 waker,

@@ -22,8 +22,10 @@ use tutti_plugin_wire::{Ask, Parent};
 ///
 /// - [`open_window`](Self::open_window) opens it in a new window. This works on every platform, and
 ///   your app does not need a window or an event loop.
-/// - [`open_in`](Self::open_in) puts it inside a window of your app. This works on Windows and X11.
-///   [`can_open_in`](Self::can_open_in) says whether it works with a window of yours.
+/// - [`open_in`](Self::open_in) puts it inside a window of your app. This works on Windows and X11,
+///   and on macOS for an Audio Unit of the server inside your app (`tutti-plugin-server`'s
+///   `InAppServer`). [`can_open_in`](Self::can_open_in) says whether it works with a window of
+///   yours.
 ///
 /// The editor stays open when you activate or deactivate the plugin. It closes when the plugin is
 /// closed or dropped, or when the server ends.
@@ -104,12 +106,36 @@ use tutti_plugin_wire::{Ask, Parent};
 /// aware. The editor is at the top left of your window. Give each editor a window of its own.
 ///
 /// Keep your window until [`close`](Self::close) has been answered. Some plugins do not cope with a
-/// window that disappears.
+/// window that disappears. On macOS the server keeps your view, and you may let it go.
 ///
 /// **On Windows, never wait for a [`Reply`] on the thread that runs your window.** The plugin's
 /// window sends messages to that thread and waits for them, so both can wait for ever. Use
 /// [`Reply::try_wait`] there, or wait on another thread. For the same reason a plugin that hangs
 /// can freeze your window; [`Server::kill`](crate::Server::kill) frees it.
+///
+/// # Inside your view on macOS
+///
+/// This is for the server inside your app. A server you spawn is another process, and macOS puts
+/// no view of one process into a view of another, so there `open_in` is unsupported.
+///
+/// - **The view you give** is a plain `NSView` in a window: not a layer-hosting one, and not an
+///   `NSSplitView`. The editor is a subview of it, at its top left, and the rest of your view stays
+///   yours. Give each editor a view of its own.
+/// - **Call `open_in` on the main thread**, with your view's handle.
+/// - **Sizes are in points**, not pixels: with winit, a `LogicalSize` on macOS and a
+///   `PhysicalSize` elsewhere. `open_in` takes `scale` and does not use it, and
+///   [`set_scale`](Self::set_scale) succeeds and does nothing: macOS scales the editor with your
+///   window.
+/// - **The size may change at once.** An editor may not have its size when `open_in` answers: the
+///   answer is then 600 by 400. Show your window without waiting for a final size, and act on
+///   [`Notice::EditorResize`](crate::Notice::EditorResize) from the start.
+/// - **Keys** that the editor does not take go up to your view. When the editor closes while it has
+///   the keyboard, the keyboard goes back to where it was before.
+/// - **Closing your window** closes the editor, which [`Notice::EditorClosed`](crate::Notice::EditorClosed)
+///   says. Hiding the window or taking your view out of it does not: call [`close`](Self::close).
+/// - **The unit's process may end** while its editor is open. The editor then closes, and the
+///   plugin asks to be loaded again. While audio plays this is found at once; otherwise macOS says
+///   it about 10 seconds later, and until then the editor shows its last picture.
 pub struct Editor<'a> {
     connection: &'a Arc<Connection>,
     plugin: InstanceId,
@@ -120,13 +146,15 @@ impl<'a> Editor<'a> {
         Editor { connection, plugin }
     }
 
-    /// Returns whether [`open_in`](Self::open_in) can put an editor inside `parent`, on this
-    /// window system.
+    /// Returns whether [`open_in`](Self::open_in) can put this plugin's editor inside `parent`,
+    /// with the server it is in.
     ///
-    /// It is `true` for a window of Windows or of X11, and `false` on macOS and Wayland, and for a
-    /// window that gives no handle. Use it to decide what to show your user, for example before
-    /// you make a window for the editor. It reads the window's handle alone and asks nothing of a
-    /// server, so `open_in` can still fail.
+    /// With a server you spawn it is `true` for a window of Windows or of X11. With the server
+    /// inside your app it is `true` for an AppKit view. It is `false` for any other window, for a
+    /// window that gives no handle, and once the server has ended.
+    ///
+    /// Use it to decide what to show your user, for example before you make a window for the
+    /// editor. It asks nothing of the server, so `open_in` can still fail.
     ///
     /// # Examples
     ///
@@ -141,7 +169,7 @@ impl<'a> Editor<'a> {
     /// #     window: &impl HasWindowHandle,
     /// # ) -> Result<(), Box<dyn std::error::Error>> {
     /// let timeout = Duration::from_secs(10);
-    /// if Editor::can_open_in(window) {
+    /// if editor.can_open_in(window) {
     ///     editor.open_in(window, 1.0).wait_timeout(timeout)?;
     /// } else {
     ///     editor.open_window("My synth").wait_timeout(timeout)?;
@@ -150,8 +178,12 @@ impl<'a> Editor<'a> {
     /// # }
     /// ```
     #[must_use]
-    pub fn can_open_in(parent: &impl HasWindowHandle) -> bool {
-        window_id(parent).is_ok()
+    pub fn can_open_in(&self, parent: &impl HasWindowHandle) -> bool {
+        !self.connection.is_over()
+            && match self.connection.in_app() {
+                Some(_) => is_appkit(parent),
+                None => window_id(parent).is_ok(),
+            }
     }
 
     /// Opens the editor in a new window with this title.
@@ -167,6 +199,11 @@ impl<'a> Editor<'a> {
     ///   display, as on a server without a screen. The plugin can still play audio.
     /// - [`ErrorKind::Refused`]: the plugin could not open its editor. A plugin can also fail with
     ///   another kind.
+    /// - [`ErrorKind::TimedOut`]: the plugin did not make its editor within 30 seconds, which an
+    ///   Audio Unit may never do. The plugin stays as it was, and you may ask again. To give an
+    ///   open up before that, [close](Self::close) the editor, and the open fails. Dropping the
+    ///   reply, or a wait on it that runs out, ends your waiting alone: the server goes on opening,
+    ///   and another open fails as that of an editor open already until you close.
     ///
     /// See [`Editor`]'s [examples](Editor#examples).
     pub fn open_window(&mut self, title: &str) -> Reply<()> {
@@ -182,27 +219,50 @@ impl<'a> Editor<'a> {
     ///
     /// `scale` is the scale of the display, where `2.0` means 200%.
     ///
-    /// `parent` is not kept, so make sure your window exists until [`close`](Self::close) has been
-    /// answered. On X11 it must be on the display the server was started on.
+    /// On Windows and X11 `parent` is not kept, so make sure your window exists until
+    /// [`close`](Self::close) has been answered. On X11 it must be on the display the server was
+    /// started on. On macOS the server keeps your view.
     ///
     /// # Errors
     ///
     /// The editor stays closed. The errors are those of [`open_window`](Self::open_window), and:
     ///
-    /// - [`ErrorKind::Unsupported`]: this platform cannot show one app's window inside another
-    ///   (macOS and Wayland). Use [`open_window`](Self::open_window) there;
-    ///   [`can_open_in`](Self::can_open_in) tells the two apart beforehand.
-    /// - [`ErrorKind::InvalidInput`]: `parent` is not a window of this platform, or `scale` is not
-    ///   a positive number.
+    /// - [`ErrorKind::Unsupported`]: this server cannot put an editor into such a window: Wayland,
+    ///   or macOS with a server you spawn (use [`open_window`](Self::open_window) there).
+    ///   [`can_open_in`](Self::can_open_in) tells this beforehand.
+    /// - [`ErrorKind::InvalidInput`]: `parent` is not a window of this platform, it is a view that
+    ///   is in no window, or `scale` is not a positive number.
+    /// - [`ErrorKind::WrongThread`]: `parent` is an AppKit view, and this is not the main thread.
     ///
     /// See [`Editor`]'s [examples](Editor#examples).
     pub fn open_in(&mut self, parent: &impl HasWindowHandle, scale: f64) -> Reply<EditorSize> {
-        let parent = match window_id(parent) {
+        let parent = match self.parent_id(parent) {
             Ok(parent) => parent,
             Err(error) => return ready(Err(error), Arc::clone(self.connection)),
         };
         self.connection
             .ask_for(self.plugin, Ask::OpenEditorIn { parent, scale })
+    }
+
+    /// How the server is to know `parent`. A server in the app's process keeps the view here,
+    /// while its handle is borrowed.
+    fn parent_id(&self, parent: &impl HasWindowHandle) -> Result<Parent, Error> {
+        let Some((connector, progress)) = self.connection.in_app() else {
+            return window_id(parent);
+        };
+        let window = parent
+            .window_handle()
+            .map_err(|_| no_parent("the window gave no handle"))?;
+        if !matches!(window.as_raw(), RawWindowHandle::AppKit(_)) {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "open: the server in your app puts an editor into an AppKit view alone",
+            ));
+        }
+        connector
+            .front()
+            .keep_view(window, progress)
+            .map(Parent::AppKit)
     }
 
     /// Asks for the size of the editor.
@@ -321,6 +381,10 @@ impl<'a> Editor<'a> {
     ///
     /// This does nothing if the editor is not open.
     ///
+    /// For an Audio Unit in a process other than the server's, this hides the editor: the plugin's
+    /// own lives as long as the plugin, and the next open shows it again, as large as it was. Hidden,
+    /// it goes on: you are still told what it changes.
+    ///
     /// A gesture the editor left open ends with it, whoever closes it: you get a
     /// [`Notice::Edit`](crate::Notice::Edit) with [`EditKind::End`](crate::EditKind::End) for it.
     /// One that was open before the editor opened is left. Formats do not say where a gesture comes
@@ -352,6 +416,13 @@ impl fmt::Debug for Editor<'_> {
             .field("plugin", &self.plugin)
             .finish_non_exhaustive()
     }
+}
+
+/// Whether `parent` gives an AppKit view.
+fn is_appkit(parent: &impl HasWindowHandle) -> bool {
+    parent
+        .window_handle()
+        .is_ok_and(|window| matches!(window.as_raw(), RawWindowHandle::AppKit(_)))
 }
 
 /// The id of `parent`, when it is of a window system with windows one process can put inside
@@ -388,7 +459,7 @@ fn parent_from_raw(handle: RawWindowHandle) -> Result<Parent, Error> {
     Err(Error::new(
         ErrorKind::Unsupported,
         format!(
-            "open: no editor can be put into a window of {system}; `open` shows it in a window of the server's"
+            "open: this server puts no editor into a window of {system}; `open_window` shows it in a window of the server's"
         ),
     ))
 }
@@ -474,7 +545,8 @@ mod tests {
     }
 
     #[test]
-    fn a_window_that_gives_no_handle_cannot_be_opened_in() {
-        assert!(!Editor::can_open_in(&Unavailable));
+    fn a_window_that_gives_no_handle_is_no_parent() {
+        assert!(window_id(&Unavailable).is_err());
+        assert!(!is_appkit(&Unavailable));
     }
 }

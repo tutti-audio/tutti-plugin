@@ -54,11 +54,14 @@ impl AuEditorSlot {
         drop(slot);
     }
 
-    /// The size of the open view.
+    /// The size of the open view, once it has one.
     pub(crate) fn size(&self) -> Option<EditorSize> {
-        self.with_view("size", |view| editor_size("size", view.size()))
-            .and_then(|size| size)
-            .ok()
+        self.with_view("size", |view| {
+            let size = view.size();
+            has_size(size).then(|| editor_size("size", size).ok())?
+        })
+        .ok()
+        .flatten()
     }
 }
 
@@ -99,8 +102,40 @@ fn closed_while_opening_error() -> Error {
     )
 }
 
-/// A size in points, brought up to whole ones.
+/// The size taken for a view that has none yet: a unit in a process of its own may give one only
+/// once its view is shown, which is then told as any change of its size is.
+const UNSIZED: EditorSize = EditorSize {
+    width: 600,
+    height: 400,
+};
+
+/// Whether the view has a size.
+fn has_size(size: ViewSize) -> bool {
+    size.width > 0.0 && size.height > 0.0
+}
+
+/// Whether a view of `size` is to be set to `asked`. One with no size yet is left as it is: the
+/// size it was said to have is [`UNSIZED`], and setting that would override the unit's own, which
+/// is yet to come.
+fn takes_size(size: ViewSize, can_resize: bool, asked: EditorSize) -> Result<bool, Error> {
+    if !has_size(size) {
+        return Ok(false);
+    }
+    // A fixed view that asked for a size is given it.
+    if !can_resize && editor_size("set_size", size)? != asked {
+        return Err(Error::new(
+            ErrorKind::Refused,
+            "set_size: the editor has a fixed size",
+        ));
+    }
+    Ok(true)
+}
+
+/// A size in points, brought up to whole ones; [`UNSIZED`] for a view with none.
 fn editor_size(call: &str, size: ViewSize) -> Result<EditorSize, Error> {
+    if !has_size(size) {
+        return Ok(UNSIZED);
+    }
     // The cast brings a number outside the range to its end, which is refused.
     plugin_size(call, size.width.ceil() as i64, size.height.ceil() as i64)
 }
@@ -124,8 +159,10 @@ fn attach_view(
     view.set_parent(&parent)
         .map_err(|e| error_map::au("open: the editor was not put in the window", e))?;
     let size = editor_size("open", view.size())?;
-    // The unit may only have stated the size it wants.
-    view.set_size(view_size(size));
+    // The unit may only have stated the size it wants. One that has stated none is left to.
+    if has_size(view.size()) {
+        view.set_size(view_size(size));
+    }
     let open = OpenView {
         view,
         _parent: parent,
@@ -135,7 +172,11 @@ fn attach_view(
 
 impl<S: State> EditorBinding for AuPlugin<S> {
     fn has_editor(&mut self) -> bool {
-        self.unit.provides_user_interface()
+        // A unit whose process ended says it has none.
+        if !self.about.has_told_of_end {
+            self.about.has_editor = self.unit.provides_user_interface();
+        }
+        self.about.has_editor
     }
 
     fn is_open(&mut self) -> bool {
@@ -193,14 +234,9 @@ impl<S: State> EditorBinding for AuPlugin<S> {
 
     fn set_size(&mut self, size: EditorSize) -> Result<(), Error> {
         self.about.editor.with_view("set_size", |view| {
-            // A fixed view that asked for a size is given it.
-            if !view.can_resize() && editor_size("set_size", view.size())? != size {
-                return Err(Error::new(
-                    ErrorKind::Refused,
-                    "set_size: the editor has a fixed size",
-                ));
+            if takes_size(view.size(), view.can_resize(), size)? {
+                view.set_size(view_size(size));
             }
-            view.set_size(view_size(size));
             Ok(())
         })?
     }
@@ -239,6 +275,49 @@ mod tests {
 
     fn is_closed(slot: &AuEditorSlot) -> bool {
         matches!(&*slot.0.borrow(), EditorState::Closed)
+    }
+
+    /// A window is never given a size of nothing.
+    #[test]
+    fn a_view_with_no_size_yet_is_taken_to_be_600_by_400() {
+        for (width, height) in [(0.0, 0.0), (300.0, 0.0), (0.0, 200.0)] {
+            let size = editor_size("size", ViewSize { width, height });
+            assert_eq!(
+                size.ok(),
+                Some(EditorSize::new(600, 400)),
+                "{width}x{height}"
+            );
+        }
+        let size = editor_size(
+            "size",
+            ViewSize {
+                width: 299.5,
+                height: 1.0,
+            },
+        );
+        assert_eq!(size.ok(), Some(EditorSize::new(300, 1)));
+    }
+
+    #[test]
+    fn a_view_with_no_size_yet_is_given_none() {
+        let nothing = ViewSize {
+            width: 0.0,
+            height: 0.0,
+        };
+        let some = ViewSize {
+            width: 300.0,
+            height: 200.0,
+        };
+        for can_resize in [false, true] {
+            let taken = takes_size(nothing, can_resize, UNSIZED);
+            assert_eq!(taken.ok(), Some(false));
+        }
+        assert_eq!(
+            takes_size(some, false, EditorSize::new(300, 200)).ok(),
+            Some(true)
+        );
+        assert!(takes_size(some, false, UNSIZED).is_err());
+        assert_eq!(takes_size(some, true, UNSIZED).ok(), Some(true));
     }
 
     #[test]

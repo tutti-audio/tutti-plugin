@@ -13,11 +13,11 @@ pub(crate) fn take_raised<S: State>(plugin: &mut AuPlugin<S>) -> PendingNotices 
     let mut reasons = RestartReasons::empty();
     reasons.set(RestartReasons::LATENCY, notices.contains(Notices::LATENCY));
     reasons.set(RestartReasons::PORTS, notices.contains(Notices::BUSES));
-    // The unit's own process ended.
-    reasons.set(
-        RestartReasons::RELOAD,
-        notices.contains(Notices::INVALIDATED),
-    );
+    // The unit's own process ended. A block that fails says so at once and the system some ten
+    // seconds after the end, so it is told the once.
+    let has_ended = notices.contains(Notices::INVALIDATED)
+        && !std::mem::replace(&mut plugin.about.has_told_of_end, true);
+    reasons.set(RestartReasons::RELOAD, has_ended);
     let has_new_values = notices.intersects(Notices::PARAMETER_VALUES | Notices::CURRENT_PRESET);
     let has_loaded = plugin.take_load();
     let info = notices.contains(Notices::PARAMETERS);

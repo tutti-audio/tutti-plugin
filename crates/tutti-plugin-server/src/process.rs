@@ -13,7 +13,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::audio::OnAudioPanic;
 use crate::os::{self, MainLoop};
-use crate::plugins::{Fronted, Loads, Outbox, Plugins};
+use crate::plugins::{Editors, Fronted, Loads, Outbox, Plugins};
 use crate::server::{self, Server};
 
 /// How long the main thread has to finish once the client is gone.
@@ -86,7 +86,7 @@ pub fn run() -> u8 {
     let fronted = Fronted {
         on_audio_panic,
         loads: Loads::Any,
-        windows: Some(os::Windows::of_server_program()),
+        editors: Editors::Windows(os::Windows::of_server_program()),
         has_ara: true,
         on_take: None,
     };

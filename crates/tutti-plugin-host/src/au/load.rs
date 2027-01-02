@@ -35,12 +35,21 @@ pub(crate) fn load(
     let completion = CompletionWaker::default();
     let completed = completion.clone();
     let notify = host.notify();
-    let binding = Binding::new(main).with_notify(move |_| {
-        completed.wake();
-        if let Some(notify) = &notify {
-            notify();
-        }
-    });
+    let notify_of_completion = notify.clone();
+    // Notices come from a thread that renders too, and wake the app alone. The completion waker
+    // takes a lock, so it is on the completions, which never come from one.
+    let binding = Binding::new(main)
+        .with_notify(move |_| {
+            if let Some(notify) = &notify {
+                notify();
+            }
+        })
+        .with_completion(move |_| {
+            completed.wake();
+            if let Some(notify) = &notify_of_completion {
+                notify();
+            }
+        });
     let is_separate_asked = process == AudioUnitProcess::Separate;
     let asked = match process {
         AudioUnitProcess::SystemDefault => Asked::SystemDefault,
