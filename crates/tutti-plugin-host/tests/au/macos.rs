@@ -11,6 +11,7 @@ use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_host::raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
+use tutti_plugin_host::tutti_au::Component;
 use tutti_plugin_host::tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin_host::tutti_units::{Normalized, SampleRate, Samples, Velocity};
 use tutti_plugin_host::{
@@ -18,8 +19,8 @@ use tutti_plugin_host::{
     TryWaitError,
 };
 use tutti_plugin_types::{
-    Capacity, EditKind, Error, Event, Host, Layout, Notice, ParamChange, ParamId, ParamInfo,
-    PresetLocation, Setup, State, StatePurpose,
+    Capacity, EditKind, Error, Event, Host, Layout, Notice, ParamChange, ParamFlags, ParamId,
+    ParamInfo, PresetLocation, Setup, State, StatePurpose,
 };
 
 trials!(
@@ -45,10 +46,11 @@ trials!(
     a_short_largest_block_activates_and_is_still_the_limit,
     a_state_of_another_unit_is_refused,
     a_restore_while_active_tells_of_the_new_values,
+    the_echo_of_a_push_from_before_a_restore_is_no_edit,
     a_preset_while_active_tells_of_its_values,
     a_value_set_after_a_preset_outlasts_the_units_edits_of_it,
     a_pushed_value_is_no_gesture,
-    a_preset_of_the_units_own_is_told_as_new_values,
+    a_unit_that_moves_itself_back_to_a_pushed_value_says_so,
 );
 
 thread_local! {
@@ -104,6 +106,19 @@ fn id(text: &str) -> PluginId {
 
 fn load(text: &str) -> Plugin {
     load_with(text, || {})
+}
+
+/// [`load`] of a unit that may not load.
+fn try_load(text: &str) -> Result<Plugin, String> {
+    let (wake, woken) = mpsc::channel();
+    let host = Host::new("host", "1").with_notify(move || {
+        let _ = wake.send(());
+    });
+    let mut reply = begin_load(id(text), &host);
+    turn_until("the host is not woken", || woken.try_recv().is_ok());
+    reply
+        .try_wait()
+        .map_err(|error| format!("does not load: {error:?}"))
 }
 
 /// The unit, with a notify function that runs `after` it has told of the unit.
@@ -591,6 +606,33 @@ fn values(controller: &mut Controller) -> Vec<(ParamId, Normalized)> {
         .collect()
 }
 
+/// The report of a pushed value that is still unread when a state is restored is told from the
+/// user's edits by what was given before the state, also where the state has that same value.
+fn the_echo_of_a_push_from_before_a_restore_is_no_edit() {
+    let mut plugin = load(DELAY);
+    let mix = param(&mut plugin, MIX).id();
+    let (mut controller, mut processor) = activate(plugin);
+    let push = |processor: &mut Processor<f32>, value| {
+        let at = Timed::new(Samples::new(10), change(mix, value));
+        processor.push_param(at).expect("room");
+        block(processor, Some(0.0));
+    };
+    push(&mut processor, 0.3);
+    told(&mut controller);
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    push(&mut processor, 0.7);
+    told(&mut controller);
+    // Reported, and read by no take before the restore.
+    push(&mut processor, 0.3);
+    turn_for(Duration::from_millis(500));
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("a restore");
+    let notices = told(&mut controller);
+    assert!(!notices.iter().any(is_edit), "{notices:?}");
+    controller.close(processor).expect("closed");
+}
+
 fn a_restore_while_active_tells_of_the_new_values() {
     // A unit in this process reports what a state loaded as edits; a separate one was seen to report none.
     {
@@ -660,31 +702,103 @@ fn a_restore_while_active_tells_of_the_new_values() {
     controller.close(processor).expect("closed");
 }
 
-/// A parameter of the reverb's that its factory preset `1` changes, with the value before, once the unit has been
-/// seen to report it.
-fn a_value_the_preset_changes() -> (ParamId, Normalized) {
-    let (mut controller, processor) = activate(load(REVERB));
-    let before = values(&mut controller);
+/// A factory preset of one of Apple's units, and a parameter a block can bring that it changes.
+struct PresetChange {
+    unit: String,
+    preset: String,
+    id: ParamId,
+    /// The parameter's value before the preset.
+    own: Normalized,
+}
+
+/// The first of Apple's installed effects whose factory preset changes a parameter a block can bring,
+/// and is reported by it. Apple documents of no unit which that is, so they are looked through.
+fn a_preset_that_changes_a_value() -> PresetChange {
+    let mut looked_at = Vec::new();
+    for component in Component::all() {
+        let code = component.id();
+        let (kind, maker) = (code.kind.to_string(), code.manufacturer.to_string());
+        if maker != "appl" || kind != "aufx" {
+            continue;
+        }
+        let unit = format!("au:{kind}/{}/{maker}", code.subtype);
+        match preset_change_of(&unit) {
+            Ok(found) => {
+                println!(
+                    "{:?}: {unit}, preset {}, changes {:?}",
+                    PROCESS.get(),
+                    found.preset,
+                    found.id
+                );
+                return found;
+            }
+            Err(why) => looked_at.push(format!("{unit}: {why}")),
+        }
+    }
+    panic!("no preset for the trial: {looked_at:#?}");
+}
+
+/// [`a_preset_that_changes_a_value`] of `unit`, or why it has none.
+fn preset_change_of(unit: &str) -> Result<PresetChange, String> {
+    let mut plugin = try_load(unit)?;
+    let automatable: Vec<ParamId> = params(plugin.params())
+        .iter()
+        .filter(|info| info.flags().contains(ParamFlags::AUTOMATABLE))
+        .map(ParamInfo::id)
+        .collect();
+    let read = |plugin: &mut Plugin| -> Vec<Option<Normalized>> {
+        automatable
+            .iter()
+            .map(|&id| plugin.value(id).ok())
+            .collect()
+    };
+    let before = read(&mut plugin);
+    let presets = plugin.as_au_mut().expect("an Audio Unit").factory_presets();
+    let found = presets.iter().find_map(|preset| {
+        let preset = preset.number.to_string();
+        plugin
+            .load_preset(PresetLocation::Plugin, Some(&preset))
+            .ok()?;
+        let (id, own) = automatable
+            .iter()
+            .zip(before.iter().zip(read(&mut plugin)))
+            .find_map(|(&id, (&then, now))| {
+                let (then, now) = (then?, now?);
+                ((then.get() - now.get()).abs() > 0.05).then_some((id, then))
+            })?;
+        Some((preset, id, own))
+    });
+    let Some((preset, id, own)) = found else {
+        return Err(format!(
+            "none of {} presets changes one of {} automatable parameters",
+            presets.len(),
+            automatable.len()
+        ));
+    };
+    plugin.close().expect("closed");
+    let (plugin, setup) = setup(try_load(unit)?);
+    let (mut controller, processor) = plugin
+        .activate::<f32>(setup)
+        .map_err(|failed| format!("does not activate: {failed:?}"))?;
     controller
-        .load_preset(PresetLocation::Plugin, Some("1"))
-        .expect("a factory preset");
-    let (id, own) = before
-        .into_iter()
-        .zip(values(&mut controller))
-        .find_map(|((id, then), (_, now))| {
-            ((then.get() - now.get()).abs() > 0.05).then_some((id, then))
-        })
-        .expect("the preset changes a value");
-    assert!(
-        unit_edited(&mut controller, id),
-        "no report of {id:?}, so a trial of it shows nothing"
-    );
+        .load_preset(PresetLocation::Plugin, Some(&preset))
+        .map_err(|error| format!("preset {preset} while active: {error}"))?;
+    let is_reported = unit_edited(&mut controller, id);
     controller.close(processor).expect("closed");
-    (id, own)
+    if !is_reported {
+        return Err(format!(
+            "preset {preset} changes {id:?}, and no report of it"
+        ));
+    }
+    Ok(PresetChange {
+        unit: unit.to_owned(),
+        preset,
+        id,
+        own,
+    })
 }
 
 fn a_preset_while_active_tells_of_its_values() {
-    a_value_the_preset_changes();
     let (mut controller, mut processor) = activate(load(REVERB));
     block(&mut processor, Some(0.0));
     told(&mut controller);
@@ -703,12 +817,17 @@ fn a_preset_while_active_tells_of_its_values() {
 /// A unit tells of a preset's values again later, as edits. A value given to the processor since is the newer, and
 /// still waits for its block when they come.
 fn a_value_set_after_a_preset_outlasts_the_units_edits_of_it() {
-    let (id, own) = a_value_the_preset_changes();
-    let (mut controller, mut processor) = activate(load(REVERB));
+    let PresetChange {
+        unit,
+        preset,
+        id,
+        own,
+    } = a_preset_that_changes_a_value();
+    let (mut controller, mut processor) = activate(load(&unit));
     block(&mut processor, Some(0.0));
     told(&mut controller);
     controller
-        .load_preset(PresetLocation::Plugin, Some("1"))
+        .load_preset(PresetLocation::Plugin, Some(&preset))
         .expect("a factory preset");
     processor
         .set_value(ParamChange { id, value: own })
@@ -768,9 +887,8 @@ fn move_itself(controller: &mut Controller, number: isize) {
     unit.set_current_preset(&preset).expect("it loads");
 }
 
-/// A preset the unit takes by itself is told as new values to read, and what it reports of them is no edit, also
-/// of a value the host pushed or set a while ago.
-fn a_preset_of_the_units_own_is_told_as_new_values() {
+/// A change of the unit's own to a value the host pushed a while ago is still its news.
+fn a_unit_that_moves_itself_back_to_a_pushed_value_says_so() {
     let (mut controller, mut processor) = activate(load(REVERB));
     let load = |controller: &mut Controller, key| {
         controller
@@ -796,8 +914,10 @@ fn a_preset_of_the_units_own_is_told_as_new_values() {
 
     move_itself(&mut controller, 1);
     let notices = told(&mut controller);
-    assert!(has_new_values(&notices), "{notices:?}");
-    assert!(!notices.iter().any(is_edit), "{notices:?}");
-    turn_until_reads(&mut controller, id, pushed.get());
+    let is_told = notices.iter().any(|notice| {
+        matches!(notice, Notice::Edit { id: edited, kind: EditKind::Value(value) }
+            if *edited == id && (value.get() - pushed.get()).abs() < 1e-3)
+    });
+    assert!(is_told, "{pushed:?} of {id:?}: {notices:?}");
     controller.close(processor).expect("closed");
 }

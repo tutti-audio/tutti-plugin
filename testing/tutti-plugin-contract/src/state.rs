@@ -1417,7 +1417,18 @@ fn restore_over_the_loads_edit(context: &CaseContext<'_>, script: u8) {
     assert!(refused.is_empty(), "{refused:?}");
     assert_eq!(read(&mut plugin, id::GAIN), 0.875);
     assert_eq!(saved_pending(&mut plugin), [(id::GAIN, 0.875)]);
-    let _ = plugin.take_notices();
+    // No value the load said of `Gain` is the app's to apply over the pending one.
+    let notices = plugin.take_notices();
+    let is_value = |notice: &Notice| {
+        matches!(
+            notice,
+            Notice::Edit {
+                kind: tutti_plugin_types::EditKind::Value(_),
+                ..
+            }
+        )
+    };
+    assert!(!notices.iter().any(is_value), "{notices:?}");
     assert_eq!(read(&mut plugin, id::GAIN), 0.875);
     plays(context, plugin, 0.875);
 }

@@ -25,9 +25,8 @@ pub(crate) fn take_raised<S: State>(plugin: &mut AuPlugin<S>) -> PendingNotices 
     if info {
         plugin.about.given.forget_all();
     }
-    // Before the edits are read: what the unit tells of its new values is no turn of its user's.
-    if has_new_values || has_loaded {
-        plugin.record_loaded();
+    if has_new_values {
+        plugin.note_new_values();
     }
     PendingNotices {
         reasons,

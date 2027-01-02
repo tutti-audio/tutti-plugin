@@ -232,18 +232,19 @@ impl Plugin {
     /// Runs `load`, which replaces the plugin's values: those set or edited before it are
     /// dropped, unless it fails, and their notices are kept for the next take. What the plugin
     /// edits or reports during the load is taken in as part of it, before this returns, so that
-    /// what is set after this is newer.
+    /// what is set after this is newer. Returns how many edit notices there were before the load.
     pub(crate) fn replace_values(
         &mut self,
         load: impl FnOnce(&mut Loaded) -> Result<(), Error>,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
         self.take_in(false);
+        let told = self.edits.notices.len();
         load(&mut self.loaded)?;
         self.carried.pending.clear();
         self.edits.values.clear();
         self.edits.taken.clear();
         self.take_in(false);
-        Ok(())
+        Ok(told)
     }
 
     /// Takes in what the plugin has reported since the last time: its user's edits, and the
