@@ -114,6 +114,19 @@ impl Release {
     fn now(&self) {
         std::fs::write(&self.0, b"").expect("the file");
     }
+
+    /// Whether the plugin of [`waiting`] has been destroyed.
+    fn is_destroyed(&self) -> bool {
+        self.0.with_extension("destroyed").exists()
+    }
+
+    fn wait_until_destroyed(&self) {
+        let start = Instant::now();
+        while !self.is_destroyed() {
+            assert!(start.elapsed() < LIMIT, "the plugin is kept");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 fn notes(out: &Output) -> Vec<usize> {
@@ -301,6 +314,34 @@ fn a_dropped_controller_leaves_the_processor_gone_and_a_dropped_processor_does_n
     drop(processor);
     // The plugin stays active and answers.
     get(controller.save(StatePurpose::Project));
+}
+
+#[test]
+fn a_dropped_controller_ends_the_plugin_while_its_processor_is_kept() {
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, processor, release) = waiting(&server, &plugin_files, "idle");
+    release.now();
+    drop(controller);
+    release.wait_until_destroyed();
+    drop(processor);
+}
+
+#[test]
+fn a_block_that_runs_when_its_controller_is_dropped_is_answered() {
+    let (plugin_files, server) = (PluginFiles::new(), server());
+    let (controller, mut processor, release) = waiting(&server, &plugin_files, "abandon");
+    audio_thread(|| send(&mut processor)).expect("sent");
+    drop(controller);
+    // The server answers in order, so it has taken the drop once this is loaded.
+    drop(load(&server, &plugin_files.shared(Format::Clap)));
+    assert!(!release.is_destroyed(), "the block still runs");
+
+    release.now();
+    let mut out = Output::new(&Default::default());
+    let mut audio = [0.0; FRAMES];
+    audio_thread(|| receive(&mut processor, far(), &mut audio, &mut out)).expect("the block");
+    assert_eq!(audio, [1.0; FRAMES]);
+    release.wait_until_destroyed();
 }
 
 #[test]
@@ -536,9 +577,18 @@ fn a_deactivation_gives_back_the_values_of_a_restore_not_yet_answered() {
         state.pending = vec![(ParamId::new(GAIN), normalized(0.25))];
         let restored = controller.restore(&state, StatePurpose::Project);
         let deactivated = get(controller.deactivate(processor));
-        assert_eq!(deactivated.pending, state.pending, "{format}");
         drop(restored);
-        get(deactivated.plugin.close());
+        let mut plugin = deactivated.plugin;
+        // VST 3 has them from the flush that a deactivation makes first.
+        if format == Format::Vst3 {
+            assert_eq!(deactivated.pending, [], "{format}");
+            let saved = get(plugin.save(StatePurpose::Project));
+            let saved = transcript::parse(&saved.component).expect("a transcript");
+            assert_eq!(saved.values[GAIN as usize], 0.25);
+        } else {
+            assert_eq!(deactivated.pending, state.pending, "{format}");
+        }
+        get(plugin.close());
     }
 }
 

@@ -151,9 +151,13 @@ impl Plugins {
                 "open: the editor is open already",
             ));
         }
+        let Some(windows) = self.fronted.windows.as_mut() else {
+            let what = "open: this server makes no window";
+            return Err(Error::new(ErrorKind::Unsupported, what));
+        };
         let window = match place {
-            EditorPlacement::OwnWindow(title) => self.windows.create(title),
-            EditorPlacement::InParent(parent, _) => self.windows.create_inside(parent),
+            EditorPlacement::OwnWindow(title) => windows.create(title),
+            EditorPlacement::InParent(parent, _) => windows.create_inside(parent),
         };
         let window = window.map(Rc::new).map_err(|e| {
             let kind = match e.kind() {
@@ -403,12 +407,16 @@ impl Plugins {
     /// Takes what happened to the windows since the last look; true when there may be more.
     pub(crate) fn windows(&mut self) -> bool {
         for _ in 0..MAX_WINDOW_EVENTS {
-            let Some((window, event)) = self.windows.poll() else {
+            let Some((window, event)) = self.fronted.windows.as_mut().and_then(os::Windows::poll)
+            else {
                 return false;
             };
             let key = matches!(event, Event::Key(_));
-            if !self.event(window, event) && key {
-                self.windows.unhandled(window);
+            if !self.event(window, event)
+                && key
+                && let Some(windows) = self.fronted.windows.as_mut()
+            {
+                windows.unhandled(window);
             }
         }
         true

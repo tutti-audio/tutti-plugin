@@ -1737,6 +1737,7 @@ dependencies = [
  "bytemuck",
  "core-foundation-sys",
  "libc",
+ "libtest-mimic",
  "mach2",
  "objc2",
  "objc2-app-kit",

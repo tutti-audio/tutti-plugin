@@ -242,8 +242,8 @@ impl Server {
     ///   process.
     /// - The connection ends at once, waiting for nothing, and its [`Exit`] has no status.
     /// - Dropping the last handle waits for neither the server nor the notify function.
-    /// - The server in the app is to load Audio Units alone, at first with no editors and no ARA,
-    ///   whose calls are to fail with [`ErrorKind::Unsupported`].
+    /// - The server in the app loads Audio Units alone, and for now has no editors and no ARA:
+    ///   those calls fail with [`ErrorKind::Unsupported`].
     ///
     /// On that thread, no wait of a [`Reply`] blocks: await it, or look with
     /// [`try_wait`](Reply::try_wait).

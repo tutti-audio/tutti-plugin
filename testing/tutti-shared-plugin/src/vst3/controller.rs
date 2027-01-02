@@ -363,7 +363,9 @@ impl IEditControllerTrait for Controller {
                     gate::at("set");
                 }
                 let latency = self.core.latency();
+                let before = self.core.normalized(id);
                 self.core.set_normalized(id, value);
+                self.core.given(id, before);
                 let told = self.core.trigger();
                 if self.core.latency() != latency {
                     self.tell(trigger::LATENCY);
@@ -632,6 +634,13 @@ impl IInfoListenerTrait for Controller {
             trigger::VALUES_AT_TRACK | trigger::EDIT_THEN_VALUES
         ) {
             self.core.set_normalized(spec::GAIN, 0.25);
+            // SAFETY: the handler is null or the live one the host set, and this is its main thread.
+            unsafe { notices::tell(self.handler.load(Ordering::Acquire), trigger::VALUES) };
+        }
+        if self.core.trigger() == trigger::OWN_GAIN {
+            self.core.set_normalized(spec::GAIN, trigger::OWN_GAIN_AT);
+        }
+        if matches!(self.core.trigger(), trigger::STALE_GAIN | trigger::OWN_GAIN) {
             // SAFETY: the handler is null or the live one the host set, and this is its main thread.
             unsafe { notices::tell(self.handler.load(Ordering::Acquire), trigger::VALUES) };
         }

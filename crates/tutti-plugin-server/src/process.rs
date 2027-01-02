@@ -13,7 +13,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 
 use crate::audio::OnAudioPanic;
 use crate::os::{self, MainLoop};
-use crate::plugins::Plugins;
+use crate::plugins::{Fronted, Loads, Outbox, Plugins};
 use crate::server::{self, Server};
 
 /// How long the main thread has to finish once the client is gone.
@@ -83,7 +83,14 @@ pub fn run() -> u8 {
     // An audio thread's own panic would leave the main thread waiting for its processor for ever, and the
     // app for its answers, so it ends the process.
     let on_audio_panic: OnAudioPanic = Arc::new(|| os::exit_now(1));
-    let mut plugins = Plugins::new(main, sender, waker.clone(), on_audio_panic);
+    let fronted = Fronted {
+        on_audio_panic,
+        loads: Loads::Any,
+        windows: Some(os::Windows::of_server_program()),
+        has_ara: true,
+        on_take: None,
+    };
+    let mut plugins = Plugins::new(main, Outbox::Channel(sender), waker.clone(), fronted);
     let audio = plugins.ara_audio_ends();
     let reader = thread::Builder::new()
         .name("tp-server-read".to_owned())

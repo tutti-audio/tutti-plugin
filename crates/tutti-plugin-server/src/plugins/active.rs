@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+#[cfg(feature = "in-app")]
+use std::time::Duration;
 
 use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_host::tutti_plugin_db::Format;
@@ -32,6 +34,8 @@ impl ActivationEnd {
 }
 
 pub(super) struct Active {
+    /// Ends the audio thread's waits from this side.
+    disconnect: tutti_ipc_exchange::DisconnectHandle,
     /// `None` once the app dropped it.
     pub(super) controller: Option<Controller>,
     /// The audio thread, until it is joined.
@@ -142,6 +146,7 @@ pub(super) fn activate<F: SampleWidth>(
         .into_iter()
         .map(|id| (id, controller.turn_of_given(id)))
         .collect();
+    let disconnect = responder.disconnect_handle();
     let name = format!("tp-audio-{}", id.0);
     let params: Vec<_> = controller
         .check_writable()
@@ -177,6 +182,7 @@ pub(super) fn activate<F: SampleWidth>(
         edits,
     };
     let active = Active {
+        disconnect,
         controller: Some(controller),
         thread: Some(thread),
         processor: None,
@@ -247,6 +253,42 @@ impl Active {
         {
             // A thread that panicked never says it has stopped, so a join here gives the processor.
             self.processor = thread.join().ok();
+        }
+    }
+
+    /// Has the audio thread stop, without the client's having dropped its processor. A block in
+    /// progress is answered first. A block that arrives as this is called may fail instead, as one
+    /// sent after the server has ended does.
+    pub(super) fn stop(&self, signal: &AudioSignals) {
+        if signal.stop.ask() {
+            self.disconnect.disconnect();
+        }
+    }
+
+    /// Whether the audio thread may never give the processor back: it is gone without saying it
+    /// has stopped, or it has been in one block for `hung_after`.
+    #[cfg(feature = "in-app")]
+    pub(super) fn is_leaked(&self, signal: &AudioSignals, hung_after: Duration) -> bool {
+        !signal.is_stopped()
+            && self.thread.as_ref().is_some_and(|thread| {
+                thread.is_finished()
+                    || signal
+                        .time_in_current_block()
+                        .is_some_and(|time| time >= hung_after)
+            })
+    }
+
+    /// Closes the plugin of an activation whose audio thread has stopped, for nobody to hear of.
+    #[cfg(feature = "in-app")]
+    pub(super) fn close(mut self) {
+        let (Some(controller), Some(processor)) = (self.controller.take(), self.processor.take())
+        else {
+            return;
+        };
+        // A failure is nobody's to hear: the connection is gone.
+        match processor {
+            AnyProcessor::Single(processor) => drop(controller.close(processor)),
+            AnyProcessor::Double(processor) => drop(controller.close(processor)),
         }
     }
 

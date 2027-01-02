@@ -8,13 +8,16 @@ mod ara;
 #[path = "plugins/no_ara.rs"]
 mod ara;
 mod editor;
+#[cfg(feature = "in-app")]
+mod end;
+mod front;
 mod run_loop;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::sync::Arc;
 
-use tutti_ipc_channel::{OwnedHandle, Sender as Channel};
+use tutti_ipc_channel::OwnedHandle;
 use tutti_plugin_host::tutti_plugin_db::{Format, PluginId};
 use tutti_plugin_host::{Controller, Plugin};
 use tutti_plugin_types::{EditKind, Error, ErrorKind, InstanceId, Notice, ParamId, Reply, Setup};
@@ -24,10 +27,11 @@ use tutti_plugin_wire::{Answer, Ask, Hello, Message, PROTOCOL, Refused, Request,
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Normalized;
 
-use crate::audio::{AudioSignals, OnAudioPanic};
-use crate::os::{self, CurrentWorkgroup, Waker};
+use crate::audio::AudioSignals;
+use crate::os::{CurrentWorkgroup, Waker};
 use crate::plugins::active::{ActivationEnd, Active};
 use crate::plugins::editor::EditorPlacement;
+pub(crate) use crate::plugins::front::{Fronted, Loads, Outbox};
 
 /// One loaded plugin.
 struct Instance {
@@ -63,18 +67,17 @@ enum State {
 
 pub(crate) struct Plugins {
     main: MainThreadMarker,
-    channel: Channel,
+    /// Where answers and notices go.
+    outbox: Outbox,
     /// Wakes the main loop, for the plugins' signals.
     waker: Waker,
-    /// The connection's, for the plugins' audio threads.
-    on_audio_panic: OnAudioPanic,
+    /// What the front says of this connection.
+    fronted: Fronted,
     /// By the client's ids.
     plugins: HashMap<InstanceId, Instance>,
     pending_loads: Vec<PendingLoad>,
     /// The editors that are being opened.
     pending_opens: Vec<editor::PendingOpen>,
-    /// What the editors' windows are made by.
-    windows: os::Windows,
     /// The editors their user or their plugin has closed, until [`finish`](Plugins::finish) ends
     /// them.
     editors_to_close: Vec<InstanceId>,
@@ -87,19 +90,18 @@ pub(crate) struct Plugins {
 impl Plugins {
     pub(crate) fn new(
         main: MainThreadMarker,
-        channel: Channel,
+        outbox: Outbox,
         waker: Waker,
-        on_audio_panic: OnAudioPanic,
+        fronted: Fronted,
     ) -> Plugins {
         Plugins {
             main,
-            channel,
+            outbox,
             waker,
-            on_audio_panic,
+            fronted,
             plugins: HashMap::new(),
             pending_loads: Vec::new(),
             pending_opens: Vec::new(),
-            windows: os::Windows::new(),
             editors_to_close: Vec::new(),
             workgroup: CurrentWorkgroup::new(),
             ara: Default::default(),
@@ -117,7 +119,7 @@ impl Plugins {
             protocol: PROTOCOL,
             version: VERSION.to_owned(),
         };
-        wire::encode("hello", &hello).is_ok_and(|bytes| self.channel.send(&bytes).is_ok())
+        wire::encode("hello", &hello).is_ok_and(|bytes| self.outbox.send(bytes))
     }
 
     /// Takes one request; false for one that cannot be read. A client that is gone is found by the
@@ -126,7 +128,15 @@ impl Plugins {
         let Ok(Request { call, plugin, ask }) = wire::decode(message) else {
             return false;
         };
+        // Before anything of the call runs: its limit counts from here.
+        if let Some(on_take) = &self.fronted.on_take {
+            on_take(call);
+        }
         let name = ask.name();
+        if let Some(refused) = self.fronted.refusal(&ask) {
+            self.send_answer(name, call, plugin, Err(refused));
+            return true;
+        }
         let ask = match ask {
             Ask::Ara(ask) => return self.ara_request(plugin, call, ask, handles),
             ask => ask,
@@ -281,13 +291,13 @@ impl Plugins {
             )
         });
         if let Ok(bytes) = bytes {
-            let _ = self.channel.send(&bytes);
+            let _ = self.outbox.send(bytes);
         }
     }
 
     fn send_message(&mut self, message: &Message) {
         if let Ok(bytes) = wire::encode("notices", message) {
-            let _ = self.channel.send(&bytes);
+            let _ = self.outbox.send(bytes);
         }
     }
 
@@ -442,7 +452,8 @@ impl Plugins {
         active.join_if_stopped(signal);
         if active.is_abandoned {
             // The host's drop of a controller waits for a block in flight, which the main thread must not.
-            if !signal.is_in_block() {
+            // Not merely between blocks, as the thread may start one: its end wakes this thread.
+            if signal.is_stopped() {
                 drop(active.controller.take());
             }
             if active.controller.is_none() && active.processor.is_some() {
@@ -515,9 +526,19 @@ impl Plugins {
             Ask::SetWorkgroup(workgroup) => self.set_workgroup(workgroup.as_deref()),
             Ask::Abandon => {
                 self.active(name, id)?.is_abandoned = true;
-                // Now: the plugin stays until its processor is back, and the app can no longer
-                // ask to close its editor.
+                // Now: the plugin stays until its audio thread has stopped, and the app can no
+                // longer ask to close its editor.
                 self.close_editor(id);
+                // The app may keep its processor. The thread's end wakes this one, which then
+                // drops the controller.
+                if let Some(Instance {
+                    signal,
+                    state: State::Active(active),
+                    ..
+                }) = self.plugins.get(&id)
+                {
+                    active.stop(signal);
+                }
                 Ok(Answer::Done)
             }
             Ask::SetValues { mark, values } => self.set_values(name, id, mark, &values),
@@ -560,11 +581,15 @@ impl Plugins {
         source: PluginSource,
         (host_name, host_version): (String, String),
     ) {
-        let on_audio_panic = Arc::clone(&self.on_audio_panic);
+        let on_audio_panic = Arc::clone(&self.fronted.on_audio_panic);
         let signal = Arc::new(AudioSignals::new(self.waker.clone(), on_audio_panic));
         let raise = Arc::clone(&signal);
         let host = Host::new(host_name, host_version).with_notify(move || raise.wake_main());
-        let reply = Plugin::load(source, &host, self.main);
+        let reply = match self.fronted.loads {
+            Loads::Any => Plugin::load(source, &host, self.main),
+            #[cfg(feature = "in-app")]
+            Loads::SeparateAudioUnits => front::load_separate(source, &host, self.main),
+        };
         self.pending_loads.push(PendingLoad {
             id,
             call,
@@ -603,7 +628,8 @@ impl Plugins {
     ) -> Answer {
         // A CLAP plugin and an Audio Unit are asked, which is cheap. A VST 3 plugin answers only by making its view,
         // which for many is their whole interface: it is taken to have one, and an open finds out.
-        let editor = loaded.format() == Format::Vst3 || loaded.editor().is_some();
+        let editor = self.fronted.windows.is_some()
+            && (loaded.format() == Format::Vst3 || loaded.editor().is_some());
         let (plugin_id, name) = (loaded.plugin_id(), loaded.name().to_owned());
         let vendor = loaded.vendor().map(str::to_owned);
         let version = loaded.version().map(str::to_owned);
@@ -723,7 +749,7 @@ impl Plugins {
                 handles,
                 (&given, room),
                 &signal,
-                self.workgroup,
+                self.workgroup.clone(),
             )
         } else {
             active::activate::<f32>(
@@ -733,7 +759,7 @@ impl Plugins {
                 handles,
                 (&given, room),
                 &signal,
-                self.workgroup,
+                self.workgroup.clone(),
             )
         };
         // What an activation gave is from here on a value set like any other, which a later one

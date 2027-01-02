@@ -24,6 +24,10 @@ impl Server {
     ///
     /// If your app has several servers, call it on each, with the same `Workgroup`.
     ///
+    /// Keep the `Workgroup` of each device you have played on, and pass that one again when you
+    /// return to the device: every [`Workgroup::of_device`] makes a new one, and a server keeps
+    /// each it was given for as long as it runs.
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::Io`]: the system did not let your app give the workgroup to another process,
@@ -34,15 +38,25 @@ impl Server {
     /// # Examples
     ///
     /// ```no_run
+    /// use std::collections::HashMap;
+    /// use std::collections::hash_map::Entry;
     /// use std::time::Duration;
     ///
     /// use tutti_plugin_client::{Server, Workgroup};
     ///
-    /// /// `device` is the Core Audio id of the device your app plays on.
-    /// fn play_with(server: &Server, device: u32) -> Result<(), Box<dyn std::error::Error>> {
-    ///     let workgroup = Workgroup::of_device(device)?;
+    /// /// `device` is the Core Audio id of the device your app plays on now, and `workgroups` what
+    /// /// your app has of the devices it played on.
+    /// fn play_with(
+    ///     server: &Server,
+    ///     workgroups: &mut HashMap<u32, Workgroup>,
+    ///     device: u32,
+    /// ) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let workgroup = match workgroups.entry(device) {
+    ///         Entry::Occupied(kept) => kept.into_mut(),
+    ///         Entry::Vacant(new) => new.insert(Workgroup::of_device(device)?),
+    ///     };
     ///     server
-    ///         .set_workgroup(Some(&workgroup))
+    ///         .set_workgroup(Some(workgroup))
     ///         .wait_timeout(Duration::from_secs(10))?;
     ///     Ok(())
     /// }

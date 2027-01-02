@@ -22,6 +22,7 @@ use tutti_ipc_exchange::{Layout as Slots, Responder};
 use tutti_plugin_host::Processor;
 use tutti_plugin_types::MAX_AUDIO_PORTS;
 use tutti_plugin_types::ProcessError;
+use tutti_plugin_types::block_stop::BlockStop;
 use tutti_plugin_types::{Error, ErrorKind, Output, Process, ProcessStatus, Setup};
 use tutti_plugin_types::{ParamChange, ProcessMode, PushErrorKind};
 use tutti_plugin_wire::block::{self, Get, Head, Header, Put, Shape};
@@ -46,9 +47,9 @@ pub(crate) struct AudioSignals {
     main_waker: Waker,
     on_audio_panic: OnAudioPanic,
     is_raised: AtomicBool,
-    /// A request is being run.
-    is_in_block: AtomicBool,
     is_stopped: AtomicBool,
+    /// Whether the audio thread is in a block, and is to stop after it.
+    pub(crate) stop: BlockStop,
     /// The mark of the last values that have arrived in a request.
     received_mark: AtomicU64,
     /// The mark of the last values the processor has given the plugin, all that wait in it
@@ -69,8 +70,8 @@ impl AudioSignals {
             main_waker,
             on_audio_panic,
             is_raised: AtomicBool::new(false),
-            is_in_block: AtomicBool::new(false),
             is_stopped: AtomicBool::new(false),
+            stop: BlockStop::new(),
             received_mark: AtomicU64::new(0),
             reached_mark: AtomicU64::new(0),
             given_mark: AtomicU64::new(u64::MAX),
@@ -94,10 +95,6 @@ impl AudioSignals {
         self.is_raised.swap(false, Ordering::Acquire)
     }
 
-    pub(crate) fn is_in_block(&self) -> bool {
-        self.is_in_block.load(Ordering::SeqCst)
-    }
-
     pub(crate) fn is_stopped(&self) -> bool {
         self.is_stopped.load(Ordering::Acquire)
     }
@@ -107,6 +104,7 @@ impl AudioSignals {
         let given = if is_asked_first { 0 } else { u64::MAX };
         self.given_mark.store(given, Ordering::Release);
         self.is_stopped.store(false, Ordering::Release);
+        self.stop.reset();
         self.received_mark.store(0, Ordering::Release);
         self.reached_mark.store(0, Ordering::Release);
     }
@@ -329,7 +327,7 @@ fn run_audio_thread<F: SampleWidth>(
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        signal.is_in_block.store(true, Ordering::SeqCst);
+        signal.stop.begin_block();
         signal.start_block_time();
         if let Some(membership) = &mut membership {
             membership.update();
@@ -357,12 +355,15 @@ fn run_audio_thread<F: SampleWidth>(
             wake || has_arrived_further || has_reached_further
         });
         signal.stop_block_time();
-        signal.is_in_block.store(false, Ordering::SeqCst);
         // What a plugin raises itself runs its wake, in the block or later. A block with new values
         // wakes too, for their mark: an atomic alone while the main loop has a wake to take, else
         // one write that never blocks.
         if wake {
             signal.wake_main();
+        }
+        // After the reply, so that a block in progress when the stop was asked is answered.
+        if signal.stop.end_block() {
+            break;
         }
     }
     signal.is_stopped.store(true, Ordering::Release);

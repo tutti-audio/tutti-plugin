@@ -17,10 +17,11 @@ impl Plugin {
     ///
     /// [Restore](Self::restore) it later, in this plugin or in a new instance of it.
     ///
-    /// The state may lack values that never reached the plugin. After a deactivation, copy
-    /// [`Deactivated::pending`](crate::Deactivated::pending) into [`State::pending`], as shown at
-    /// [`Controller::deactivate`]. Also [take the notices](Self::take_notices) first, and add any
-    /// edits your user made in the plugin's window.
+    /// The state may lack values that never reached the plugin. Save an inactive plugin after its
+    /// deactivation, not with a state from before it: a deactivation can give the plugin values
+    /// that such a state lacks, and [`Deactivated::pending`](crate::Deactivated::pending) then no
+    /// longer lists them. A save made now has both. Also [take the notices](Self::take_notices)
+    /// first, and add any edits your user made in the plugin's window.
     ///
     /// # Errors
     ///
@@ -174,7 +175,10 @@ impl Controller {
     /// Values [set](Self::set) on this controller that the plugin has not received yet are in
     /// [`State::pending`]. Values set with [`Processor::set_value`](crate::Processor::set_value)
     /// that wait for a block are not: only the processor has them. [`deactivate`](Self::deactivate)
-    /// returns those in [`Deactivated::pending`](crate::Deactivated::pending).
+    /// gives them to a VST 3 plugin, and returns those the plugin did not take in
+    /// [`Deactivated::pending`](crate::Deactivated::pending). So what has every value is a
+    /// [save](crate::Plugin::save) of the plugin after the deactivation, not this state with
+    /// `pending` added to it.
     ///
     /// # Errors
     ///

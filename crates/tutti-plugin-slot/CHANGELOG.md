@@ -12,3 +12,6 @@
   process on the main thread, `wait` and `wait_while_moving` fail with `ErrorKind::WrongThread`.
 - `PluginSlot::status` says whether the plugin plays, loads, or why it does not play.
 - A replacement that closes the window of the plugin before says `Notice::EditorClosed`.
+- A knob is not set back by a reading from before your turn of it reached the plugin: one asked before a block took the
+  turn, or the old value that a plugin in a process of its own still answers when the slot then asks again right after
+  the block.

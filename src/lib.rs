@@ -248,6 +248,10 @@ pub mod server {
         Activate, Close, Controller, Deactivate, Editor, Exit, ExitCause, Plugin, Processor, Reply,
         Report, Reports, Server, ServerKiller, Timeouts, ValueMark, ValueSetter, WaitTimeoutError,
     };
+    /// The server on your app's own main thread, on macOS, for Audio Units (feature `in-app`):
+    /// [`Server::connect`] with its connector is to it what [`Server::spawn`] is to a process.
+    #[cfg(feature = "in-app")]
+    pub use tutti_plugin_server::{InAppConnector, InAppServer};
     // What a plugin's reports are read and waited for with.
     pub use tutti_plugin_client::{futures_core, tutti_rt_notify};
 

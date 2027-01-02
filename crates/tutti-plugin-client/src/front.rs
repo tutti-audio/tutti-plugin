@@ -1,5 +1,5 @@
 //! The way to a server that runs in the app's own process, and what this crate and such a
-//! server's front share. The front is to be `tutti-plugin-server`'s.
+//! server's front share. The front is `tutti-plugin-server`'s.
 
 use std::fmt;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use tutti_plugin_types::Error;
 
 /// The way to a server that runs on your app's main thread, for
 /// [`Server::connect`](crate::Server::connect) and [`load_in_app`](crate::load_in_app). It goes to
-/// any thread, and a clone leads to the same server. The server's own type is to make it.
+/// any thread, and a clone leads to the same server. `tutti-plugin-server`'s `InAppServer` makes it.
 #[derive(Clone)]
 pub struct InAppConnector {
     front: Arc<dyn Front>,
@@ -24,7 +24,10 @@ impl InAppConnector {
         InAppConnector { front }
     }
 
-    pub(crate) fn front(&self) -> &dyn Front {
+    /// The front it leads to, for a server's own side of the seam.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn front(&self) -> &dyn Front {
         &*self.front
     }
 }

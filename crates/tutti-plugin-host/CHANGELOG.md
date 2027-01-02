@@ -16,6 +16,10 @@
 - `tutti-plugin-client`, on macOS: the window of `Editor::open_window` stays above the app's
   windows while the app is in front, and is hidden while another app is. Before, it was an ordinary
   window. An app with no Dock icon sees no change.
+- A deactivation flushes the values that wait for a VST 3 plugin, once, before `setActive(false)`.
+  A parameter changed while no block ran, on which the plugin's latency or ports depend, was only
+  given to it after the next activation, so a restart that it asked for changed nothing.
+  `Deactivated::pending` of a VST 3 plugin now has only what the flush did not take.
 - A block of an Audio Unit scales a value by the range the unit has now. A range that moved, as
   a filter's highest cutoff does with the sample rate, was scaled by the old one for a value
   pushed to a block or set outside one.
