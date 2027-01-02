@@ -1769,6 +1769,7 @@ dependencies = [
 name = "tutti-plugin-slot"
 version = "0.1.0"
 dependencies = [
+ "arrayvec",
  "loom",
  "serde",
  "serde_json",

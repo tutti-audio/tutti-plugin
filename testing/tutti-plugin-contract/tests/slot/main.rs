@@ -42,6 +42,12 @@ mod app;
 /// What a block does to the slot, and the slot does between blocks.
 mod ara;
 mod turns;
+/// A slot and a plugin that play different sample types.
+mod width;
+
+/// A block the trials run inside `assert_no_alloc` aborts the process on an allocation or a free.
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 /// Only a hang runs this out.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -854,6 +860,7 @@ fn main() {
             Ok(())
         }));
     };
+    width::trials(&mut trial);
     for format in [Format::Clap, Format::Vst3] {
         trial(
             &format!("{format}::a_slot_keeps_its_knobs"),

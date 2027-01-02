@@ -300,8 +300,10 @@ impl IAudioProcessorTrait for Component {
     }
 
     unsafe fn canProcessSampleSize(&self, size: i32) -> tresult {
+        let script = self.core.script();
         tresult_of(
-            size == kSample32 as i32 || (size == kSample64 as i32 && !self.core.script().no_f64),
+            (size == kSample32 as i32 && !script.flat_hidden)
+                || (size == kSample64 as i32 && !script.no_f64),
         )
     }
 

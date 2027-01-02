@@ -17,5 +17,9 @@ the same instance again, so they have a gap, as a crash has. A plugin server tha
 with its plugin: start a new one and `install` from it. `remove` takes the plugin out and leaves
 the knobs for the next one.
 
+A slot of `f32` or of `f64` plays every plugin. One that does not take the slot's sample type, as
+most plugins in an `f64` graph, takes the other, and the slot converts each block both ways, with
+buffers made at the activation. `is_converting` says when it does.
+
 [`examples/app.rs`](examples/app.rs) is what an app does with one; the crate's documentation shows
 it.

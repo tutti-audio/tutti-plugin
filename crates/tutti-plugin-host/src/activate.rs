@@ -45,7 +45,8 @@ impl Plugin {
     ///
     /// - [`Unsupported`](crate::ErrorKind::Unsupported): the plugin cannot use the sample type `F`
     ///   (an Audio Unit takes `f32` alone), cannot switch off a port or change its channels as
-    ///   asked, or has more than 128 audio inputs or outputs.
+    ///   asked, or has more than 128 audio inputs or outputs. A slot of `tutti-plugin-slot` plays
+    ///   a plugin that does not take `F`, by converting.
     /// - [`Refused`](crate::ErrorKind::Refused): the plugin does not accept the channels or does
     ///   not want to start, or a CLAP plugin that only works in real time was asked to render
     ///   [offline](crate::ProcessMode::Offline).

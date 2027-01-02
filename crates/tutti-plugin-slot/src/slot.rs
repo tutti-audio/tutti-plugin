@@ -20,10 +20,10 @@ use tutti_units::{Frame, Normalized};
 use crate::calls::{Answer, Call, CallId, InstallError, Place, Setting, SlotEvent, next_number};
 use crate::fade::Joint;
 use crate::handover::{Handover, PlayingProcessor, ProcessorPlace};
-use crate::hosting::{Activated, Deactivation};
 use crate::knobs::{Knobs, Moment, SlotParams};
 use crate::queue::EventQueue;
 use crate::saved::{SavedParam, SavedSlot};
+use crate::width::{Activated, Activating, AnyProcessor, Deactivating, Deactivation};
 use crate::{Instance, SlotProcessor};
 
 /// What the app has set beside the knobs, for every instance. `None`: never set.
@@ -158,11 +158,11 @@ enum Step<P: Instance, F: Float> {
         new: IncomingPlugin<P>,
     },
     Deactivating {
-        reply: P::Deactivating<F>,
+        reply: Deactivating<P, F>,
         setup: Option<Setup>,
     },
     Activating {
-        reply: P::Activating<F>,
+        reply: Activating<P, F>,
         from: From,
     },
     /// It is active and has its values, and is asked for what it has, which it answers once it has
@@ -177,7 +177,7 @@ enum Step<P: Instance, F: Float> {
 /// An instance that is about to play.
 struct Arrival<P: Instance, F: Float> {
     live: Live<P>,
-    processor: P::Processor<F>,
+    processor: AnyProcessor<P, F>,
     /// When it was asked what it has, and the mark of that.
     asked: Moment,
     mark: ValueMark,
@@ -247,7 +247,9 @@ pub struct PluginSlot<P: Instance, F: Float = f32> {
     activation: Option<Activation>,
     /// Of the newest activation.
     accepts: Option<Accepts>,
-    pub(crate) slot: Arc<Handover<P::Processor<F>>>,
+    /// As `accepts`, of the newest activation.
+    is_converting: bool,
+    pub(crate) slot: Arc<Handover<AnyProcessor<P, F>>>,
     /// A `wait` runs: a block that is in the way may be waited for.
     pub(crate) may_wait: bool,
     /// The processor of an instance that is gone is still in its place.
@@ -329,6 +331,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             last,
             activation: saved.activation,
             accepts: None,
+            is_converting: false,
             slot: Arc::new(Handover::new(notifier)),
             may_wait: false,
             has_dead_processor: false,
@@ -707,6 +710,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.settings.bypass = None;
         if self.plugin != saved.plugin {
             self.accepts = None;
+            self.is_converting = false;
         }
         self.plugin.clone_from(&saved.plugin);
         let has_other_shape = match (&self.activation, &saved.activation) {
@@ -896,6 +900,17 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         self.accepts.as_ref()
     }
 
+    /// Whether the plugin of the newest activation plays the other sample type than the slot's,
+    /// kept as [`activation`](Self::activation) is. A slot plays every plugin its hosting can
+    /// load: one that does not take the slot's samples takes the other type, and each block is
+    /// converted on the way in and on the way out, with buffers made at the activation. Only an
+    /// `f64` slot loses anything by it, which rounds to `f32` what an `f32` plugin plays. A
+    /// restart or another plugin can change it.
+    #[must_use]
+    pub fn is_converting(&self) -> bool {
+        self.is_converting
+    }
+
     /// The setup the plugin is activated with, or the next one will be.
     #[must_use]
     pub fn setup(&self) -> &Setup {
@@ -1010,7 +1025,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         knobs: &mut Knobs,
         control: &mut P::Control,
         events: &mut EventQueue,
-        slot: &Handover<P::Processor<F>>,
+        slot: &Handover<AnyProcessor<P, F>>,
     ) {
         // Looked at first: who sees no value on its way also sees one that was dropped.
         let is_value_on_way = slot.flags.is_value_on_way();
@@ -1032,8 +1047,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// the way and no `wait` runs. The block then wakes the slot as it goes.
     fn lock_place<'a>(
         &mut self,
-        slot: &'a Handover<P::Processor<F>>,
-    ) -> Option<MutexGuard<'a, ProcessorPlace<P::Processor<F>>>> {
+        slot: &'a Handover<AnyProcessor<P, F>>,
+    ) -> Option<MutexGuard<'a, ProcessorPlace<AnyProcessor<P, F>>>> {
         if self.may_wait {
             return Some(slot.lock());
         }
@@ -1501,7 +1516,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                     &mut self.events,
                     &self.slot,
                 );
-                let reply = P::deactivate(live.control, processor);
+                let reply = Deactivating::new(live.control, processor);
                 let step = Step::Deactivating { reply, setup };
                 (
                     Life::Moving {
@@ -1553,7 +1568,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     }
 
     /// The processor out of its place, if no block is in the way.
-    fn take_processor(&mut self) -> Option<P::Processor<F>> {
+    fn take_processor(&mut self) -> Option<AnyProcessor<P, F>> {
         let slot = Arc::clone(&self.slot);
         let mut place = self.lock_place(&slot)?;
         let taken = slot.put(&mut place, None);
@@ -1684,7 +1699,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             _ => &self.setup,
         };
         Step::Activating {
-            reply: plugin.activate::<F>(setup.clone()),
+            reply: Activating::new(plugin, setup.clone()),
             from,
         }
     }
@@ -1697,7 +1712,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         &mut self,
         old: Option<Live<P>>,
         mut control: P::Control,
-        processor: P::Processor<F>,
+        processor: AnyProcessor<P, F>,
         from: From,
         call: Option<CallId>,
     ) -> Life<P, F> {
@@ -1709,7 +1724,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 let mut over = Vec::new();
                 // With no state, the knobs are all there is of what the slot had.
                 if self.last.state.is_none() {
-                    let accepts = P::accepts::<F>(&processor);
+                    let accepts = processor.accepts();
                     let settable = knobs.ids().filter(|&id| accepts.check_change(id).is_ok());
                     over.extend(settable.filter_map(|id| Some((id, knobs.value(id)?))));
                 }
@@ -1900,7 +1915,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         if has_other_shape {
             self.change_shape();
         }
-        self.accepts = Some(P::accepts::<F>(&processor).clone());
+        self.accepts = Some(processor.accepts().clone());
+        self.is_converting = processor.is_converting();
         slot.set_tail(activation.tail());
         let last_processor = slot.put(
             &mut place,
@@ -1961,11 +1977,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     fn resume(
         &mut self,
         mut live: Live<P>,
-        mut processor: P::Processor<F>,
+        mut processor: AnyProcessor<P, F>,
         call: Option<CallId>,
         error: Error,
     ) -> Life<P, F> {
-        P::reset::<F>(&mut processor);
+        processor.reset();
         if self.tell(&mut live, &self.settings.clone()) {
             self.settings.bypass = None;
         }

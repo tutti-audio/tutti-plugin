@@ -447,6 +447,8 @@ pub mod script {
     pub const WILD_TONE: u32 = 1 << 26;
     /// CLAP: `Hidden` is declared from 0.5 to 0.5.
     pub const FLAT_HIDDEN: u32 = 1 << 27;
+    /// VST 3: the plugin does not take 32-bit samples. The bit CLAP reads as [`FLAT_HIDDEN`].
+    pub const NO_F32: u32 = 1 << 27;
     /// `Gain` is not automatable.
     pub const MANUAL_GAIN: u32 = 1 << 28;
     /// The render mode `Notes`: every output sample is the highest key down there, plus 1000 a channel, or 0.
