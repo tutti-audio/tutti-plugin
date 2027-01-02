@@ -1145,14 +1145,15 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     }
 
     /// Starts the restart that is kept for the spacing between restarts, if one is, and returns
-    /// whether a restart is on its way. Call it before an export, or anything else that must not
-    /// begin with a plugin about to restart.
+    /// whether this call began a restart that is still on its way. Call it before an export, or
+    /// anything else that must not begin with a plugin about to restart.
     ///
     /// A restart that the plugin asks for less than a second after one is done when the second is
     /// over: an export runs faster than real time, so it could fall anywhere in it. After `true`,
     /// [`is_moving`](Self::is_moving) is `true` until the plugin plays again: wait as for any move.
-    /// `false` says that no restart is on its way. One whose second was over can have been done
-    /// within this call, so read the [events](Self::try_next_event) either way. The next restart
+    /// `false` says that this call left none on its way: while the plugin moves already, also with
+    /// a restart, it does nothing. One whose second was over can have been done within this call,
+    /// so read the [events](Self::try_next_event) either way. The next restart
     /// is spaced from it as usual, so a plugin that asks with each activation has its next one
     /// kept again, and plays on as it is. Call this once, not until it returns `false`.
     ///
