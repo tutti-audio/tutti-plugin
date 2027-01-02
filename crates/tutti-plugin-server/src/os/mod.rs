@@ -18,6 +18,8 @@
 //!   `show` and `within`, which calls the plugin as the window needs the thread. What `resize` and `set_resizable` do to
 //!   the window is told to nobody. A window inside the app's that the OS destroys with the app's says `Event::Close`, and
 //!   from then on does nothing.
+//! - On macOS a `Window` floats above the normal windows while the app is in front and is ordered out while it is not
+//!   (`floating`); nothing of the server's interface says so.
 //! - `pool` runs one pass of a thread's loop, with what the OS wants around it (macOS: an autorelease pool).
 //! - `Waker::wake`, from any thread: it allocates, locks and waits for nothing, and a wake before the wait is not lost.
 //! - `Descriptor`, one file descriptor of a plugin's run loop with its events; `watch` lists a run loop's, and `tell`
@@ -29,6 +31,9 @@
 //! - `CurrentWorkgroup`, the app's audio workgroup as the main thread sets it, and `Membership`, an audio thread's place
 //!   in it, which `update` keeps to the one set last without allocating, freeing or waiting. Only macOS has workgroups.
 
+// Where a macOS window goes, which is decided without a call of the OS, and so tested everywhere.
+#[cfg(any(target_os = "macos", test))]
+mod floating;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux;
 #[cfg(target_os = "macos")]

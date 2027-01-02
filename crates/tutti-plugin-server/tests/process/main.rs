@@ -6,6 +6,8 @@ mod support;
 
 mod crash;
 mod fault;
+#[cfg(target_os = "macos")]
+mod floating;
 mod hang;
 mod orphan;
 mod reports;

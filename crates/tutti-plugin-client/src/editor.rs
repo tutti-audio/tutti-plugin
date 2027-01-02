@@ -79,8 +79,22 @@ use tutti_plugin_wire::{Ask, Parent};
 /// # In its own window
 ///
 /// On Windows the new window comes to the front if your app is in front when you call
-/// `open_window`; otherwise its button in the taskbar flashes. On macOS it may stay behind your
-/// app, without the keyboard, until the user clicks it. It is not kept above your app's windows.
+/// `open_window`; otherwise its button in the taskbar flashes. It is not kept above your app's
+/// windows.
+///
+/// On macOS the window stays above your app's windows while your app is in front. It is hidden when
+/// another app comes to the front, and comes back with yours. It may not have the keyboard until the
+/// user clicks it. A hidden window is still open: no notice is sent, and a minimised window stays
+/// minimised. Called while your app is not in front, `open_window` succeeds and the window appears
+/// once your app is. The plugin's own windows are kept above too, with its editor.
+/// A dialog of the plugin's is not hidden; it stays behind the other app.
+///
+/// This is so only for an app with an icon in the Dock, which the user can always bring to the
+/// front. The window of a command-line program or of a menu bar app is an ordinary one, shown at
+/// once.
+///
+/// Your app is the process that started the server. With a server started through another program
+/// that stays running, such as a shell script that does not `exec`, the window is an ordinary one.
 ///
 /// # Inside your window
 ///

@@ -7,12 +7,18 @@
 //! there. Sizes are in points, as `gui.h` and `iplugview.h` have them on macOS, so there is no
 //! scale.
 //!
+//! A window floats above the windows at the normal level while the app is in front, and is ordered
+//! out while it is not. [`floating::place`] decides which. The app is the process that started the
+//! server. Which app comes in front is what `NSWorkspace` posts, which arrives while the main run
+//! loop runs. A panel that does not activate its app is not used: the process of such a window stays
+//! inactive, where a plugin's toolkit may close its menus.
+//!
 //! What the VST 3 SDK's sample host does is followed (`editorhost`, `mac/window.mm`): the size a
 //! user drags to is asked of the plugin as it is dragged, the editor's parent is the content view,
 //! and a new size keeps the window's top left.
 
-use std::cell::{Cell, OnceCell};
-use std::ffi::c_void;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::ffi::{c_int, c_void};
 use std::io;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
@@ -25,13 +31,15 @@ use core_foundation_sys::runloop::{
     CFRunLoopAddTimer, CFRunLoopGetCurrent, CFRunLoopTimerCreate, CFRunLoopTimerRef,
 };
 use core_foundation_sys::string::CFStringRef;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::ProtocolObject;
-use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask,
+    NSEventModifierFlags, NSEventTrackingRunLoopMode, NSFloatingWindowLevel,
+    NSModalPanelRunLoopMode, NSNormalWindowLevel, NSRunningApplication, NSWindow, NSWindowDelegate,
+    NSWindowLevel, NSWindowStyleMask, NSWorkspace, NSWorkspaceApplicationKey,
+    NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
     MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol,
@@ -43,6 +51,7 @@ use raw_window_handle::{
 use tutti_plugin_host::EditorSize;
 use tutti_plugin_host::keyboard_types::{Key, NamedKey};
 
+use crate::os::floating::{self, Place, Process};
 use crate::os::macos::Descriptor;
 use crate::os::{Event, WindowId, key_event, served};
 
@@ -61,6 +70,14 @@ unsafe extern "C" {
 
 thread_local! {
     static APP: OnceCell<Retained<NSApplication>> = const { OnceCell::new() };
+    /// Hears which app comes in front. The notification center does not keep it.
+    static FRONT: OnceCell<Retained<Front>> = const { OnceCell::new() };
+    /// The server's windows that are open.
+    static OURS: RefCell<Vec<Weak<KeyWindow>>> = const { RefCell::new(Vec::new()) };
+    /// Where the windows were last put.
+    static PLACE: Cell<Place> = const { Cell::new(Place::Ordinary) };
+    /// A plugin's own windows that were raised above the normal level.
+    static RAISED: RefCell<Vec<Weak<NSWindow>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Takes the application's events and sends them on; true when there was one. Nothing before the
@@ -85,6 +102,7 @@ pub(super) fn pump() -> bool {
         any = true;
     }
     app.updateWindows();
+    keep_others_above(&app);
     any
 }
 
@@ -105,6 +123,24 @@ fn application() -> io::Result<(Retained<NSApplication>, MainThreadMarker)> {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.finishLaunching();
+    let front = Front::alloc(mtm).set_ivars(());
+    // SAFETY: `NSObject`'s initialiser.
+    let front: Retained<Front> = unsafe { msg_send![super(front), init] };
+    // SAFETY: `appActivated:` takes the notification, and the observer is kept for as long as the
+    // process. The name is one AppKit defines.
+    unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .addObserver_selector_name_object(
+                &front,
+                sel!(appActivated:),
+                Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+            );
+    }
+    FRONT.with(|kept| {
+        let _ = kept.set(front);
+    });
     // SAFETY: the callback needs no context. The timer lives as long as the process, which keeps its reference.
     let timer = unsafe {
         CFRunLoopTimerCreate(
@@ -134,6 +170,176 @@ fn application() -> io::Result<(Retained<NSApplication>, MainThreadMarker)> {
 
 extern "C" fn turn(_: CFRunLoopTimerRef, _: *mut c_void) {
     served::turn();
+    if let Some(app) = APP.with(|app| app.get().cloned()) {
+        keep_others_above(&app);
+    }
+}
+
+define_class!(
+    // SAFETY: `NSObject` asks nothing of a subclass, and there is no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    struct Front;
+
+    // SAFETY: the protocol of `NSObject`, which the superclass gives.
+    unsafe impl NSObjectProtocol for Front {}
+
+    impl Front {
+        #[unsafe(method(appActivated:))]
+        fn app_activated(&self, notification: &NSNotification) {
+            // The app of the notification: `frontmostApplication` may still name the one before.
+            let activated = notification.userInfo().and_then(|info| {
+                // SAFETY: a key AppKit defines.
+                let key = unsafe { NSWorkspaceApplicationKey };
+                info.objectForKey(key)?.downcast::<NSRunningApplication>().ok()
+            });
+            let front = match activated {
+                Some(activated) => process(&activated),
+                None => front(),
+            };
+            if let Some(app) = APP.with(|app| app.get().cloned()) {
+                follow(&app, place_by(front));
+            }
+        }
+    }
+);
+
+/// The process of `app`, when it has one.
+fn process(app: &NSRunningApplication) -> Option<Process> {
+    let id = u32::try_from(app.processIdentifier()).ok()?;
+    Some(Process {
+        id,
+        parent: parent_of(id),
+    })
+}
+
+/// The process in front.
+fn front() -> Option<Process> {
+    process(&*NSWorkspace::sharedWorkspace().frontmostApplication()?)
+}
+
+/// The process that started the process `id`.
+fn parent_of(id: u32) -> Option<u32> {
+    let id = c_int::try_from(id).ok()?;
+    // SAFETY: a plain C struct, for which zeroes are a value.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: `info` has room for the `size` bytes passed.
+    let read =
+        unsafe { libc::proc_pidinfo(id, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (read == size).then_some(info.pbi_ppid)
+}
+
+/// Where the windows go while `front` is in front. Only an ordinary app, with a Dock icon, is one a
+/// user can always bring in front: a command-line program is none, and an accessory app may have no
+/// window of its own to click.
+fn place_by(front: Option<Process>) -> Place {
+    let app = std::os::unix::process::parent_id();
+    let comes_to_front = libc::pid_t::try_from(app)
+        .ok()
+        .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
+        .is_some_and(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
+    floating::place(app, std::process::id(), comes_to_front, front)
+}
+
+/// The server's windows that are open.
+fn ours() -> Vec<Retained<KeyWindow>> {
+    OURS.with_borrow_mut(|windows| {
+        windows.retain(|window| window.load().is_some());
+        windows.iter().filter_map(Weak::load).collect()
+    })
+}
+
+/// Puts every window at `place`.
+fn follow(app: &NSApplication, place: Place) {
+    PLACE.set(place);
+    served::without(|| {
+        for window in ours() {
+            put(&window, place);
+        }
+    });
+    keep_others_above(app);
+}
+
+/// Puts one window at `place`. One not asked to be shown yet is left alone, and so is a minimised
+/// one, which is not visible.
+fn put(window: &KeyWindow, place: Place) {
+    let state = window.ivars();
+    if !state.is_shown.get() {
+        return;
+    }
+    match place {
+        Place::Floating => set_level(window, NSFloatingWindowLevel),
+        Place::Ordinary => set_level(window, NSNormalWindowLevel),
+        Place::Hidden => {
+            if window.isVisible() {
+                state.is_held_back.set(true);
+                window.orderOut(None);
+            }
+            return;
+        }
+    }
+    if state.is_held_back.replace(false) {
+        window.orderFrontRegardless();
+    }
+}
+
+fn set_level(window: &NSWindow, level: NSWindowLevel) {
+    if window.level() != level {
+        window.setLevel(level);
+    }
+}
+
+/// A plugin's own windows at the normal level, a dialog or a list it draws itself, would be behind
+/// a floating editor: they float too while one of ours does, and go back after, behind the other
+/// app's when ours are hidden. They are not ordered out with ours: nothing says when a plugin
+/// dismisses a window that is already out, which would then come back with them.
+fn keep_others_above(app: &NSApplication) {
+    let place = PLACE.get();
+    let floats = place == Place::Floating && ours().iter().any(|window| window.isVisible());
+    if !floats && RAISED.with_borrow(Vec::is_empty) {
+        return;
+    }
+    served::without(|| {
+        if floats {
+            let windows = app.windows();
+            for index in 0..windows.count() {
+                let window = windows.objectAtIndex(index);
+                if window.downcast_ref::<KeyWindow>().is_none()
+                    && window.isVisible()
+                    && window.level() == NSNormalWindowLevel
+                {
+                    window.setLevel(NSFloatingWindowLevel);
+                    window.orderFrontRegardless();
+                    remember_raised(&window);
+                }
+            }
+            return;
+        }
+        for window in RAISED.take().iter().filter_map(Weak::load) {
+            let is_floating = window.level() == NSFloatingWindowLevel;
+            let lowering = floating::lower(place, is_floating, window.isVisible());
+            if lowering.sets_level {
+                window.setLevel(NSNormalWindowLevel);
+            }
+            if lowering.orders_back {
+                window.orderBack(None);
+            }
+        }
+    });
+}
+
+/// Keeps `window` to be put back, once, without keeping it open.
+fn remember_raised(window: &Retained<NSWindow>) {
+    RAISED.with_borrow_mut(|raised| {
+        let is_kept = raised
+            .iter()
+            .filter_map(Weak::load)
+            .any(|other| ptr::eq(&*other, &**window));
+        if !is_kept {
+            raised.push(Weak::from_retained(window));
+        }
+    });
 }
 
 struct State {
@@ -142,6 +348,10 @@ struct State {
     size: Cell<(u32, u32)>,
     /// The server is changing the window, whose sizes on the way are nobody's news.
     own: Cell<bool>,
+    /// It has been asked to be shown, and so is where its user may have left it.
+    is_shown: Cell<bool>,
+    /// It is off the screen because the app is not in front.
+    is_held_back: Cell<bool>,
 }
 
 define_class!(
@@ -208,14 +418,14 @@ define_class!(
     // SAFETY: `NSWindow` may be subclassed, its key methods overridden, and there is no `Drop`.
     #[unsafe(super(NSWindow))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = WindowId]
+    #[ivars = Rc<State>]
     struct KeyWindow;
 
     /// The keys no view in the window took.
     impl KeyWindow {
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
-            if !deliver_key(*self.ivars(), event, true) {
+            if !deliver_key(self.ivars().id, event, true) {
                 // SAFETY: the superclass's method, with its argument.
                 let () = unsafe { msg_send![super(self), keyDown: event] };
             }
@@ -223,7 +433,7 @@ define_class!(
 
         #[unsafe(method(keyUp:))]
         fn key_up(&self, event: &NSEvent) {
-            if !deliver_key(*self.ivars(), event, false) {
+            if !deliver_key(self.ivars().id, event, false) {
                 // SAFETY: the superclass's method, with its argument.
                 let () = unsafe { msg_send![super(self), keyUp: event] };
             }
@@ -308,8 +518,6 @@ pub(crate) struct Window {
     _delegate: Retained<Delegate>,
     state: Rc<State>,
     resizable: Cell<bool>,
-    /// It has been shown, and so is where its user may have left it.
-    shown: Cell<bool>,
 }
 
 const STYLE: NSWindowStyleMask = NSWindowStyleMask::Titled
@@ -340,9 +548,11 @@ impl Windows {
             id,
             size: Cell::new((1, 1)),
             own: Cell::new(false),
+            is_shown: Cell::new(false),
+            is_held_back: Cell::new(false),
         });
         let rect = NSRect::new(NSPoint::ZERO, NSSize::new(1.0, 1.0));
-        let window = KeyWindow::alloc(mtm).set_ivars(id);
+        let window = KeyWindow::alloc(mtm).set_ivars(Rc::clone(&state));
         // SAFETY: `NSWindow`'s designated initialiser, with its argument types.
         let window: Retained<KeyWindow> = served::without(|| unsafe {
             msg_send![
@@ -360,12 +570,12 @@ impl Windows {
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&NSString::from_str(title));
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        OURS.with_borrow_mut(|windows| windows.push(Weak::from_retained(&window)));
         Ok(Window {
             window,
             _delegate: delegate,
             state,
             resizable: Cell::new(false),
-            shown: Cell::new(false),
         })
     }
 
@@ -448,11 +658,25 @@ impl Window {
     /// the window, which has its size by then. From macOS 14 the OS decides whether a helper
     /// process is activated; the window is in front either way, and takes the keyboard once its
     /// user clicks it.
+    ///
+    /// While the app is not in front, neither is done: the window is held back until it is.
     pub(crate) fn show(&self) {
         let Ok((app, _)) = application() else { return };
+        let place = place_by(front());
+        let state = &self.state;
         served::without(|| {
-            if !self.shown.replace(true) {
+            if !state.is_shown.replace(true) {
                 self.window.center();
+            }
+            if place == Place::Hidden {
+                if !self.window.isVisible() && !self.window.isMiniaturized() {
+                    state.is_held_back.set(true);
+                }
+                return;
+            }
+            state.is_held_back.set(false);
+            if place == Place::Floating {
+                set_level(&self.window, NSFloatingWindowLevel);
             }
             // `activate` is macOS 14's; this works there and before it.
             #[allow(deprecated)]
@@ -460,6 +684,7 @@ impl Window {
             self.window.makeKeyAndOrderFront(None);
             self.window.orderFrontRegardless();
         });
+        follow(&app, place);
     }
 }
 
@@ -478,6 +703,9 @@ impl Drop for Window {
             self.window.setDelegate(None);
             self.window.orderOut(None);
             self.window.close();
+        });
+        OURS.with_borrow_mut(|windows| {
+            windows.retain(|window| window.load().is_some_and(|w| w.ivars().id != self.state.id));
         });
     }
 }
