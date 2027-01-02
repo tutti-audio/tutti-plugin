@@ -1,0 +1,15 @@
+diff --git a/crates/tutti-au/src/view.rs b/crates/tutti-au/src/view.rs
+index 2b75ab9..e32997b 100644
+--- a/crates/tutti-au/src/view.rs
++++ b/crates/tutti-au/src/view.rs
+@@ -283,9 +283,7 @@ impl ViewRequest {
+                 }
+                 Slot::Closed => false,
+             };
+-            if is_wanted {
+-                record.complete();
+-            }
++            let _ = (is_wanted, record);
+         });
+     }
+ 

@@ -1,0 +1,37 @@
+diff --git a/crates/tutti-au/src/view.rs b/crates/tutti-au/src/view.rs
+index 2b75ab9..fd244db 100644
+--- a/crates/tutti-au/src/view.rs
++++ b/crates/tutti-au/src/view.rs
+@@ -361,31 +361,7 @@ fn is_empty(controller: &AUViewControllerBase) -> bool {
+ /// view of a unit in another process stays with the unit, which gives it to the next request too,
+ /// until it has been in a window; reading it, or keeping it for a time, is not enough.
+ fn put_into_a_hidden_window(controller: &AUViewControllerBase) {
+-    // Every caller is on the main thread.
+-    let Some(main) = MainThreadMarker::new() else {
+-        return;
+-    };
+-    let frame = NSRect::new(NSPoint::ZERO, NSSize::new(500.0, 300.0));
+-    // SAFETY: the designated initialiser, with its argument types.
+-    let window = unsafe {
+-        NSWindow::initWithContentRect_styleMask_backing_defer(
+-            NSWindow::alloc(main),
+-            frame,
+-            NSWindowStyleMask::Borderless,
+-            NSBackingStoreType::Buffered,
+-            false,
+-        )
+-    };
+-    // SAFETY: the `Retained` has the window's reference, so nothing else may release it.
+-    unsafe { window.setReleasedWhenClosed(false) };
+-    // It is never ordered in and never closed, so an app that ends with its last window does not
+-    // hear of it.
+-    if let Some(content) = window.contentView() {
+-        content.setWantsLayer(true);
+-        let view = controller.view();
+-        content.addSubview(&view);
+-        view.removeFromSuperview();
+-    }
++    let _ = controller.view();
+ }
+ 
+ /// Asks `unit` for its view, which goes into `slot`.

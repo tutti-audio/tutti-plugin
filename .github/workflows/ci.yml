@@ -53,3 +53,15 @@ jobs:
             cargo nextest run $what --locked --no-fail-fast 2>&1 | grep -E '^error|(FAIL|TIMEOUT|SIG[A-Z]+) \[|Summary|TRIAL ' | cut -c1-300 | sort -u
             git apply -R "$p"
           done
+      - name: each part of the kept view taken out
+        if: always()
+        run: |
+          git clone -q --recurse-submodules https://github.com/tutti-audio/tutti-plugin-formats.git "$RUNNER_TEMP/formats"
+          cd "$RUNNER_TEMP/formats"
+          git checkout -q fb964157eaa9d0fc9d3a7331cd3363c1c7a3d203
+          for p in none "$GITHUB_WORKSPACE"/.github/removed-formats/*.patch; do
+            echo "######## formats $(basename $p)"
+            [ "$p" = none ] || git apply "$p"
+            cargo nextest run -p tutti-au --all-features --test host --no-fail-fast -E 'test(view::)' 2>&1 | grep -E '^error|(FAIL|TIMEOUT|SIG[A-Z]+) \[|Summary|panicked|alive' | cut -c1-300 | sort -u
+            [ "$p" = none ] || git apply -R "$p"
+          done

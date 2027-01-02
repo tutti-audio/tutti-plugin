@@ -1,0 +1,40 @@
+diff --git a/crates/tutti-au/src/view.rs b/crates/tutti-au/src/view.rs
+index 2b75ab9..f588d7e 100644
+--- a/crates/tutti-au/src/view.rs
++++ b/crates/tutti-au/src/view.rs
+@@ -193,7 +193,7 @@ impl ViewRequest {
+             return None;
+         }
+         // No view of a unit whose process ended shows anything.
+-        if self.record.has_ended() {
++        if false {
+             self.kept = None;
+             self.close(false);
+             return Some(Err(Error::new(
+@@ -317,7 +317,7 @@ impl ViewRequest {
+ /// A view that came and was not taken stays with a unit in another process.
+ impl Drop for ViewRequest {
+     fn drop(&mut self) {
+-        let keeps = !self.record.has_ended();
++        let keeps = true;
+         if let Some(view) = self.kept.take().filter(|_| keeps) {
+             self.unit.keep_view(view);
+         }
+@@ -487,7 +487,7 @@ impl<S: State> Plugin<S> {
+             counted_at: 0,
+             kept: None,
+         };
+-        let has_ended = record.has_ended();
++        let has_ended = false;
+         let kept = self.unit().take_view().filter(|_| !has_ended);
+         // For a unit that ended there is nothing to ask for, and `try_take` says so.
+         if has_ended || kept.is_some() {
+@@ -780,7 +780,7 @@ impl Drop for View {
+         let frame = self.view.frame().size;
+         // One that is still at most a point each way would be as blank at every later open.
+         let shows_something = frame.width > 1.0 || frame.height > 1.0;
+-        let has_ended = self.observer.ivars().record.has_ended();
++        let has_ended = false;
+         // SAFETY: a property read on the main thread, as `View` is `!Send`.
+         let is_elsewhere = !unsafe { self.unit.isLoadedInProcess() };
+         if is_elsewhere && shows_something && !has_ended {

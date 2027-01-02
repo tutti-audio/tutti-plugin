@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-au/src/view.rs b/crates/tutti-au/src/view.rs
+index 2b75ab9..0c537c3 100644
+--- a/crates/tutti-au/src/view.rs
++++ b/crates/tutti-au/src/view.rs
+@@ -783,7 +783,7 @@ impl Drop for View {
+         let has_ended = self.observer.ivars().record.has_ended();
+         // SAFETY: a property read on the main thread, as `View` is `!Send`.
+         let is_elsewhere = !unsafe { self.unit.isLoadedInProcess() };
+-        if is_elsewhere && shows_something && !has_ended {
++        if is_elsewhere && shows_something && !has_ended && false {
+             self.unit.keep_view(KeptView {
+                 controller: self.controller.clone(),
+                 frame,
