@@ -258,6 +258,11 @@ fn gone() -> Error {
     from_server(tutti_plugin_types::hosting::NoAnswer::no_answer())
 }
 
+/// The error of a wait refused on a thread that answers a plugin server in the app.
+fn would_block() -> Error {
+    from_server(tutti_plugin_types::hosting::NoAnswer::would_block())
+}
+
 /// A reply that has failed already.
 fn failed<T: Send + 'static>(error: Error, connection: &Arc<Connection>) -> Reply<T, Error> {
     let (reply_sender, reply) = hosting::channel_or(gone);
@@ -318,7 +323,7 @@ fn request_carrying<T: Send + 'static>(
         return failed(error, connection);
     }
     let ask = Ask::Ara(ask);
-    connection.ask_with_no_answer_error(target, ask, handles, gone, move |answer| {
+    connection.ask_with_no_answer_error(target, ask, handles, (gone, would_block), move |answer| {
         take(match answer {
             Ok(Answer::Ara(answer)) => answer,
             Ok(_) => Err(another(call)),

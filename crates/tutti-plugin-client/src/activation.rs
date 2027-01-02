@@ -28,7 +28,7 @@ use tutti_plugin_types::{Report, ValueMark};
 use crate::reports::{ReportQueue, next_mark};
 use crate::values::{self, SharedValues, merge_values};
 use crate::{Editor, Plugin, Processor, Reply};
-use tutti_plugin_types::hosting::{self, NoAnswer, ReplySender};
+use tutti_plugin_types::hosting::{self, ReplySender};
 use tutti_plugin_wire::block::Shape;
 use tutti_plugin_wire::{Answer, Ask, table};
 
@@ -63,7 +63,7 @@ pub(crate) fn activate_with_room<F: Float>(
     room: usize,
 ) -> Activate<F> {
     let (connection, instance, identity, has_editor) = plugin.into_parts();
-    let (sender, reply) = hosting::channel_or(<Failed<Option<Plugin>>>::no_answer);
+    let (sender, reply) = hosting::channel::<_, Failed<Option<Plugin>>>();
     let activation = PendingActivation::<F> {
         connection: Arc::clone(&connection),
         instance,
@@ -773,7 +773,7 @@ impl Controller {
 
     /// Fails with [`ErrorKind::Gone`] once the server has ended.
     fn check_server_running(&self, call: &str) -> Result<(), Error> {
-        if self.has_ended.load(Ordering::Acquire) || self.connection.exit_status().is_some() {
+        if self.has_ended.load(Ordering::Acquire) || self.connection.is_over() {
             return Err(Error::new(
                 ErrorKind::Gone,
                 format!("{call}: the server has ended"),
@@ -1383,7 +1383,7 @@ impl ValueSetter {
     pub fn set_all(&self, values: &[(ParamId, Normalized)]) -> Result<ValueMark, Error> {
         let connection = self.connection.upgrade();
         let is_active = |connection: &Arc<Connection>| {
-            !self.has_ended.load(Ordering::Acquire) && connection.exit_status().is_none()
+            !self.has_ended.load(Ordering::Acquire) && !connection.is_over()
         };
         let Some(connection) = connection.filter(is_active) else {
             return Err(Error::new(
