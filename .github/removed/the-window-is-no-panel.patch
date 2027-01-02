@@ -1,0 +1,31 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index 66c9dc6..1771c03 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -703,21 +703,19 @@ impl Windows {
+             }
+             #[cfg(feature = "in-app")]
+             Owner::App(_) => {
+-                let panel = AppPanel::alloc(mtm).set_ivars(());
+-                // SAFETY: `NSWindow`'s designated initialiser, which a panel has, with its
+-                // argument types.
+-                let panel: Retained<AppPanel> = unsafe {
++                let panel = NSWindow::alloc(mtm);
++                // SAFETY: `NSWindow`'s designated initialiser, with its argument types.
++                let panel: Retained<NSWindow> = unsafe {
+                     msg_send![
+-                        super(panel),
++                        panel,
+                         initWithContentRect: rect,
+                         styleMask: STYLE,
+                         backing: NSBackingStoreType::Buffered,
+                         defer: false
+                     ]
+                 };
+-                // It is not one of the app's windows, which its Windows menu lists.
+                 panel.setExcludedFromWindowsMenu(true);
+-                Retained::into_super(Retained::into_super(panel))
++                panel
+             }
+         };
+         let delegate = Delegate::alloc(mtm).set_ivars(Rc::clone(&state));

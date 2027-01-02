@@ -526,11 +526,16 @@ pub(crate) fn run_as_child() {
     if let Ok(count) = std::env::var(editors::OPENER) {
         editors::open_as_child(&count);
     }
+    if std::env::var_os(editors::NO_APPLICATION).is_some() {
+        editors::open_without_an_application();
+    }
 }
 
-fn the_app_ends(how: &str) {
+/// Runs this program again with `variable` set to `value`, and gives what it said once it has
+/// ended, well.
+fn run_again(variable: &str, value: &str) -> String {
     let mut child = Command::new(std::env::current_exe().expect("this program"))
-        .env(QUITTING, how)
+        .env(variable, value)
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("starts");
@@ -548,7 +553,13 @@ fn the_app_ends(how: &str) {
     let mut said = String::new();
     std::io::Read::read_to_string(&mut child.stdout.take().expect("piped"), &mut said)
         .expect("reads");
-    assert!(status.success(), "{status}");
+    assert!(status.success(), "{status}: {said}");
+    said
+}
+
+fn the_app_ends(how: &str) {
+    let deadline = Instant::now() + LONG;
+    let said = run_again(QUITTING, how);
     let hosts: BTreeSet<u32> = said
         .lines()
         .find_map(|line| line.strip_prefix(PLAYING))

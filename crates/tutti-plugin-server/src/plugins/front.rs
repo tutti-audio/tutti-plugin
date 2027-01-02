@@ -50,8 +50,8 @@ pub(crate) enum Editors {
     /// own. They make its process an application of their own and take the process that started
     /// it for the app.
     Windows(os::Windows),
-    /// Containers in views of the app's: the front in the app on macOS. It makes no window, and
-    /// nothing of the core then reaches the application.
+    /// Containers in views of the app's, and panels of its own: the front in the app on macOS. It
+    /// makes no application of the process and changes nothing of it but the panels.
     #[cfg(all(target_os = "macos", feature = "in-app"))]
     Views(os::views::Views),
     /// No editors.
@@ -91,9 +91,7 @@ impl Editors {
         match self {
             Editors::Windows(_) => None,
             #[cfg(all(target_os = "macos", feature = "in-app"))]
-            Editors::Views(_) => matches!(ask, Ask::OpenEditor { .. }).then_some(
-                "editor: the server in your app makes no window: make one and call `open_in`",
-            ),
+            Editors::Views(_) => None,
             #[cfg(all(not(target_os = "macos"), feature = "in-app"))]
             Editors::None => is_of_editor.then_some("editor: this server has no editors"),
         }

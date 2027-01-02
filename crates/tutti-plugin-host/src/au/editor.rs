@@ -172,11 +172,7 @@ fn attach_view(
 
 impl<S: State> EditorBinding for AuPlugin<S> {
     fn has_editor(&mut self) -> bool {
-        // A unit whose process ended says it has none.
-        if !self.about.has_told_of_end {
-            self.about.has_editor = self.unit.provides_user_interface();
-        }
-        self.about.has_editor
+        self.unit.provides_user_interface()
     }
 
     fn is_open(&mut self) -> bool {

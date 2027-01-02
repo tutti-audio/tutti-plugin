@@ -7,8 +7,11 @@
 //! An editor goes into a container of the server's, which is a subview of the app's view at its
 //! top left and as large as the unit's view. The container follows its window: one that is closing
 //! closes the editor.
+//!
+//! An editor in a window of its own is in a panel of the app's ([`window`](super::window)), whose
+//! events are queued here with the containers'.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
@@ -30,6 +33,7 @@ use tutti_plugin_client::Progress;
 use tutti_plugin_host::EditorSize;
 use tutti_plugin_types::{Error, ErrorKind};
 
+use crate::os::macos::window::{Window, Windows, application_there_is, next_id};
 use crate::os::unix::Waker;
 use crate::os::{Event, WindowId};
 
@@ -83,6 +87,8 @@ pub(crate) fn keep(
     connection: &Progress,
     _: tutti_plugin_host::MainThreadMarker,
 ) -> Result<u64, Error> {
+    // Before the view is looked at: a program with no application has no window for it to be in.
+    require_application()?;
     let invalid = |why: &str| Error::new(ErrorKind::InvalidInput, format!("open: {why}"));
     let RawWindowHandle::AppKit(handle) = window.as_raw() else {
         return Err(invalid("the window has no AppKit view"));
@@ -128,28 +134,50 @@ pub(crate) fn release_closed() {
 /// A view of the app's, taken from those kept. Dropping it lets go of the view.
 pub(crate) struct KeptView(Retained<NSView>);
 
-/// The containers of one connection that have heard their window close, and the wake that has them
+/// What has happened to the containers and panels of one connection, and the wake that has it
 /// looked at.
-struct Closing {
-    windows: RefCell<VecDeque<WindowId>>,
+pub(crate) struct Happened {
+    events: RefCell<VecDeque<(WindowId, Event)>>,
     waker: Waker,
 }
 
-/// The editors of one connection inside views of the app's.
+impl Happened {
+    pub(super) fn tell(&self, id: WindowId, event: Event) {
+        self.events.borrow_mut().push_back((id, event));
+        self.waker.wake();
+    }
+
+    pub(super) fn is_closing(&self, id: WindowId) -> bool {
+        self.events
+            .borrow()
+            .iter()
+            .any(|(other, event)| *other == id && matches!(event, Event::Close))
+    }
+}
+
+/// The editors of one connection, inside views of the app's and in panels of its own.
 pub(crate) struct Views {
     connection: Progress,
-    closing: Rc<Closing>,
+    happened: Rc<Happened>,
 }
 
 impl Views {
     pub(crate) fn new(connection: Progress, waker: Waker) -> Views {
         Views {
             connection,
-            closing: Rc::new(Closing {
-                windows: RefCell::default(),
+            happened: Rc::new(Happened {
+                events: RefCell::default(),
                 waker,
             }),
         }
+    }
+
+    /// Makes a panel of the app's for an editor, hidden.
+    pub(crate) fn create_window(&mut self, title: &str) -> Result<Window, Error> {
+        require_application()?;
+        Windows::of_app(Rc::clone(&self.happened))
+            .create(title)
+            .map_err(|e| Error::new(ErrorKind::Unsupported, format!("open: {e}")))
     }
 
     /// Takes the view kept under `number` for this connection. A number is good once.
@@ -181,14 +209,10 @@ impl Views {
                 "open: not the main thread",
             ));
         };
-        thread_local! {
-            static LAST: Cell<WindowId> = const { Cell::new(0) };
-        }
-        let id = LAST.get() + 1;
-        LAST.set(id);
+        let id = next_id();
         let container = Container::alloc(main).set_ivars(Ivars {
             id,
-            closing: Rc::clone(&self.closing),
+            happened: Rc::clone(&self.happened),
             outside: RefCell::new(None),
         });
         let frame = top_left(&parent, 1.0, 1.0);
@@ -213,11 +237,23 @@ impl Views {
         Ok(ContainerView { container, parent })
     }
 
-    /// The next container whose window is closing.
+    /// The next thing that happened: a container's window closing, or something to a panel.
     pub(crate) fn poll(&mut self) -> Option<(WindowId, Event)> {
-        let id = self.closing.windows.borrow_mut().pop_front()?;
-        Some((id, Event::Close))
+        self.happened.events.borrow_mut().pop_front()
     }
+}
+
+/// Fails while the app has not made its `NSApplication`: the server makes none, and an editor of
+/// a unit in another process cannot be shown without one.
+fn require_application() -> Result<(), Error> {
+    if MainThreadMarker::new()
+        .and_then(application_there_is)
+        .is_some()
+    {
+        return Ok(());
+    }
+    let what = "open: your program has no NSApplication yet";
+    Err(Error::new(ErrorKind::Unsupported, what))
 }
 
 /// The frame of that size at the top left of `view`.
@@ -233,7 +269,7 @@ fn top_left(view: &NSView, width: f64, height: f64) -> NSRect {
 
 struct Ivars {
     id: WindowId,
-    closing: Rc<Closing>,
+    happened: Rc<Happened>,
     /// What had the keyboard last while the editor did not.
     outside: RefCell<Option<Weak<NSResponder>>>,
 }
@@ -257,8 +293,7 @@ define_class!(
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _: &NSNotification) {
             let ivars = self.ivars();
-            ivars.closing.windows.borrow_mut().push_back(ivars.id);
-            ivars.closing.waker.wake();
+            ivars.happened.tell(ivars.id, Event::Close);
         }
 
         #[unsafe(method(windowDidUpdate:))]
@@ -377,7 +412,7 @@ impl ContainerView {
     /// Whether its window is closing, and [`Views::poll`] has yet to say so.
     pub(crate) fn is_closing(&self) -> bool {
         let ivars = self.container.ivars();
-        ivars.closing.windows.borrow().contains(&ivars.id)
+        ivars.happened.is_closing(ivars.id)
     }
 
     pub(crate) fn id(&self) -> WindowId {
@@ -406,17 +441,22 @@ impl ContainerView {
     /// view and its controller past this turn ([`release_closed`]).
     pub(crate) fn begin_close(&self) {
         self.container.give_focus_back(&self.parent);
-        let units = self.container.subviews();
-        for index in 0..units.count() {
-            let unit = units.objectAtIndex(index);
-            // SAFETY: the responder after a view is its controller or superview, both alive here.
-            let controller = unsafe { unit.nextResponder() }
-                .filter(|next| next.downcast_ref::<NSViewController>().is_some());
-            CLOSED.with_borrow_mut(|closed| {
-                closed.extend(controller);
-                closed.push(Retained::into_super(unit));
-            });
-        }
+        keep_past_turn(&self.container);
+    }
+}
+
+/// Keeps the views in `holder`, and their controllers, until [`release_closed`].
+pub(super) fn keep_past_turn(holder: &NSView) {
+    let units = holder.subviews();
+    for index in 0..units.count() {
+        let unit = units.objectAtIndex(index);
+        // SAFETY: the responder after a view is its controller or superview, both alive here.
+        let controller = unsafe { unit.nextResponder() }
+            .filter(|next| next.downcast_ref::<NSViewController>().is_some());
+        CLOSED.with_borrow_mut(|closed| {
+            closed.extend(controller);
+            closed.push(Retained::into_super(unit));
+        });
     }
 }
 

@@ -1,0 +1,13 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index 66c9dc6..9e2e3ef 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -716,7 +716,7 @@ impl Windows {
+                     ]
+                 };
+                 // It is not one of the app's windows, which its Windows menu lists.
+-                panel.setExcludedFromWindowsMenu(true);
++                panel.setExcludedFromWindowsMenu(false);
+                 Retained::into_super(Retained::into_super(panel))
+             }
+         };
