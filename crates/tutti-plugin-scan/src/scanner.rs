@@ -325,7 +325,7 @@ impl Scanner {
         };
         let record = plugin.plugin.clone();
         let scanner = self.clone();
-        let (reply_sender, reply) = hosting::channel_or(|| not_scanned(NotRecorded::ResultLost));
+        let (reply_sender, reply) = hosting::channel();
         let started = thread::Builder::new()
             .name("tp-presets".to_owned())
             .spawn(move || reply_sender.send(scanner.list(&record, crawl)));

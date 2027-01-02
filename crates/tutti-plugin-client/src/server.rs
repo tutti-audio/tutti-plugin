@@ -10,6 +10,7 @@ use tutti_plugin_types::{Error, ErrorKind, Host, InstanceId, PluginSource, Ports
 
 use crate::connection::Connection;
 use crate::connection::ServerKiller;
+use crate::front::InAppConnector;
 use crate::plugin::Identity;
 use crate::reply::{another, ready};
 use tutti_plugin_types::Exit;
@@ -28,17 +29,19 @@ pub(crate) fn next_id() -> InstanceId {
     InstanceId(NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed))
 }
 
-/// A process that runs plugins for your app.
+/// What runs plugins for your app: a process of its own, or a server on your app's main thread
+/// that you [connect](Server::connect) to.
 ///
-/// If a plugin crashes or hangs, only its server is lost and your app keeps running. One server can
-/// run many plugins, but they are lost together. To keep plugins apart, start a server for each.
+/// If a plugin crashes or hangs in a server process, only that server is lost and your app keeps
+/// running. One server can run many plugins, but they are lost together. To keep plugins apart,
+/// start a server for each.
 ///
 /// A clone of a `Server` is another handle to the same server, and starts no process. Keep one
 /// wherever your app loads plugins.
 ///
 /// The server keeps running while you have the `Server` or a clone of it, one of its plugins (a
 /// [`Plugin`] or a [`Controller`](crate::Controller)) or a [`Reply`]. When the last
-/// of these is dropped, the process is killed.
+/// of these is dropped, the process is killed, or the connection closed.
 ///
 /// # Examples
 ///
@@ -105,14 +108,34 @@ pub fn load(
     host: &Host,
     timeouts: Timeouts,
 ) -> Reply<Loaded> {
+    let spawning = Server::spawn(program, timeouts);
+    load_once_started(spawning, source.into(), host.clone())
+}
+
+/// Connects to the server in your app, loads one plugin there and asks for its ports: [`load`]
+/// with a connector in the place of the program, as [`Server::connect`] is to [`Server::spawn`].
+///
+/// # Errors
+///
+/// Those of [`Server::connect`], [`Server::load`] and [`Plugin::ports`].
+pub fn load_in_app(
+    connector: &InAppConnector,
+    source: impl Into<PluginSource>,
+    host: &Host,
+    timeouts: Timeouts,
+) -> Reply<Loaded> {
+    let connecting = Server::connect(connector, timeouts);
+    load_once_started(connecting, source.into(), host.clone())
+}
+
+fn load_once_started(starting: Reply<Server>, source: PluginSource, host: Host) -> Reply<Loaded> {
     enum Stage {
         Spawning(Reply<Server>, PluginSource, Host),
         Loading(Server, Reply<(Plugin, Reports)>),
         Asking(Server, Plugin, Reports, Reply<Ports>),
         Done,
     }
-    let spawning = Server::spawn(program, timeouts);
-    let mut stage = Stage::Spawning(spawning, source.into(), host.clone());
+    let mut stage = Stage::Spawning(starting, source, host);
     hosting::from_poll(move |cx| {
         loop {
             stage = match std::mem::replace(&mut stage, Stage::Done) {
@@ -163,6 +186,29 @@ pub fn load(
     })
 }
 
+/// The [`Server`] of a connection just started, once its first message has come.
+fn once_greeted(
+    started: Result<(Arc<Connection>, Reply<()>), Error>,
+    call: &'static str,
+) -> Reply<Server> {
+    let (connection, mut greeted) = match started {
+        Ok(started) => started,
+        Err(error) => return Reply::ready(Err(error)),
+    };
+    let mut connection = Some(connection);
+    hosting::from_poll(move |cx| {
+        let answer = ready!(Pin::new(&mut greeted).poll(cx));
+        let Some(connection) = connection.take() else {
+            return Poll::Ready(Err(NoAnswer::no_answer()));
+        };
+        Poll::Ready(match answer {
+            Ok(()) => Ok(Server { connection }),
+            Err(error) if error.kind() == ErrorKind::Gone => Err(connection.start_error(call)),
+            Err(error) => Err(error),
+        })
+    })
+}
+
 impl Server {
     /// Starts a server process. The reply has the server once it is ready.
     ///
@@ -182,22 +228,35 @@ impl Server {
     ///   is not a server.
     /// - [`ErrorKind::Io`]: the system could not start the process.
     pub fn spawn(program: impl AsRef<Path>, timeouts: Timeouts) -> Reply<Server> {
-        let (connection, mut greeted) = match Connection::spawn(program.as_ref(), timeouts) {
-            Ok(spawned) => spawned,
-            Err(error) => return Reply::ready(Err(error)),
-        };
-        let mut connection = Some(connection);
-        hosting::from_poll(move |cx| {
-            let answer = ready!(Pin::new(&mut greeted).poll(cx));
-            let Some(connection) = connection.take() else {
-                return Poll::Ready(Err(NoAnswer::no_answer()));
-            };
-            Poll::Ready(match answer {
-                Ok(()) => Ok(Server { connection }),
-                Err(error) if error.kind() == ErrorKind::Gone => Err(connection.start_error()),
-                Err(error) => Err(error),
-            })
-        })
+        once_greeted(Connection::spawn(program.as_ref(), timeouts), "spawn")
+    }
+
+    /// Connects to a server that runs on your app's main thread, which `connector` leads to. The
+    /// reply has the server once that thread has taken the connection. Use one for each plugin you
+    /// want to lose alone. Dropping the reply ends the connection.
+    ///
+    /// What differs from a server [you spawn](Server::spawn):
+    ///
+    /// - A limit of `timeouts` counts from when the server takes the call, so time your app keeps
+    ///   that thread busy does not count. [`kill`](Server::kill) and a limit end the connection, not a
+    ///   process.
+    /// - The connection ends at once, waiting for nothing, and its [`Exit`] has no status.
+    /// - Dropping the last handle waits for neither the server nor the notify function.
+    /// - The server in the app is to load Audio Units alone, at first with no editors and no ARA,
+    ///   whose calls are to fail with [`ErrorKind::Unsupported`].
+    ///
+    /// On that thread, no wait of a [`Reply`] blocks: await it, or look with
+    /// [`try_wait`](Reply::try_wait).
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::TimedOut`]: the server took the connection and was not ready in time.
+    /// - [`ErrorKind::Gone`]: the server is no longer there.
+    /// - [`ErrorKind::Incompatible`]: the server was built from another version of this crate.
+    /// - [`ErrorKind::Io`]: the system could not make the channel or a thread.
+    /// - What the server refuses a connection with.
+    pub fn connect(connector: &InAppConnector, timeouts: Timeouts) -> Reply<Server> {
+        once_greeted(Connection::connect(connector.front(), timeouts), "connect")
     }
 
     /// Loads a plugin in the server.
@@ -266,7 +325,8 @@ impl Server {
         })
     }
 
-    /// Kills the server and everything it started. It does not wait.
+    /// Kills the server and everything it started. It does not wait. A
+    /// [connection to the server in your app](Server::connect) is ended instead.
     ///
     /// Use it when a plugin hangs, for example in a [menu item](Timeouts#a-plugins-menu-items),
     /// which no limit finds. Every unanswered [`Reply`] then fails with [`ErrorKind::Gone`], and
@@ -327,7 +387,9 @@ impl Server {
         self.connection.set_timeouts(timeouts);
     }
 
-    /// Returns how the server process ended, or `None` while it is running.
+    /// Returns how the server process ended, or `None` while it is running, and always for a
+    /// [connection to the server in your app](Server::connect), which is no process:
+    /// [`ended`](Server::ended) says that it has.
     ///
     /// Use it after an [`ErrorKind::Gone`] to find out whether the server crashed.
     pub fn exit_status(&self) -> Option<ExitStatus> {

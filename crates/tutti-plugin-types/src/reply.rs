@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::cell::Cell;
 use std::error;
 use std::fmt;
 use std::future::Future;
@@ -59,11 +60,26 @@ use crate::{Error, ErrorKind, Failed};
 /// another process. A plugin's window inside one of yours sends that thread messages and waits for
 /// them, so both can wait for ever. Await the reply or look with [`try_wait`](Self::try_wait)
 /// there, or wait on another thread.
+///
+/// # Threads that never block
+///
+/// A thread that answers come from must not wait for one: the main thread of an app with a plugin
+/// server in it. On such a thread, [`wait`](Self::wait), [`wait_timeout`](Self::wait_timeout) and
+/// [`wait_deadline`](Self::wait_deadline) return an answer that is there, and with none fail at
+/// once with [`ErrorKind::WrongThread`], whichever plugin the reply is of and however it is put
+/// together. A reply whose timed wait failed so is as it was. Await the reply or look with
+/// [`try_wait`](Self::try_wait) there, or wait on another thread.
+///
+/// [`wait`](Self::wait) takes the reply, so what only the reply would give back is lost with a
+/// refused one: the plugin after an activation, a deactivation or a close, and for a
+/// `CloseError` of ARA the document.
 #[must_use = "what is answered is only seen through the reply"]
 pub struct Reply<T, E = Error> {
     source: Mutex<AnswerSource<T, E>>,
     /// The error when no answer will come.
     no_answer_error: fn() -> E,
+    /// The error of a wait on a thread that never blocks.
+    would_block_error: fn() -> E,
     /// The waker of the last poll: what a look polls with, so as not to take its place.
     waker: Option<Waker>,
     /// The one thread it is answered on, if only one.
@@ -92,6 +108,26 @@ pub(crate) enum AnswerSource<T, E> {
     AlreadyTaken,
 }
 
+thread_local! {
+    /// How many [`NeverBlock`](crate::hosting::NeverBlock) of this thread live.
+    static NEVER_BLOCKS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn never_blocks() -> bool {
+    NEVER_BLOCKS
+        .try_with(|count| count.get() > 0)
+        .unwrap_or(false)
+}
+
+pub(crate) fn forbid_blocking() {
+    NEVER_BLOCKS.set(NEVER_BLOCKS.get() + 1);
+}
+
+pub(crate) fn allow_blocking_again() {
+    // Gone only as the thread ends, when nothing waits.
+    let _ = NEVER_BLOCKS.try_with(|count| count.set(count.get().saturating_sub(1)));
+}
+
 /// Wakes the thread that waits.
 struct UnparkThread(Thread);
 
@@ -109,10 +145,15 @@ impl<T, E> Reply<T, E> {
         Reply {
             source: Mutex::new(source),
             no_answer_error,
+            would_block_error: no_answer_error,
             waker: None,
             thread_binding: None,
             owners: Vec::new(),
         }
+    }
+
+    pub(crate) fn set_would_block_error(&mut self, error: fn() -> E) {
+        self.would_block_error = error;
     }
 
     pub(crate) fn add_owner(&mut self, owner: Arc<dyn Any + Send + Sync>) {
@@ -219,6 +260,17 @@ impl<T, E> Reply<T, E> {
     }
 
     fn block_until(&mut self, deadline: Option<Instant>) -> Option<Result<T, E>> {
+        if never_blocks() && deadline.is_none_or(|deadline| deadline > Instant::now()) {
+            // A look, which leaves a polling task its place.
+            let waker = self.waker.clone().unwrap_or_else(|| Waker::noop().clone());
+            return Some(match self.poll_answer(&mut Context::from_waker(&waker)) {
+                Poll::Ready(answer) => answer,
+                Poll::Pending => Err(match &self.thread_binding {
+                    Some(thread_binding) => (thread_binding.would_block_error)(),
+                    None => (self.would_block_error)(),
+                }),
+            });
+        }
         let waker = Waker::from(Arc::new(UnparkThread(thread::current())));
         let mut cx = Context::from_waker(&waker);
         loop {
@@ -294,7 +346,8 @@ impl<T, E> Reply<T, E> {
     /// # Errors
     ///
     /// The call failed, [no answer will come](Self#when-no-answer-will-come), or waiting would
-    /// keep the answer from coming: see [Replies of one thread](Self#replies-of-one-thread).
+    /// keep the answer from coming: see [Replies of one thread](Self#replies-of-one-thread) and
+    /// [Threads that never block](Self#threads-that-never-block).
     pub fn wait(mut self) -> Result<T, E> {
         if let Some(thread_binding) = &self.thread_binding {
             let would_block_error = thread_binding.would_block_error;
