@@ -10,6 +10,11 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 filter = 'package(tutti-plugin-server) & binary(in_app) & test(/^a_unit_that_ends|^the_app_ends/)'
 threads-required = "num-test-threads"
 
+# Many opens in a row, some of which may each take the server's limit of 30 seconds to fail.
+[[profile.default.overrides]]
+filter = 'package(tutti-plugin-server) & binary(in_app) & test(/again_and_again|at_once/)'
+slow-timeout = { period = "60s", terminate-after = 15 }
+
 # It prints which app was in front at each step, as a runner may not let a program come to the front.
 [[profile.default.overrides]]
 filter = 'package(tutti-plugin-server) & binary(process) & test(/^floating::/)'

@@ -29,7 +29,7 @@ use tutti_plugin_client::{
     Loaded, Offer, Output, Process, Processor, Progress, Reply, Server, Setup, StatePurpose,
     Timeouts, TryWaitError, load_in_app,
 };
-use tutti_plugin_server::{InAppServer, MainThreadMarker, in_app_state};
+use tutti_plugin_server::{InAppServer, MainThreadMarker, in_app_state, set_in_app_open_limit};
 use tutti_plugin_types::InstanceId;
 use tutti_plugin_wire::{Ask, MAX_MESSAGE, Message, Unnumbered, ara};
 
@@ -529,6 +529,9 @@ fn quitting(how: &str) -> ! {
 pub(crate) fn run_as_child() {
     if let Ok(how) = std::env::var(QUITTING) {
         quitting(&how);
+    }
+    if let Ok(count) = std::env::var(editors::OPENER) {
+        editors::open_as_child(&count);
     }
 }
 

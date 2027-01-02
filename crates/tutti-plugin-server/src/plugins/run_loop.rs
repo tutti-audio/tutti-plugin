@@ -36,6 +36,8 @@ impl Plugins {
                 deadline = Some(deadline.map_or(due, |other| other.min(due)));
             }
         }
+        // A plugin that never makes its editor wakes nothing.
+        deadline = deadline.into_iter().chain(self.open_deadline()).min();
         #[cfg_attr(not(feature = "in-app"), allow(irrefutable_let_patterns))]
         if let Editors::Windows(windows) = &self.fronted.editors {
             windows.watch(None, &mut watch);

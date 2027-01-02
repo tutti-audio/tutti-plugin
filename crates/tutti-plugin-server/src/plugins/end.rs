@@ -58,17 +58,17 @@ impl Plugins {
 
     #[cfg(target_os = "macos")]
     /// What is here and what still waits, in words, for a trial that gives up on an answer.
-    pub(crate) fn describe(&self) -> String {
+    pub(crate) fn describe(&mut self) -> String {
         let loading: Vec<_> = self.pending_loads.iter().map(|l| (l.call, l.id)).collect();
         let opening: Vec<_> = self.pending_opens.iter().map(|o| o.describe()).collect();
         let mut instances: Vec<_> = self
             .plugins
-            .iter()
+            .iter_mut()
             .map(|(id, instance)| (*id, instance.describe()))
             .collect();
         instances.sort_by_key(|(id, _)| id.0);
         format!(
-            "calls with no answer {:?}; loading (call, plugin) {loading:?}; opening (call, plugin) \
+            "calls with no answer {:?}; loading (call, plugin) {loading:?}; opening (call, plugin, for) \
              {opening:?}; editors to close {:?}; plugins {instances:?}",
             self.unanswered, self.editors_to_close,
         )

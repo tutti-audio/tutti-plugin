@@ -150,6 +150,13 @@ pub fn in_app_state() -> String {
     })
 }
 
+/// Puts another limit on how long the servers of this program wait for a plugin to make its
+/// editor, for a trial; `None` for the usual one.
+#[doc(hidden)]
+pub fn set_in_app_open_limit(limit: Option<std::time::Duration>) {
+    crate::plugins::set_open_limit(limit);
+}
+
 /// A server while it lives.
 pub(super) struct Guard {
     front: &'static MainFront,
