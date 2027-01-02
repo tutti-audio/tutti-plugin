@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_au::{
     Parameter, ParameterAddress, ParameterFlags, ParameterUnit, Plugin, State as Activity,
@@ -29,6 +30,49 @@ pub(crate) struct AuParam {
     /// `None` when it declares none that holds a value.
     pub(crate) range: Option<ParamRange>,
     parameter: Parameter,
+}
+
+/// A range as a block reads it. The unit can move one while it plays, as a filter does whose
+/// highest cutoff is a part of the sample rate, and says so on the main thread alone, also after
+/// the activation it moved with.
+pub(crate) struct BlockRange {
+    /// The two ends, each the bits of an `f32`. Two NaNs where there is no range.
+    ends: AtomicU64,
+    is_stepped: bool,
+}
+
+impl BlockRange {
+    pub(crate) fn new(param: &AuParam) -> BlockRange {
+        BlockRange {
+            ends: AtomicU64::new(packed(param.range)),
+            is_stepped: param.range.is_some_and(|range| range.steps().is_some()),
+        }
+    }
+
+    /// Relaxed, here and in [`load`](Self::load): one word that stands for itself.
+    pub(crate) fn store(&self, range: Option<ParamRange>) {
+        self.ends.store(packed(range), Ordering::Relaxed);
+    }
+
+    /// `None` for a parameter that has none.
+    pub(crate) fn load(&self) -> Option<ParamRange> {
+        let ends = self.ends.load(Ordering::Relaxed);
+        let min = f64::from(f32::from_bits((ends >> 32) as u32));
+        let max = f64::from(f32::from_bits(ends as u32));
+        let range = ParamRange::new(min..=max).ok()?;
+        match self.is_stepped.then(|| whole_steps(min, max)).flatten() {
+            None => Some(range),
+            Some(steps) => range.with_steps(steps).ok(),
+        }
+    }
+}
+
+fn packed(range: Option<ParamRange>) -> u64 {
+    // The ends were `f32`s of the unit's.
+    let (min, max) = range.map_or((f32::NAN, f32::NAN), |range| {
+        (range.start() as f32, range.end() as f32)
+    });
+    (u64::from(min.to_bits()) << 32) | u64::from(max.to_bits())
 }
 
 /// The parameters in slot order.
@@ -68,6 +112,10 @@ fn steps(parameter: &Parameter) -> Option<NonZeroU32> {
         return None;
     }
     let (min, max) = ends(parameter);
+    whole_steps(min, max)
+}
+
+fn whole_steps(min: f64, max: f64) -> Option<NonZeroU32> {
     let count = max - min;
     let is_whole = min.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(&count);
     // A whole number of a `u32`'s range.
