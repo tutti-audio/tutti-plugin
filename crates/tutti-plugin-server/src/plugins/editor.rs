@@ -200,7 +200,11 @@ impl EditorPlace {
             }
             #[cfg(all(target_os = "macos", feature = "in-app"))]
             EditorPlace::View(view) => editor.set_size(size).inspect(|()| {
-                view.resize(size);
+                // What the unit's view took: it may clamp, and one with no size yet is 600 by
+                // 400 whatever was asked.
+                if let Ok(taken) = editor.size() {
+                    view.resize(taken);
+                }
             }),
         }
     }

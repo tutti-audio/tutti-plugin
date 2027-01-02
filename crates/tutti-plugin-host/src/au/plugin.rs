@@ -37,7 +37,6 @@ pub(crate) struct AuPlugin<S: Activity = Inactive> {
 #[derive(Debug)]
 pub(crate) struct About {
     pub(crate) editor: AuEditorSlot,
-    /// What the last open of the editor has got to, shared with that open.
     pub(crate) name: String,
     pub(crate) vendor: Option<String>,
     pub(crate) version: Option<String>,

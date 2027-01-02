@@ -12,9 +12,15 @@ use std::time::{Duration, Instant};
 use libtest_mimic::Trial;
 use objc2::rc::{Retained, Weak, autoreleasepool};
 use objc2::runtime::AnyObject;
-use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSView,
+    NSViewFrameDidChangeNotification, NSWindow, NSWindowStyleMask,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize,
+    NSString,
+};
 use tutti_plugin_client::raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
@@ -510,6 +516,101 @@ fn the_editor_stays_at_the_top_left_of_a_view_that_is_resized() {
     }
 }
 
+struct ClampIvars {
+    most: NSSize,
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no rule for subclasses, and there is no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ClampIvars]
+    struct Clamp;
+
+    impl Clamp {
+        /// Takes back what is over the most, as a view that clamps in `setFrameSize:`.
+        #[unsafe(method(resized:))]
+        fn resized(&self, told: &NSNotification) {
+            let Some(view) = told.object().and_then(|of| of.downcast::<NSView>().ok()) else {
+                return;
+            };
+            let (size, most) = (view.frame().size, self.ivars().most);
+            let clamped = NSSize::new(size.width.min(most.width), size.height.min(most.height));
+            if clamped != size {
+                view.setFrameSize(clamped);
+            }
+        }
+    }
+);
+
+impl Clamp {
+    /// Lets `view` be no larger than `most`, from now on.
+    fn new(view: &NSView, most: NSSize) -> Retained<Clamp> {
+        let clamp = Clamp::alloc(marker()).set_ivars(ClampIvars { most });
+        // SAFETY: `NSObject`'s designated initialiser.
+        let clamp: Retained<Clamp> = unsafe { msg_send![super(clamp), init] };
+        view.setPostsFrameChangedNotifications(true);
+        // SAFETY: the method takes the notification, and the name is AppKit's.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                &clamp,
+                sel!(resized:),
+                Some(NSViewFrameDidChangeNotification),
+                Some(view),
+            );
+        }
+        clamp
+    }
+}
+
+/// After a resize the container is as large as the unit's view, whatever was asked.
+fn a_resize_leaves_the_container_as_large_as_the_units_view() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (_window, view) = window(false);
+    let size = open(&mut loaded, &view);
+    let container = the_container(&view);
+    let unit = container.subviews().objectAtIndex(0);
+    let at_the_top = |size: EditorSize| {
+        let (width, height) = (f64::from(size.width), f64::from(size.height));
+        (0.0, VIEW.height - height, width, height)
+    };
+    let more = |width, height| EditorSize::new(size.width + width, size.height + height);
+    let mut editor = loaded.plugin.editor().expect("an editor");
+
+    // Apple's delay has one size.
+    assert!(!drive(&mut editor.can_resize()).expect("answers"));
+    assert_eq!(
+        drive(&mut editor.resize(more(100, 80))).expect("answers"),
+        size
+    );
+    assert_eq!(position(&container), at_the_top(size));
+
+    // The same view, as one that resizes.
+    unit.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    let larger = more(100, 80);
+    assert_eq!(drive(&mut editor.resize(larger)).expect("resizes"), larger);
+    assert_eq!(position(&container), at_the_top(larger));
+
+    // And one that takes no more than some size.
+    let most = more(140, 110);
+    let _clamp = Clamp::new(&unit, NSSize::new(most.width.into(), most.height.into()));
+    assert_eq!(
+        drive(&mut editor.resize(more(300, 200))).expect("resizes"),
+        most
+    );
+    assert_eq!(position(&container), at_the_top(most));
+
+    // As after `set_size` alone.
+    drive(&mut editor.set_size(larger)).expect("sets");
+    assert_eq!(position(&container), at_the_top(larger));
+    drive(&mut editor.set_size(more(300, 200))).expect("sets");
+    assert_eq!(position(&container), at_the_top(most));
+}
+
 /// A unit that changes the size of its view is followed, and the app is told.
 fn a_size_the_unit_takes_is_followed() {
     application();
@@ -974,6 +1075,7 @@ pub(super) fn trials() -> Vec<Trial> {
         a_close_on_its_way_lets_go_of_the_units_view_and_the_apps,
         the_editor_stays_at_the_top_left_of_a_view_that_is_resized,
         a_size_the_unit_takes_is_followed,
+        a_resize_leaves_the_container_as_large_as_the_units_view,
         the_keyboard_is_left_alone_when_the_editor_does_not_have_it,
         a_view_is_taken_on_the_main_thread_alone,
         the_app_may_let_its_view_go_before_the_open_is_served,
