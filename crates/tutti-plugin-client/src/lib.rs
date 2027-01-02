@@ -64,6 +64,9 @@
 //! [`Controller`]s and every [`Reply`]. The process is then killed, together with anything a plugin
 //! started. A [`Processor`] does not keep the server running.
 //!
+//! A [connection to a server in your app](Server::connect) ends the same ways but for the crash of
+//! a process, and its [`Exit`] has no status.
+//!
 //! A server that takes too long is killed as hanging: each call has a limit, and so has each block
 //! of audio, but for a plugin's [menu item](Timeouts#a-plugins-menu-items). Set your own with
 //! [`Server::set_timeouts`]. You can also kill a server, from any thread, with a [`ServerKiller`].
@@ -79,7 +82,8 @@
 //! # What can wait
 //!
 //! Only [`Server::spawn`], the `wait` methods of a [`Reply`] and [`Processor::recv_deadline`] wait
-//! for the server. Everything else returns at once, with two exceptions:
+//! for the server. On a thread that runs a server in your app, the `wait` methods do not: they
+//! [fail at once](Reply#threads-that-never-block). Everything else returns at once, with two exceptions:
 //!
 //! - Dropping the last handle of a server waits for the host's notify function, if that is running.
 //!   The function must not wait for the thread that drops it.
@@ -100,11 +104,12 @@
 //!
 //! # Threads
 //!
-//! Each server uses three threads in your app: `tp-server-read` receives answers and runs the
+//! Each server process uses three threads in your app: `tp-server-read` receives answers and runs the
 //! notify function, `tp-server-write` sends requests, and `tp-server-wait` waits for the process to
 //! end. One more thread serves them all: `tp-server-limits` holds them to their [`Timeouts`]. It
 //! starts with the first server, stays for as long as your app runs, and sleeps while there is no
-//! limit to watch.
+//! limit to watch. A [connection to a server in your app](Server::connect) has no process to wait
+//! for, and so no `tp-server-wait`.
 //!
 //! # Features
 //!
@@ -119,6 +124,7 @@ mod answer;
 pub mod ara;
 mod connection;
 mod editor;
+mod front;
 mod gestures;
 mod group;
 mod limit_thread;
@@ -137,10 +143,13 @@ mod workgroup;
 pub use activation::{Activate, Close, Controller, Deactivate, ValueSetter};
 pub use connection::ServerKiller;
 pub use editor::Editor;
+pub use front::InAppConnector;
+#[doc(hidden)]
+pub use front::{Front, Offer, Progress};
 pub use plugin::Plugin;
 pub use processor::Processor;
 pub use reports::Reports;
-pub use server::{Loaded, Server, load};
+pub use server::{Loaded, Server, load, load_in_app};
 pub use watchdog::Timeouts;
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
 pub use futures_core;
@@ -179,6 +188,7 @@ const _: () = {
     const fn send<T: Send>() {}
     send::<Server>();
     send::<ServerKiller>();
+    send::<InAppConnector>();
     send::<ValueSetter>();
     send::<Reports>();
     send::<Plugin>();

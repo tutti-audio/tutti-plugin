@@ -1,4 +1,5 @@
-//! One server process and the three threads that serve it.
+//! The connection to one server, a process or the app's own, and the threads that serve it: three
+//! for a process, and no wait thread without one.
 //!
 //! The app's handles share a [`Connection`]; the threads share only [`Shared`], so the last
 //! handle's drop is the end of the server wherever it happens. The reader thread makes handles (a
@@ -29,6 +30,7 @@ use tutti_rt_lock::Mutex;
 use tutti_units::Normalized;
 
 use crate::answer::FromAnswer;
+use crate::front::{Front, Offer, Progress};
 use crate::group::{Group, Leader};
 use crate::limit_thread;
 use crate::notice_tracker::NoticeTracker;
@@ -54,11 +56,21 @@ pub(crate) struct Connection {
     writer: Option<JoinHandle<()>>,
 }
 
+/// What serves a connection.
+enum ServedBy {
+    /// A process the client started.
+    Process { group: Group, id: u32 },
+    /// A front in the app's own process. There is nothing to kill: the channel is shut instead.
+    InApp { stop: ShutdownHandle },
+}
+
 pub(crate) struct Shared {
-    group: Group,
-    id: u32,
+    served_by: ServedBy,
+    /// The process's status, once the system has given it.
     exit: OnceLock<ExitStatus>,
-    /// Why the process was killed, [`CAUSE_KILLED`] or [`CAUSE_TIMED_OUT`], or 0.
+    /// How the connection ended, recorded by [`end`](Shared::end): from then on it is over.
+    ended: OnceLock<Exit>,
+    /// Why the server was killed, [`CAUSE_KILLED`] or [`CAUSE_TIMED_OUT`], or 0.
     kill_cause: AtomicU8,
     state: Mutex<State>,
 }
@@ -67,14 +79,70 @@ const CAUSE_KILLED: u8 = 1;
 const CAUSE_TIMED_OUT: u8 = 2;
 
 impl Shared {
-    /// Kills the process, for `cause` if nothing killed it before.
+    fn new(served_by: ServedBy, state: State) -> Shared {
+        Shared {
+            served_by,
+            exit: OnceLock::new(),
+            ended: OnceLock::new(),
+            kill_cause: AtomicU8::new(0),
+            state: Mutex::new(state),
+        }
+    }
+
+    /// Kills the process of a server that is one.
+    fn kill_process(&self) {
+        if let ServedBy::Process { group, .. } = &self.served_by {
+            group.kill();
+        }
+    }
+
+    /// Waits for the process of a server that is one, and returns its status.
+    fn wait_process(&self, leader: &mut Leader) -> Option<ExitStatus> {
+        match &self.served_by {
+            ServedBy::Process { group, .. } => group.wait(leader).ok(),
+            ServedBy::InApp { .. } => None,
+        }
+    }
+
+    /// Kills the server, for `cause` if nothing ended it before. It never waits, allocates or
+    /// frees: the threads that find the channel at its end do the rest.
     fn kill(&self, cause: u8) {
-        if self.exit.get().is_none() {
+        if !self.is_over() {
             let _ = self
                 .kill_cause
                 .compare_exchange(0, cause, Ordering::AcqRel, Ordering::Acquire);
         }
-        self.group.kill();
+        match &self.served_by {
+            ServedBy::Process { .. } => self.kill_process(),
+            ServedBy::InApp { stop } => stop.shutdown(),
+        }
+    }
+
+    /// The one place a connection ends: records how, once, and tells every processor that waits,
+    /// however long its deadline. It waits for neither the server nor the app.
+    fn end(&self) -> Exit {
+        // Recorded before the lock: who registers under it finds the record or is found here.
+        let exit = *self.ended.get_or_init(|| self.server_exit());
+        let mut state = self.state();
+        let (exchanges, end_flags) = (
+            mem::take(&mut state.exchanges),
+            mem::take(&mut state.end_flags),
+        );
+        State::end(exchanges, end_flags);
+        exit
+    }
+
+    fn is_over(&self) -> bool {
+        self.ended.get().is_some()
+    }
+
+    /// Kills a server past a limit. With no process to wait for, the connection ends here, also
+    /// while the reader is kept by a notify function.
+    fn time_out(&self) {
+        self.kill(CAUSE_TIMED_OUT);
+        if let ServedBy::InApp { .. } = self.served_by {
+            self.end();
+        }
     }
 
     fn server_exit(&self) -> Exit {
@@ -86,6 +154,9 @@ impl Shared {
         Exit::new(self.exit_status(), cause)
     }
 }
+
+/// The errors of a reply whose answer can no longer come, and of a wait that is refused.
+pub(crate) type ReplyErrors<E> = (fn() -> E, fn() -> E);
 
 /// A message for the writer's thread.
 struct OutgoingMessage(wire::Numbered, Vec<OwnedHandle>);
@@ -103,8 +174,10 @@ struct State {
     block_time_call: Option<u64>,
     /// When it was last asked.
     block_time_asked_at: Instant,
-    /// When the server was started, until its first message.
-    first_message_awaited_since: Option<Instant>,
+    first_message: FirstMessage,
+    /// What a server in the app's process has taken; `None` for a process, whose limits count
+    /// from when a call is made.
+    progress: Option<Progress>,
     /// Set once the server has ended and every call has failed.
     exit: Option<Exit>,
     exit_reply_senders: Vec<ReplySender<Exit>>,
@@ -122,7 +195,8 @@ impl State {
             timeouts: Timeouts::new(),
             block_time_call: None,
             block_time_asked_at: Instant::now(),
-            first_message_awaited_since: None,
+            first_message: FirstMessage::Received,
+            progress: None,
             exit: None,
             exit_reply_senders: Vec::new(),
         }
@@ -146,7 +220,17 @@ struct PendingCall {
     /// The plugin whose values the call carries.
     values_plugin: Option<InstanceId>,
     /// When its limit counts from: when it was made, or the last answer to an earlier call.
-    limit_counts_from: Instant,
+    /// `None` until a server in the app's process is seen to have taken it.
+    limit_counts_from: Option<Instant>,
+}
+
+/// The server's first message, which has a limit of its own.
+#[derive(Clone, Copy)]
+enum FirstMessage {
+    /// A server in the app's process has not taken the connection yet.
+    NotTaken,
+    AwaitedSince(Instant),
+    Received,
 }
 
 /// How many values may wait for one controller before only the latest of each parameter is kept.
@@ -220,6 +304,29 @@ impl State {
         Some(self.last_call)
     }
 
+    /// What the limit of a call made now counts from.
+    fn count_new_call_from(&self) -> Option<Instant> {
+        match self.progress {
+            Some(_) => None,
+            None => Some(Instant::now()),
+        }
+    }
+
+    /// Starts the limits of what a server in the app's process has taken since the last look.
+    fn count_what_was_taken(&mut self, now: Instant) {
+        let Some(progress) = &self.progress else {
+            return;
+        };
+        if matches!(self.first_message, FirstMessage::NotTaken) && progress.has_taken_connection() {
+            self.first_message = FirstMessage::AwaitedSince(now);
+        }
+        for (&number, call) in &mut self.calls {
+            if call.limit_counts_from.is_none() && progress.has_taken(number) {
+                call.limit_counts_from = Some(now);
+            }
+        }
+    }
+
     /// Queues a request that is answered, what waits for the plugin's controller ahead of it.
     /// Gives the answer back when there is no queue.
     #[expect(clippy::type_complexity, reason = "the answer is handed back")]
@@ -242,7 +349,7 @@ impl State {
             notify,
             answer,
             values_plugin: None,
-            limit_counts_from: Instant::now(),
+            limit_counts_from: self.count_new_call_from(),
         };
         self.calls.insert(call, pending_call);
         Ok(())
@@ -294,7 +401,7 @@ impl State {
             notify,
             answer: Box::new(|_| {}),
             values_plugin: Some(plugin),
-            limit_counts_from: Instant::now(),
+            limit_counts_from: self.count_new_call_from(),
         };
         self.calls.insert(call, pending_call);
     }
@@ -311,7 +418,7 @@ impl State {
 
     /// Whether the oldest call of a kind is past its limit.
     fn has_overdue_call(&self, now: Instant) -> bool {
-        if let Some(since) = self.first_message_awaited_since
+        if let FirstMessage::AwaitedSince(since) = self.first_message
             && let Some(limit) = self.timeouts.spawn
             && is_past_limit(since, limit, now)
         {
@@ -339,7 +446,8 @@ impl State {
             .any(|(_, call)| {
                 self.timeouts
                     .limit_for(call.kind)
-                    .is_some_and(|limit| is_past_limit(call.limit_counts_from, limit, now))
+                    .zip(call.limit_counts_from)
+                    .is_some_and(|(limit, since)| is_past_limit(since, limit, now))
             })
     }
 
@@ -347,6 +455,7 @@ impl State {
     /// asks after a block when that is due.
     fn check_limits(&mut self) -> Result<(), ()> {
         let now = Instant::now();
+        self.count_what_was_taken(now);
         if self.has_overdue_call(now) {
             return Err(());
         }
@@ -372,12 +481,12 @@ impl Shared {
         let mut state = self.state();
         let tick = state
             .timeouts
-            .check_interval(state.first_message_awaited_since.is_some())?;
+            .check_interval(!matches!(state.first_message, FirstMessage::Received))?;
         state.queue.as_ref()?;
         // What it asks is queued, never written here: the writer may be stuck.
         if state.check_limits().is_err() {
             drop(state);
-            self.kill(CAUSE_TIMED_OUT);
+            self.time_out();
         }
         Some(tick)
     }
@@ -416,18 +525,14 @@ impl Connection {
         let handles = share.handles(leader.child());
 
         let (queue, queued) = mpsc::channel();
-        let shared = Arc::new(Shared {
+        let mut state = State::new(queue);
+        state.timeouts = timeouts;
+        state.first_message = FirstMessage::AwaitedSince(Instant::now());
+        let served_by = ServedBy::Process {
             group,
             id: leader.id(),
-            exit: OnceLock::new(),
-            kill_cause: AtomicU8::new(0),
-            state: Mutex::new({
-                let mut state = State::new(queue);
-                state.timeouts = timeouts;
-                state.first_message_awaited_since = Some(Instant::now());
-                state
-            }),
-        });
+        };
+        let shared = Arc::new(Shared::new(served_by, state));
         // From here a failure drops the connection, which kills the server and ends the threads that started.
         let mut connection = Connection {
             shared: Arc::clone(&shared),
@@ -450,14 +555,14 @@ impl Connection {
                 })
         };
         if let Err(e) = waiter {
-            shared.group.kill();
-            let _ = shared.group.wait(&mut leader);
+            shared.kill_process();
+            let _ = shared.wait_process(&mut leader);
             return Err(failed("no thread to wait for the server", e));
         }
         let _ = leader_sender.send(leader);
         // After the wait has its thread, which reaps the server if this one does not start.
         limit_thread::enforce_limits_of(&shared).map_err(|e| {
-            shared.group.kill();
+            shared.kill_process();
             failed("no thread to judge its limits", e)
         })?;
         let (hello, hello_reply) = hosting::channel();
@@ -465,7 +570,7 @@ impl Connection {
             let shared = Arc::clone(&shared);
             thread::Builder::new()
                 .name("tp-server-read".to_owned())
-                .spawn(move || read_messages(&shared, receiver, hello, &exit_receiver))
+                .spawn(move || read_messages(&shared, receiver, hello, Some(&exit_receiver)))
         };
         connection.reader = Some(reader.map_err(|e| failed("no thread to read", e))?);
         let writer = {
@@ -486,19 +591,65 @@ impl Connection {
         Ok((Arc::new(connection), hello_reply))
     }
 
-    /// Why a server that sent no first message is gone.
-    pub(crate) fn start_error(&self) -> Error {
+    /// Offers `front` a connection and returns it at once, with the server's first message to
+    /// come.
+    pub(crate) fn connect(
+        front: &dyn Front,
+        timeouts: Timeouts,
+    ) -> Result<(Arc<Connection>, Reply<()>), Error> {
+        let failed = |what: &str, e: std::io::Error| {
+            Error::new(ErrorKind::Io, format!("connect: {what}")).with_source(e)
+        };
+        let (sender, receiver, end) = channel(MAX_MESSAGE).map_err(|e| failed("no channel", e))?;
+        let stop = receiver.shutdown_handle();
+        let progress = Progress::default();
+        let (queue, queued) = mpsc::channel();
+        let mut state = State::new(queue);
+        state.timeouts = timeouts;
+        state.first_message = FirstMessage::NotTaken;
+        state.progress = Some(progress.clone());
+        let served_by = ServedBy::InApp { stop: stop.clone() };
+        let shared = Arc::new(Shared::new(served_by, state));
+        let mut connection = Connection {
+            shared: Arc::clone(&shared),
+            stop: stop.clone(),
+            reader: None,
+            writer: None,
+        };
+        limit_thread::enforce_limits_of(&shared).map_err(|e| failed("no thread to judge", e))?;
+        let (hello, hello_reply) = hosting::channel();
+        let reader = {
+            let shared = Arc::clone(&shared);
+            thread::Builder::new()
+                .name("tp-server-read".to_owned())
+                .spawn(move || read_messages(&shared, receiver, hello, None))
+        };
+        connection.reader = Some(reader.map_err(|e| failed("no thread to read", e))?);
+        let writer = thread::Builder::new()
+            .name("tp-server-write".to_owned())
+            .spawn(move || write_messages(sender, &queued, &stop));
+        connection.writer = Some(writer.map_err(|e| failed("no thread to write", e))?);
+        front.accept(Offer { end, progress })?;
+        Ok((Arc::new(connection), hello_reply))
+    }
+
+    /// Why a server that sent no first message is gone, for the call named `call`.
+    pub(crate) fn start_error(&self, call: &str) -> Error {
         match self.shared.server_exit().cause() {
             ExitCause::TimedOut => Error::new(
                 ErrorKind::TimedOut,
-                "spawn: the server sent no first message in time",
+                format!("{call}: the server sent no first message in time"),
             ),
-            _ => gone("spawn", self.shared.exit_status()),
+            _ => gone(call, self.shared.exit_status()),
         }
     }
 
     pub(crate) fn kill(&self) {
         self.shared.kill(CAUSE_KILLED);
+        // With no process to wait for, over at once, whatever the reader is doing.
+        if let ServedBy::InApp { .. } = self.shared.served_by {
+            self.shared.end();
+        }
     }
 
     pub(crate) fn killer(&self) -> ServerKiller {
@@ -509,6 +660,11 @@ impl Connection {
 
     pub(crate) fn exit_status(&self) -> Option<ExitStatus> {
         self.shared.exit_status()
+    }
+
+    /// Whether the connection has ended, which does not wait and takes no lock.
+    pub(crate) fn is_over(&self) -> bool {
+        self.shared.is_over()
     }
 
     pub(crate) fn ended(self: &Arc<Connection>) -> Reply<Exit> {
@@ -531,7 +687,8 @@ impl Connection {
         state
             .calls
             .values_mut()
-            .for_each(|call| call.limit_counts_from = now);
+            .filter_map(|call| call.limit_counts_from.as_mut())
+            .for_each(|since| *since = now);
         drop(state);
         limit_thread::recheck_limits();
     }
@@ -618,13 +775,15 @@ impl Connection {
     }
 
     pub(crate) fn allow_foreground(&self) {
-        tutti_plugin_child::allow_foreground(self.shared.id);
+        // A server in the app's process has the app's standing already.
+        if let ServedBy::Process { id, .. } = self.shared.served_by {
+            tutti_plugin_child::allow_foreground(id);
+        }
     }
 
     pub(crate) fn editor_open(&self, plugin: InstanceId) -> bool {
         let state = self.shared.state();
-        self.shared.exit_status().is_none()
-            && state.plugins.get(&plugin).is_some_and(|p| p.is_editor_open)
+        !self.shared.is_over() && state.plugins.get(&plugin).is_some_and(|p| p.is_editor_open)
     }
 
     /// The counts of `plugin`'s controller, as last told, with the notices that did not fit here.
@@ -680,8 +839,8 @@ impl Connection {
 
     pub(crate) fn flag_at_exit(&self, flag: Weak<AtomicBool>) {
         let mut state = self.shared.state();
-        // Under the lock the exit watcher takes after it has recorded the exit.
-        if self.shared.exit_status().is_some() {
+        // Under the lock that `end` takes after it has recorded the end.
+        if self.shared.is_over() {
             if let Some(flag) = flag.upgrade() {
                 flag.store(true, Ordering::Release);
             }
@@ -695,8 +854,8 @@ impl Connection {
     /// `alive`, when the server ends; at once if it has.
     pub(crate) fn disconnect_at_exit(&self, exchange: DisconnectHandle, alive: Weak<()>) {
         let mut state = self.shared.state();
-        // Under the lock the exit watcher takes after it has recorded the exit.
-        if self.shared.exit_status().is_some() {
+        // Under the lock that `end` takes after it has recorded the end.
+        if self.shared.is_over() {
             exchange.disconnect();
         } else {
             state
@@ -748,7 +907,8 @@ impl Connection {
         handles: Vec<OwnedHandle>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
     ) -> Reply<T, E> {
-        self.ask_with_no_answer_error(plugin, ask, handles, E::no_answer, take)
+        let errors = (E::no_answer as fn() -> E, E::would_block as fn() -> E);
+        self.ask_with_no_answer_error(plugin, ask, handles, errors, take)
     }
 
     /// [`ask_with_handles`](Self::ask_with_handles) for an error that is not [`NoAnswer`].
@@ -757,10 +917,11 @@ impl Connection {
         plugin: InstanceId,
         ask: Ask<'_>,
         handles: Vec<OwnedHandle>,
-        gone: fn() -> E,
+        (gone, would_block): ReplyErrors<E>,
         take: impl FnOnce(Result<Answer, Error>) -> Result<T, E> + Send + 'static,
     ) -> Reply<T, E> {
         let (reply_sender, reply) = hosting::channel_or(gone);
+        let reply = hosting::with_would_block(reply, would_block);
         let answer = move |answer| reply_sender.send(take(answer));
         if let Err((answer, error)) = self.send(plugin, ask, handles, Box::new(answer)) {
             answer(Err(error));
@@ -815,6 +976,7 @@ pub struct ServerKiller {
 
 impl ServerKiller {
     /// Kills the server and everything it started, as [`Server::kill`](crate::Server::kill) does.
+    /// A [connection to the server in your app](crate::Server::connect) is ended instead.
     ///
     /// It never waits, allocates or frees, so an audio thread can call it on a server that does not
     /// answer in time. Drop the `ServerKiller` elsewhere: the drop may free memory.
@@ -843,7 +1005,7 @@ impl std::fmt::Debug for ServerKiller {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        self.shared.group.kill();
+        self.shared.kill_process();
         self.stop.shutdown();
         // Nothing is left to answer: every reply keeps the connection. The notify functions are not run.
         let (left, exchanges, end_flags) = {
@@ -864,6 +1026,11 @@ impl Drop for Connection {
             plugin.reports.close();
         }
         drop(left);
+        // A server in the app's process answers on a thread of the app's, which this may be, so
+        // nothing of that connection is waited for: its threads end by themselves.
+        if let ServedBy::InApp { .. } = self.shared.served_by {
+            return;
+        }
         let this = thread::current().id();
         for thread in [self.writer.take(), self.reader.take()]
             .into_iter()
@@ -901,18 +1068,11 @@ fn wait_for_exit(
     stop: &ShutdownHandle,
     exit_sender: &SyncSender<()>,
 ) {
-    if let Ok(status) = shared.group.wait(&mut leader) {
+    if let Some(status) = shared.wait_process(&mut leader) {
         let _ = shared.exit.set(status);
     }
     stop.shutdown();
-    // Every processor that waits, however long its deadline, is told at once.
-    let mut state = shared.state();
-    let (exchanges, end_flags) = (
-        mem::take(&mut state.exchanges),
-        mem::take(&mut state.end_flags),
-    );
-    State::end(exchanges, end_flags);
-    drop(state);
+    shared.end();
     // The reader may be gone, and then nothing waits for this.
     let _ = exit_sender.send(());
 }
@@ -949,7 +1109,7 @@ fn read_messages(
     shared: &Shared,
     mut channel: ChannelReceiver,
     hello: ReplySender<()>,
-    exit_receiver: &Receiver<()>,
+    exit_receiver: Option<&Receiver<()>>,
 ) {
     let mut message = Vec::new();
     let mut next = |message: &mut Vec<u8>| channel.recv(message).is_ok();
@@ -957,7 +1117,7 @@ fn read_messages(
     // Dropped without an answer only when the process has ended, so that its status is there.
     let mut hello = Some(hello);
     if let Some(first) = first {
-        shared.state().first_message_awaited_since = None;
+        shared.state().first_message = FirstMessage::Received;
         let hello_reply = match first {
             Ok(first) => check_hello_version(&first),
             Err(error) => Err(Error::new(
@@ -978,13 +1138,18 @@ fn read_messages(
         }
     }
 
-    // The channel has ended. The process goes too, and what waits is answered once it has. A server that is ending
-    // by itself is given the time to, so that its status says how; one that stays is killed.
-    if exit_receiver.recv_timeout(EXIT_GRACE).is_err() {
-        shared.group.kill();
+    // The channel has ended. A process goes too, and what waits is answered once it has: a server that is ending by
+    // itself is given the time to, so that its status says how; one that stays is killed. With no process there is
+    // nothing to wait for.
+    if let Some(exit_receiver) = exit_receiver
+        && exit_receiver.recv_timeout(EXIT_GRACE).is_err()
+    {
+        shared.kill_process();
         // Only a process the OS does not give back runs this out, and no drop waits for one.
         let _ = exit_receiver.recv_timeout(EXIT_GRACE);
     }
+    // Done already by who saw the process exit, but for one the OS did not give back.
+    let exit = shared.end();
     let calls = {
         let mut state = shared.state();
         state.queue = None;
@@ -995,7 +1160,6 @@ fn read_messages(
         call_notify(call.notify);
     }
     // After the calls, so that who hears of the end finds them failed.
-    let exit = shared.server_exit();
     let (exit_reply_senders, plugins) = {
         let mut state = shared.state();
         state.exit = Some(exit);
@@ -1061,7 +1225,7 @@ fn handle_message(shared: &Shared, message: Message) {
                     );
                     drop(state);
                     if is_hung {
-                        shared.kill(CAUSE_TIMED_OUT);
+                        shared.time_out();
                     }
                     return;
                 }
@@ -1071,7 +1235,9 @@ fn handle_message(shared: &Shared, message: Message) {
                 for (_, pending_call) in
                     state.calls.iter_mut().filter(|(number, _)| **number > call)
                 {
-                    pending_call.limit_counts_from = now;
+                    if let Some(since) = &mut pending_call.limit_counts_from {
+                        *since = now;
+                    }
                 }
                 if let Some(plugin) = answered.as_ref().and_then(|a| a.values_plugin) {
                     state.finish_value_call(plugin, call);

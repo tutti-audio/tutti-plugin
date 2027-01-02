@@ -1,0 +1,84 @@
+//! The way to a server that runs in the app's own process, and what this crate and such a
+//! server's front share. The front is `tutti-plugin-server`'s.
+
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use tutti_ipc_channel::ChildEnd;
+use tutti_plugin_types::Error;
+
+/// The way to a server that runs on your app's main thread, for
+/// [`Server::connect`](crate::Server::connect) and [`load_in_app`](crate::load_in_app). It goes to
+/// any thread, and a clone leads to the same server. The server's own type makes it.
+#[derive(Clone)]
+pub struct InAppConnector {
+    front: Arc<dyn Front>,
+}
+
+impl InAppConnector {
+    /// A connector to `front`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn new(front: Arc<dyn Front>) -> InAppConnector {
+        InAppConnector { front }
+    }
+
+    pub(crate) fn front(&self) -> &dyn Front {
+        &*self.front
+    }
+}
+
+impl fmt::Debug for InAppConnector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InAppConnector").finish_non_exhaustive()
+    }
+}
+
+/// A server in the app's process, as a client reaches it.
+#[doc(hidden)]
+pub trait Front: Send + Sync {
+    /// Takes a connection to serve. Called on any thread; it waits for nothing.
+    ///
+    /// # Errors
+    ///
+    /// The server takes no connection: the client's reply fails with this.
+    fn accept(&self, offer: Offer) -> Result<(), Error>;
+}
+
+/// A connection offered to a [`Front`].
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Offer {
+    /// The server's end of the channel, to [`open`](ChildEnd::open).
+    pub end: ChildEnd,
+    /// Where the server says what it has taken.
+    pub progress: Progress,
+}
+
+/// How far a server in the app's process has got with a connection, which starts the limits of
+/// what it has taken. The server stores before it runs what it took.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct Progress(Arc<AtomicU64>);
+
+impl Progress {
+    /// The connection is being served: the first message is due.
+    pub fn take_connection(&self) {
+        self.0.fetch_max(1, Ordering::Release);
+    }
+
+    /// The call numbered `number`, and every one before it, has been taken.
+    pub fn take(&self, number: u64) {
+        self.0
+            .fetch_max(number.saturating_add(1), Ordering::Release);
+    }
+
+    pub(crate) fn has_taken_connection(&self) -> bool {
+        self.0.load(Ordering::Acquire) >= 1
+    }
+
+    pub(crate) fn has_taken(&self, number: u64) -> bool {
+        self.0.load(Ordering::Acquire) > number
+    }
+}
