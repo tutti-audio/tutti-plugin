@@ -32,7 +32,7 @@ use crate::os::{CurrentWorkgroup, Waker};
 use crate::plugins::active::{ActivationEnd, Active};
 use crate::plugins::editor::EditorPlacement;
 #[cfg(all(target_os = "macos", feature = "in-app"))]
-pub(crate) use crate::plugins::editor::set_open_limit;
+pub(crate) use crate::plugins::editor::{opens_asked_again, set_open_limit};
 pub(crate) use crate::plugins::front::{Editors, Fronted, Loads, Outbox};
 
 /// One loaded plugin.

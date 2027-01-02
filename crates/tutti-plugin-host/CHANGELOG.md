@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- An Audio Unit that has not answered a request for its view is asked once more when the open's
+  reply is looked at two seconds or more later, and the first answer counts. macOS leaves some
+  requests unanswered: about one in sixteen under load for Apple's delay in a process of its own.
+  Nothing wakes your app for the second request, so look at the reply again then.
 - With the server inside your app, an Audio Unit's editor opens inside a view of yours:
   `tutti-plugin-client`'s `Editor::open_in` takes an AppKit view there. Breaking, in
   `tutti-plugin-client`: `Editor::can_open_in` takes `&self`, since the answer depends on the
