@@ -1,19 +1,19 @@
 name: probe
 on: pull_request
 jobs:
-  au-view-control:
-    name: au view control (macos-latest)
+  au-view-look:
+    name: au view look (macos-latest)
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: build the control and run its variants
-        run: bash .github/au-view-control/run.sh "$RUNNER_TEMP/au-view-control"
-      - name: keep the logs
+      - name: build the second control and run it
+        run: bash .github/au-view-look/run.sh "$RUNNER_TEMP/au-view-look"
+      - name: keep the logs and pictures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: au-view-control
+          name: au-view-look
           path: |
-            ${{ runner.temp }}/au-view-control
-            !${{ runner.temp }}/au-view-control/probe
+            ${{ runner.temp }}/au-view-look
+            !${{ runner.temp }}/au-view-look/probe
