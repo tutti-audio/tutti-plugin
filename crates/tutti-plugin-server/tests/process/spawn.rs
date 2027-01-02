@@ -8,7 +8,9 @@ use tutti_plugin_client::{ErrorKind, Server, Timeouts, TryWaitError};
 use tutti_plugin_db::Format;
 use tutti_plugin_wire::PROTOCOL;
 
-use crate::fault::{example, fake};
+#[cfg(target_os = "linux")]
+use crate::fault::example;
+use crate::fault::fake;
 use crate::support::*;
 
 /// The fake server run under `name`, which says what it does.
@@ -323,10 +325,8 @@ fn a_server_gets_no_socket_that_the_app_leaves_open() {
 
     let (open, _other) = std::os::unix::net::UnixStream::pair().expect("a pair");
     // SAFETY: an open descriptor, and a command whose argument is an integer.
-    assert_eq!(
-        unsafe { libc::fcntl(open.as_raw_fd(), libc::F_SETFD, 0) },
-        0
-    );
+    let unmarked = unsafe { libc::fcntl(open.as_raw_fd(), libc::F_SETFD, 0) };
+    assert_eq!(unmarked, 0);
     let (file, folder) = counting("after");
     drop(started_at_once(1, &file));
     assert_eq!(counted(&folder)[0].1, before);

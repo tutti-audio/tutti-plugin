@@ -240,14 +240,16 @@ impl Server {
     /// system takes to make it.
     ///
     /// So the process gets the environment and the working directory as they are when it is made,
-    /// which may be after this returns: do not change either for one server. A relative path of
-    /// `program` is the exception, and is followed from the directory of the call.
+    /// which may be after this returns: do not change either for one server. A `program` with a
+    /// folder in its path is the exception, and is followed from the directory of the call. A bare
+    /// name is searched for, with the `PATH` of the moment the process is made.
     ///
     /// `program` is the program to run as the server. With the `tutti-plugin` crate, pass its
     /// `ChildProgram`, which uses your own app. The server is killed past the limits of
     /// `timeouts`, from its start on. It has 30 seconds to be ready, unless `timeouts` says
     /// [otherwise](Timeouts::with_spawn). Dropping the reply kills it, also while it is being
-    /// made.
+    /// made. On Windows, an app that exits between the making of the process and its entry into
+    /// its job leaves it behind, suspended.
     ///
     /// What a plugin prints appears in your app's output.
     ///
