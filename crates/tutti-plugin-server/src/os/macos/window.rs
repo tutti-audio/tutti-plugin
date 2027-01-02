@@ -51,7 +51,7 @@ use raw_window_handle::{
 use tutti_plugin_host::EditorSize;
 use tutti_plugin_host::keyboard_types::{Key, NamedKey};
 
-use crate::os::floating::{self, Place, Process};
+use crate::os::floating::{self, Place, Process, SeenRegular};
 use crate::os::macos::Descriptor;
 use crate::os::{Event, WindowId, key_event, served};
 
@@ -76,6 +76,10 @@ thread_local! {
     static OURS: RefCell<Vec<Weak<KeyWindow>>> = const { RefCell::new(Vec::new()) };
     /// Where the windows were last put.
     static PLACE: Cell<Place> = const { Cell::new(Place::Ordinary) };
+    /// The process that started the server, once read ([`app_id`]).
+    static APP_ID: OnceCell<u32> = const { OnceCell::new() };
+    /// Whether the system has ever called the app a regular one.
+    static SEEN_REGULAR: Cell<SeenRegular> = const { Cell::new(SeenRegular::NOT_YET) };
     /// A plugin's own windows that were raised above the normal level.
     static RAISED: RefCell<Vec<Weak<NSWindow>>> = const { RefCell::new(Vec::new()) };
 }
@@ -123,6 +127,8 @@ fn application() -> io::Result<(Retained<NSApplication>, MainThreadMarker)> {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.finishLaunching();
+    // Asked once here as well, so that one wrong answer as the first editor is shown has another.
+    ask_regular();
     let front = Front::alloc(mtm).set_ivars(());
     // SAFETY: `NSObject`'s initialiser.
     let front: Retained<Front> = unsafe { msg_send![super(front), init] };
@@ -230,16 +236,31 @@ fn parent_of(id: u32) -> Option<u32> {
     (read == size).then_some(info.pbi_ppid)
 }
 
+/// The process that started the server, which is the app. Read once, as the server starts. When the
+/// app dies the server becomes a child of `launchd`: asked then, it would pass for the app, and so
+/// would every process `launchd` started, so that the editor floated over them.
+fn app_id() -> u32 {
+    APP_ID.with(|id| *id.get_or_init(std::os::unix::process::parent_id))
+}
+
+/// Asks the system whether the app is a regular one now, `None` when it gives no app, and records
+/// the answer.
+fn ask_regular() -> (Option<bool>, SeenRegular) {
+    let is_regular = libc::pid_t::try_from(app_id())
+        .ok()
+        .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
+        .map(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
+    let seen = SEEN_REGULAR.get().record(is_regular);
+    SEEN_REGULAR.set(seen);
+    (is_regular, seen)
+}
+
 /// Where the windows go while `front` is in front. Only an ordinary app, with a Dock icon, is one a
 /// user can always bring in front: a command-line program is none, and an accessory app may have no
 /// window of its own to click.
 fn place_by(front: Option<Process>) -> Place {
-    let app = std::os::unix::process::parent_id();
-    let comes_to_front = libc::pid_t::try_from(app)
-        .ok()
-        .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
-        .is_some_and(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
-    floating::place(app, std::process::id(), comes_to_front, front)
+    let (is_regular, seen) = ask_regular();
+    floating::place(app_id(), std::process::id(), is_regular, seen, front)
 }
 
 /// The server's windows that are open.
@@ -526,6 +547,8 @@ const STYLE: NSWindowStyleMask = NSWindowStyleMask::Titled
 
 impl Windows {
     pub(crate) fn of_server_program() -> Windows {
+        // While the app is surely still the parent.
+        app_id();
         Windows
     }
 
