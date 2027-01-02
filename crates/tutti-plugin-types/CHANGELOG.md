@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `Reply::blocking_error` returns the error a wait on this thread would fail with, for code that waits by its own
+  means.
 - The module `gesture_ends`, hidden from the docs: how the plugin hosts end the gestures of a CLAP
   plugin from the main thread, and how a plugin server's client hears of them.
 - `ErrorKind::LoadedInProcess`: the system loaded an Audio Unit in your process, though a separate
