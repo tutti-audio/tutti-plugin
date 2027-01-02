@@ -369,7 +369,7 @@ fn saved_at<P: Instance>(
     knob(slot, spec::id::GAIN, value);
     plays_at(processor, layout);
     go_on(slot);
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     slot.wait(call).expect("saved")
 }
 
@@ -534,10 +534,9 @@ pub(crate) fn a_block_does_not_stop_the_control_side<P: Instance>(
             Err(TryWaitError::Failed(error)) => panic!("{error}"),
         }
     }
-    let Err(TryWaitError::Failed(error)) = slot.try_wait(&mut call) else {
-        panic!("an answer is taken once");
-    };
-    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    panics_saying("try_wait: the answer of this call was taken", || {
+        let _ = slot.try_wait(&mut call);
+    });
     assert!(
         go_on(&mut slot)
             .iter()
@@ -559,8 +558,9 @@ pub(crate) fn the_thread_with_the_block_is_told() {
     let call = slot
         .install(in_server(&server, &files, Format::Clap))
         .expect("asked");
-    let error = slot.wait(call).expect_err("it would never end");
-    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    panics_saying("wait: this thread has a block of the slot", || {
+        let _ = slot.wait(call);
+    });
     let error = slot.wait_while_moving().expect_err("it would never end");
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     go_on(&mut slot);
@@ -710,7 +710,7 @@ pub(crate) fn a_restore_goes_over_a_driven_knob_turned_before_it() {
     install(&mut slot, in_server(&server, &files, Format::Clap));
     slot.set_driven(&[id(spec::id::GAIN)]);
     knob(&slot, spec::id::GAIN, 0.25);
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let saved = slot.wait(call).expect("saved");
     // Nothing takes this one before the restore does.
     knob(&slot, spec::id::GAIN, 0.75);
@@ -765,7 +765,7 @@ pub(crate) fn the_crate_example_survives_a_crash() {
     app.slot.wait(call).expect("restored");
     knob(&app.slot, spec::id::GAIN, 0.25);
     // The state it gets after the crash is the last one saved.
-    let call = app.slot.save().expect("asked");
+    let call = app.slot.save();
     app.slot.wait(call).expect("saved");
     app.go_on(&mut to_audio).expect("goes on");
     let mut processor = app.slot.processor();
@@ -1149,7 +1149,7 @@ pub(crate) fn a_knob_no_block_has_played_is_saved<P: Instance>(
 ) {
     install(&mut slot, load());
     knob(&slot, spec::id::GAIN, 0.125);
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let saved = slot.wait(call).expect("saved");
 
     // The same in a slot that has nothing else of the first one.
@@ -1166,7 +1166,7 @@ pub(crate) fn a_knob_no_block_has_played_is_saved<P: Instance>(
         sound(&mut processor, &setup.layout);
     }
     go_on(&mut slot);
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let after = slot.wait(call).expect("saved");
     let state = after.state.expect("a state");
     let values = transcript::parse(&state.component)
@@ -1185,6 +1185,7 @@ pub(crate) fn a_waiting_value_of_no_parameter_does_not_fail_the_install<P: Insta
         state: Some(level()),
         params: vec![SavedParam {
             id: id(999),
+            name: String::new(),
             value: n(0.5),
             is_newer: true,
         }],
@@ -1206,7 +1207,7 @@ pub(crate) fn a_knob_turned_after_a_save_reaches_the_next_instance(format: Forma
     let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
     let mut processor = levelled(&mut slot, &mut || in_server(&first, &files, format));
     plays_at(&mut processor, layout);
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     slot.wait(call).expect("saved");
     knob(&slot, spec::id::GAIN, 0.125);
     first.kill();
@@ -1243,7 +1244,7 @@ pub(crate) fn every_call_is_answered_when_the_server_ends(format: Format) {
             sound(&mut processor, &setup.layout);
         }
         // A save, then the move that the save has to come before.
-        let save = slot.save().expect("asked");
+        let save = slot.save();
         let mut larger = setup.clone();
         larger.max_block = MaxBlock::new(Samples::new(2 * FRAMES)).expect("a block");
         let configure = (round > 0).then(|| slot.configure(larger).expect("asked"));
@@ -1280,7 +1281,7 @@ pub(crate) fn a_stopped_server_holds_nobody_up(format: Format) {
 
     held.stop();
     let start = Instant::now();
-    let save = slot.save().expect("asked");
+    let save = slot.save();
     knob(&slot, spec::id::GAIN, 0.25);
     let _ = slot.try_next_event();
     drop(save);
@@ -1329,7 +1330,7 @@ fn sustain(value: u8) -> Timed<Event<'static>> {
 
 /// The control changes the CLAP test plugin was given: controller and value.
 fn control_changes<P: Instance>(slot: &mut PluginSlot<P>) -> Vec<(u8, u8)> {
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let saved = slot.wait(call).expect("saved");
     let state = saved.state.expect("a state");
     let transcript = transcript::parse(&state.component).expect("the plugin's state");
@@ -1581,7 +1582,7 @@ pub(crate) fn late_blocks_do_not_end_the_notes(format: Format) {
     held.go_on();
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(plays_at(&mut processor, layout), 70.0);
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let saved = slot.wait(call).expect("saved");
     let state = saved.state.expect("a state");
     let transcript = transcript::parse(&state.component).expect("the plugin's state");
@@ -1607,15 +1608,15 @@ fn notes_epoch<P: Instance>(
 /// A server that can be stopped and let run again, as one a debugger holds. It is killed when
 /// dropped.
 #[cfg(target_os = "linux")]
-struct HeldServer {
-    server: Server,
+pub(crate) struct HeldServer {
+    pub(crate) server: Server,
     process: String,
     _directory: tempfile::TempDir,
 }
 
 #[cfg(target_os = "linux")]
 impl HeldServer {
-    fn new() -> HeldServer {
+    pub(crate) fn new() -> HeldServer {
         // A name of its own, to find this server's process by.
         let directory = tempfile::tempdir().expect("a directory");
         let link = directory.path().join("held-server");
@@ -1645,11 +1646,11 @@ impl HeldServer {
         assert!(sent.expect("kill runs").success());
     }
 
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.signal("-STOP");
     }
 
-    fn go_on(&self) {
+    pub(crate) fn go_on(&self) {
         self.signal("-CONT");
     }
 }
@@ -2096,7 +2097,7 @@ pub(crate) fn a_plugin_activated_again_is_at_rest<P: Instance>(
     let before = notes_epoch(&mut processor, layout);
 
     // What it was restored to, then the same instance activated again.
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let saved = slot.wait(call).expect("saved");
     let call = slot.restore(&saved).expect("asked");
     slot.wait(call).expect("restored");
@@ -2214,4 +2215,37 @@ pub(crate) fn a_pedal_up_that_never_arrived_is_not_believed<P: Instance>(
         let heard = control_changes(&mut slot);
         assert_eq!(heard.last(), Some(&(64, 0)), "{is_refused}: {heard:?}");
     }
+}
+
+/// A processor's first block on a slot with no plugin, and its first on one that got a plugin,
+/// allocate and free nothing: this thread's first of the slot's locks is no exception.
+pub(crate) fn a_first_block_allocates_nothing<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    _: &Setup,
+) {
+    let mut processor = slot.processor();
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            let mut audio = vec![0.0_f32; 2 * FRAMES];
+            let output = PlanesMut::new(&mut audio, tutti_buffers::ChannelCount::STEREO)
+                .expect("two channels");
+            let mut outputs = [output];
+            assert_no_alloc::assert_no_alloc(|| {
+                let gap = processor.try_begin().expect_err("no plugin");
+                gap.fill(&mut outputs);
+            });
+        });
+        audio.join().expect("a block");
+    });
+    install(&mut slot, load());
+    let mut processor = slot.processor();
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            assert_no_alloc::assert_no_alloc(|| {
+                drop(processor.try_begin().expect("a plugin"));
+            });
+        });
+        audio.join().expect("a block");
+    });
 }

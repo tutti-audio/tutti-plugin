@@ -262,7 +262,7 @@ impl Rig {
     }
 
     fn save(&mut self) -> tutti_plugin_slot::SavedSlot {
-        let call = self.slot.save().expect("asked");
+        let call = self.slot.save();
         let saved = self.slot.wait(call).expect("saved");
         self.did(format!("saved {:?}", saved.params));
         saved

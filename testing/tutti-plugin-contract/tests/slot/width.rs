@@ -160,7 +160,7 @@ fn run<P: Instance, F: Float>(
     let call = slot.configure(setup.clone()).expect("free");
     slot.wait(call).expect("configured");
     play(&mut processor, 3, false);
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let saved = slot.wait(call).expect("saved");
     let transcript =
         transcript::parse(&saved.state.expect("a state").component).expect("a transcript");

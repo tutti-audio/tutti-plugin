@@ -9,8 +9,8 @@ use tutti_plugin_db::PluginId;
 use tutti_plugin_types::ProcessorCounts;
 use tutti_plugin_types::{
     Accepts, Activation, Deactivated, Error, Event, Failed, Output, ParamChange, ParamId,
-    ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
-    Report, Setup, State, TrackInfo, ValueMark,
+    ParamInfo, ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError,
+    Reply, Report, Setup, State, TrackInfo, ValueMark,
 };
 use tutti_units::Normalized;
 
@@ -62,6 +62,9 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
     fn controller(control: &mut Self::Control) -> &mut Self::Controller;
     #[doc(hidden)]
     fn poll_report(control: &mut Self::Control, cx: &mut Context<'_>) -> Poll<Report>;
+    /// The parameters, as the plugin describes them now.
+    #[doc(hidden)]
+    fn params(control: &mut Self::Control) -> Reply<Vec<Result<ParamInfo, Error>>>;
     #[doc(hidden)]
     fn read_values(control: &mut Self::Control) -> Result<ValueMark, Error>;
     #[doc(hidden)]

@@ -146,7 +146,7 @@ mod window {
             ));
 
             println!("\n2. The plugin is saved, taken out and loaded again.");
-            let call = self.slot.save()?;
+            let call = self.slot.save();
             let saved = self.slot.wait(call)?;
             let call = self.slot.remove()?;
             self.slot.wait(call)?;

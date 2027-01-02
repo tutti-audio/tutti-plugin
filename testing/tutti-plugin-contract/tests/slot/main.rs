@@ -41,6 +41,7 @@ mod app;
 
 /// What a block does to the slot, and the slot does between blocks.
 mod ara;
+mod session;
 mod turns;
 /// A slot and a plugin that play different sample types.
 mod width;
@@ -186,7 +187,7 @@ fn install<P: Instance>(slot: &mut PluginSlot<P>, plugin: P) {
 }
 
 fn saved_value<P: Instance>(slot: &mut PluginSlot<P>, param: u32) -> f64 {
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let saved = slot.wait(call).expect("saved");
     let found = saved.params.iter().find(|p| p.id == id(param));
     found.expect("a knob").value.get()
@@ -232,7 +233,7 @@ fn a_slot_keeps_its_knobs<P: Instance>(
     block(&mut processor, &setup.layout).expect("the processor plays the new one");
     assert_eq!(saved_value(&mut slot, spec::id::GAIN), 0.25);
 
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let saved = slot.wait(call).expect("saved");
     let mut again = make(saved.clone());
     assert_eq!(
@@ -525,7 +526,7 @@ fn a_restore_with_no_plugin_keeps_the_knobs() {
     let server = server();
     let mut first = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut first, in_server(&server, &files, Format::Clap));
-    let call = first.save().expect("asked");
+    let call = first.save();
     first.wait(call).expect("saved");
     // Turned after the save: it goes over the state.
     knob(&first, spec::id::GAIN, 0.75);
@@ -550,10 +551,11 @@ fn a_restore_with_no_plugin_is_from_saved<P: Instance>(
     let mut first = make(SavedSlot::default());
     install(&mut first, load());
     knob(&first, spec::id::GAIN, 0.25);
-    let call = first.save().expect("asked");
+    let call = first.save();
     let full = first.wait(call).expect("saved");
     let gain = SavedParam {
         id: id(spec::id::GAIN),
+        name: String::new(),
         value: n(0.125),
         is_newer: false,
     };
@@ -584,7 +586,7 @@ fn a_restore_with_no_plugin_is_from_saved<P: Instance>(
         // The next plugin is given the same by both.
         let mut given = |slot: &mut PluginSlot<P>| {
             install(slot, load());
-            let call = slot.save().expect("asked");
+            let call = slot.save();
             slot.wait(call).expect("saved").params
         };
         assert_eq!(given(&mut slot), given(&mut fresh));
@@ -605,6 +607,7 @@ fn a_restore_of_no_state_gives_every_knob<P: Instance>(
     let saved = SavedSlot {
         params: vec![SavedParam {
             id: id(spec::id::GAIN),
+            name: String::new(),
             value: n(0.125),
             is_newer: false,
         }],
@@ -657,6 +660,7 @@ fn the_first_block_has_the_knobs() {
             state: Some(level()),
             params: vec![SavedParam {
                 id: id(spec::id::GAIN),
+                name: String::new(),
                 value: n(0.5),
                 is_newer: false,
             }],
@@ -675,6 +679,20 @@ fn the_first_block_has_the_knobs() {
     }
 }
 
+/// Runs what is a mistake of the caller's, and says so.
+pub(crate) fn panics_saying(says: &str, run: impl FnOnce()) {
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+    let payload = caught.expect_err("it did not panic");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert!(
+        message.is_some_and(|message| message.contains(says)),
+        "{message:?}"
+    );
+}
+
 fn a_slot_does_not_take_the_answer_of_another_slots_call() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
@@ -683,11 +701,12 @@ fn a_slot_does_not_take_the_answer_of_another_slots_call() {
     let mut b = PluginSlot::<Served>::new(setup, notifiers());
     install(&mut a, in_server(&server, &files, Format::Clap));
     install(&mut b, in_server(&server, &files, Format::Clap));
-    let of_a = a.save().expect("asked");
-    let of_b = b.save().expect("asked");
+    let of_a = a.save();
+    let of_b = b.save();
     assert_ne!(of_a.id(), of_b.id());
-    let error = b.wait(of_a).expect_err("b has no such call");
-    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    panics_saying("wait: a call of another slot", || {
+        let _ = b.wait(of_a);
+    });
     // The event says which call; its answer is still to be had, once.
     let mut call = of_b;
     let start = Instant::now();
@@ -840,7 +859,7 @@ fn a_state_is_given_under_the_knobs() {
     let mut original = PluginSlot::<Served>::new(setup.clone(), notifiers());
     install(&mut original, in_server(&server, &files, Format::Clap));
     knob(&original, spec::id::GAIN, 0.75);
-    let call = original.save().expect("asked");
+    let call = original.save();
     let saved = original.wait(call).expect("saved");
 
     let mut copy = PluginSlot::<Served>::from_saved(original.to_saved(), setup, notifiers());
@@ -1039,6 +1058,35 @@ fn main() {
             }
         };
     }
+    macro_rules! session_over_hostings {
+        ($test:ident) => {
+            for format in [Format::Clap, Format::Vst3] {
+                trial(
+                    &format!("{format}::{}", stringify!($test)),
+                    Box::new(move || {
+                        let files = PluginFiles::new();
+                        let setup = setup(&files, format);
+                        let (notifiers, tick) = Notifiers::new();
+                        std::thread::spawn(move || tick.expect("a tick").run());
+                        let slot = PluginSlot::in_process(setup.clone(), &notifiers, test_host()).0;
+                        let load = || in_process(&files, format, &test_host());
+                        session::$test(slot, load, &setup);
+                    }),
+                );
+                trial(
+                    &format!("{format}::server::{}", stringify!($test)),
+                    Box::new(move || {
+                        let files = PluginFiles::new();
+                        let setup = setup(&files, format);
+                        let server = server();
+                        let slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+                        let load = || in_server(&server, &files, format);
+                        session::$test(slot, load, &setup);
+                    }),
+                );
+            }
+        };
+    }
     for format in [Format::Clap, Format::Vst3] {
         trial(
             &format!("{format}::ara::a_bound_plugin_stays_in_its_slot"),
@@ -1049,6 +1097,49 @@ fn main() {
             Box::new(move || ara::a_bound_plugin_stays_in_its_slot_in_a_server(format)),
         );
     }
+    session_over_hostings!(the_node_epoch_changes_when_a_node_no_longer_fits);
+    session_over_hostings!(a_save_during_a_move_is_answered_after_it);
+    session_over_hostings!(names_are_there_with_the_plugin);
+    session_over_hostings!(the_bypass_and_the_track_are_saved);
+    session_over_hostings!(a_bypass_knob_turned_with_no_plugin_is_what_is_saved);
+    session_over_hostings!(an_empty_slot_with_a_processor_needs_no_block);
+    session_over_hostings!(polling_for_events_answers_every_call);
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::server::a_save_outlives_the_server_of_the_plugin_before"),
+            Box::new(move || session::a_save_outlives_the_server_of_the_plugin_before(format)),
+        );
+        trial(
+            &format!("{format}::server::a_save_of_a_dead_server_fails_with_what_is_known"),
+            Box::new(move || session::a_save_of_a_dead_server_fails_with_what_is_known(format)),
+        );
+        #[cfg(target_os = "linux")]
+        trial(
+            &format!("{format}::server::a_save_of_a_hung_server_fails"),
+            Box::new(move || session::a_save_of_a_hung_server_fails(format)),
+        );
+        trial(
+            &format!("{format}::server::load_gives_a_server_and_a_plugin"),
+            Box::new(move || session::load_gives_a_server_and_a_plugin(format)),
+        );
+    }
+    trial(
+        "server::a_save_is_not_waited_for_beside_a_block",
+        Box::new(session::a_save_is_not_waited_for_beside_a_block),
+    );
+    trial(
+        "server::a_saved_slot_has_the_names",
+        Box::new(session::a_saved_slot_has_the_names),
+    );
+    trial(
+        "server::a_saved_bypass_and_track_reach_a_new_slot",
+        Box::new(session::a_saved_bypass_and_track_reach_a_new_slot),
+    );
+    #[cfg(target_os = "linux")]
+    trial(
+        "server::a_load_that_fails_leaves_no_server",
+        Box::new(session::a_load_that_fails_leaves_no_server),
+    );
     over_hostings!(a_knob_no_block_has_played_is_saved);
     over_hostings!(a_waiting_value_of_no_parameter_does_not_fail_the_install);
     over_hostings!(events_that_are_not_taken_are_merged);
@@ -1059,6 +1150,7 @@ fn main() {
     over_hostings!(a_gap_sees_the_notes_end_before_it_takes_a_note);
     over_hostings!(a_late_gap_does_not_hide_that_notes_sound);
     over_hostings!(a_plugin_activated_again_is_at_rest);
+    over_hostings!(a_first_block_allocates_nothing);
     trial(
         "clap::events_left_by_a_processor_lift_the_pedals",
         Box::new(|| {

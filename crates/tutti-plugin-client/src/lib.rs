@@ -140,7 +140,7 @@ pub use editor::Editor;
 pub use plugin::Plugin;
 pub use processor::Processor;
 pub use reports::Reports;
-pub use server::Server;
+pub use server::{Loaded, Server, load};
 pub use watchdog::Timeouts;
 // The crates whose types the public API has, so an app names them without pinning their revisions itself.
 pub use futures_core;

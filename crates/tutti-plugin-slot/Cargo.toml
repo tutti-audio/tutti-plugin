@@ -51,6 +51,8 @@ tutti-plugin-host = { version = "0.1.0", path = "../tutti-plugin-host", optional
 tutti-buffers.workspace = true
 tutti-events.workspace = true
 tutti-midi1.workspace = true
+# Locks made ready before a block first takes them.
+tutti-rt-lock.workspace = true
 # The views of a converted block.
 arrayvec.workspace = true
 # The knobs.

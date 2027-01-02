@@ -8,9 +8,9 @@ use tutti_plugin_db::PluginId;
 use tutti_plugin_host::{Controller, Plugin, Processor};
 use tutti_plugin_types::ProcessorCounts;
 use tutti_plugin_types::{
-    Accepts, Activation, Error, Event, Failed, Host, Output, ParamChange, ParamId, ParamModulation,
-    PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply, Report, Setup, State,
-    StatePurpose, TrackInfo, ValueMark,
+    Accepts, Activation, Error, Event, Failed, Host, Output, ParamChange, ParamId, ParamInfo,
+    ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
+    Report, Setup, State, StatePurpose, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Notifiers;
 use tutti_units::Normalized;
@@ -49,6 +49,10 @@ impl Instance for Plugin {
 
     fn poll_report(control: &mut Controller, _: &mut Context<'_>) -> Poll<Report> {
         control.try_next_report().map_or(Poll::Pending, Poll::Ready)
+    }
+
+    fn params(control: &mut Controller) -> Reply<Vec<Result<ParamInfo, Error>>> {
+        Reply::ready(control.params())
     }
 
     fn read_values(control: &mut Controller) -> Result<ValueMark, Error> {

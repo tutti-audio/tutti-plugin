@@ -80,7 +80,8 @@ tutti-plugin-server = { path = "../../crates/tutti-plugin-server", features = [
 ] }
 libtest-mimic.workspace = true
 # The slot's own cases, which need the server and the test plugin as the contract does.
-tutti-plugin-slot = { path = "../../crates/tutti-plugin-slot", features = ["server", "clap", "vst3"] }
+tutti-plugin-slot = { path = "../../crates/tutti-plugin-slot", features = ["server", "clap", "vst3", "serde"] }
+serde_json.workspace = true
 tutti-rt-notify.workspace = true
 # The server the ARA order cases load into reads the test plugin's log, and a case speaks to a server itself.
 libloading.workspace = true

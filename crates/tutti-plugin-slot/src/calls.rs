@@ -26,17 +26,17 @@ pub(crate) type Place = Arc<Mutex<Option<Result<Answer, Error>>>>;
 /// A call that has begun. Give it to [`PluginSlot::wait`](crate::PluginSlot::wait) or
 /// [`PluginSlot::try_wait`](crate::PluginSlot::try_wait) for its answer.
 #[must_use = "the call goes on without it, and its answer is then lost"]
-pub struct Call<T> {
+pub struct Call<T, E = Error> {
     pub(crate) id: CallId,
     /// The number of the slot it is a call of.
     pub(crate) slot: u64,
     pub(crate) place: Place,
-    pub(crate) take: fn(Answer) -> Option<T>,
+    pub(crate) take: fn(Result<Answer, Error>) -> Result<T, E>,
     /// Its answer was taken.
     pub(crate) is_answered: bool,
 }
 
-impl<T> Call<T> {
+impl<T, E> Call<T, E> {
     /// What [`SlotEvent::Answered`] calls it.
     #[must_use]
     pub fn id(&self) -> CallId {
@@ -44,22 +44,18 @@ impl<T> Call<T> {
     }
 
     /// The answer, if the slot has left it.
-    pub(crate) fn answer(&mut self) -> Option<Result<T, Error>> {
+    pub(crate) fn answer(&mut self) -> Option<Result<T, E>> {
         let answer = self
             .place
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()?;
         self.is_answered = true;
-        Some(
-            answer.map(|answer| {
-                (self.take)(answer).expect("a call is answered with what it asked for")
-            }),
-        )
+        Some((self.take)(answer))
     }
 }
 
-impl<T> fmt::Debug for Call<T> {
+impl<T, E> fmt::Debug for Call<T, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Call").field("id", &self.id).finish()
     }
@@ -121,25 +117,82 @@ pub(crate) enum Answer {
     Restored(Vec<(ParamId, Error)>),
     /// A save is done.
     Saved(Box<SavedSlot>),
+    /// A save failed.
+    NotSaved(Box<SaveError>),
 }
 
+/// What an answer of another kind than its call's would be: the slot makes none.
+const WRONG_ANSWER: &str = "a call is answered with what it asked for";
+
 impl Answer {
-    pub(crate) fn done(self) -> Option<()> {
-        matches!(self, Answer::Done).then_some(())
+    pub(crate) fn done(answer: Result<Answer, Error>) -> Result<(), Error> {
+        answer.map(|answer| assert!(matches!(answer, Answer::Done), "{WRONG_ANSWER}"))
     }
 
-    pub(crate) fn restored(self) -> Option<Vec<(ParamId, Error)>> {
-        match self {
-            Answer::Restored(refused) => Some(refused),
-            _ => None,
+    pub(crate) fn restored(answer: Result<Answer, Error>) -> Result<Vec<(ParamId, Error)>, Error> {
+        answer.map(|answer| match answer {
+            Answer::Restored(refused) => refused,
+            _ => unreachable!("{WRONG_ANSWER}"),
+        })
+    }
+
+    pub(crate) fn saved(answer: Result<Answer, Error>) -> Result<SavedSlot, SaveError> {
+        match answer {
+            Ok(Answer::Saved(saved)) => Ok(*saved),
+            Ok(Answer::NotSaved(error)) => Err(*error),
+            _ => unreachable!("{WRONG_ANSWER}"),
+        }
+    }
+}
+
+/// Why [`PluginSlot::save`](crate::PluginSlot::save) did not get the plugin's state, with what
+/// the slot has all the same.
+///
+/// That is the knobs as they are, and the state of the last save or restore, so what the plugin
+/// changed by itself since then is not in it. Write it over an older save only if that is what
+/// you want.
+#[derive(Debug)]
+pub struct SaveError {
+    error: Error,
+    saved: Box<SavedSlot>,
+}
+
+impl SaveError {
+    pub(crate) fn new(error: Error, saved: SavedSlot) -> SaveError {
+        SaveError {
+            error,
+            saved: Box::new(saved),
         }
     }
 
-    pub(crate) fn saved(self) -> Option<SavedSlot> {
-        match self {
-            Answer::Saved(saved) => Some(*saved),
-            _ => None,
-        }
+    /// Why the plugin did not answer with its state.
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        &self.error
+    }
+
+    /// What the slot has.
+    #[must_use]
+    pub fn saved(&self) -> &SavedSlot {
+        &self.saved
+    }
+
+    /// Takes what the slot has out of the error.
+    #[must_use]
+    pub fn into_saved(self) -> SavedSlot {
+        *self.saved
+    }
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("save: the plugin did not give its state")
+    }
+}
+
+impl std::error::Error for SaveError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
     }
 }
 

@@ -1,6 +1,8 @@
 //! What a slot and its processors hand each other, and who has it at the moment.
 
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::MutexGuard;
+
+use tutti_rt_lock::Mutex;
 
 #[cfg(loom)]
 use loom::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
@@ -286,7 +288,8 @@ pub(crate) struct Handover<B> {
 impl<B> Handover<B> {
     pub(crate) fn new(notifier: Notifier) -> Handover<B> {
         Handover {
-            place: Mutex::new(ProcessorPlace {
+            // On Apple, std's allocates at its first use, which may be a block's.
+            place: Mutex::new_initialized(ProcessorPlace {
                 playing: None,
                 instance: 0,
                 pedals: Pedals::default(),
@@ -307,16 +310,12 @@ impl<B> Handover<B> {
 
     /// Waits for the block that has the processor, if one does: never on the audio thread.
     pub(crate) fn lock(&self) -> MutexGuard<'_, ProcessorPlace<B>> {
-        self.place.lock().unwrap_or_else(PoisonError::into_inner)
+        self.place.lock()
     }
 
     /// `None` while another has it. It never waits.
     pub(crate) fn try_lock(&self) -> Option<MutexGuard<'_, ProcessorPlace<B>>> {
-        match self.place.try_lock() {
-            Ok(place) => Some(place),
-            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        }
+        self.place.try_lock()
     }
 
     /// Puts `new` in the place, which the caller has locked, and gives what was there.

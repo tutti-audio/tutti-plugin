@@ -162,7 +162,7 @@ fn a_bound_plugin_in_a_slot<P: Instance>(
     runs(&mut processor, &setup.layout);
     assert_eq!(view(), Ok(()), "configured");
 
-    let call = slot.save().expect("asked");
+    let call = slot.save();
     let saved = slot.wait(call).expect("saved");
     runs(&mut processor, &setup.layout);
     assert_eq!(view(), Ok(()), "saved");
