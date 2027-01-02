@@ -27,7 +27,12 @@ fn scripted(trigger: u8) -> f64 {
 
 /// Loads a state into the slot's plugin at which the test plugin does what `trigger` names, as
 /// it loads it.
-fn load_scripted<P: Instance>(slot: &mut PluginSlot<P>, word: u32, trigger: u8, gain: f64) {
+pub(crate) fn load_scripted<P: Instance>(
+    slot: &mut PluginSlot<P>,
+    word: u32,
+    trigger: u8,
+    gain: f64,
+) {
     let state = State::new(transcript::encode(&Saved {
         word,
         values: [gain, 0.0, 0.0, 0.0, scripted(trigger), 0.5],

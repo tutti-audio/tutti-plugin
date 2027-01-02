@@ -8,8 +8,8 @@ use tutti_plugin_db::PluginId;
 use tutti_plugin_host::{Controller, Plugin, Processor};
 use tutti_plugin_types::ProcessorCounts;
 use tutti_plugin_types::{
-    Accepts, Activation, Error, Event, Failed, Host, Output, ParamChange, ParamId, ParamInfo,
-    ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
+    Accepts, Activation, Error, Event, Exit, Failed, Host, Output, ParamChange, ParamId, ParamInfo,
+    ParamModulation, Ports, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
     Report, Setup, State, StatePurpose, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Notifiers;
@@ -23,9 +23,15 @@ impl sealed::Sealed for Plugin {}
 impl Instance for Plugin {
     type Controller = Controller;
     type Processor<F: Float> = Processor<F>;
+    type Loaded = Plugin;
     type Control = Controller;
     type Activating<F: Float> = Ready<Activated<Self, F>>;
     type Deactivating<F: Float> = Ready<Deactivation<Self, F>>;
+
+    fn take_loaded(mut plugin: Plugin) -> (Self, Result<Ports, Error>) {
+        let ports = plugin.ports();
+        (plugin, ports)
+    }
 
     fn plugin_id(&self) -> PluginId {
         Plugin::plugin_id(self)
@@ -45,6 +51,14 @@ impl Instance for Plugin {
 
     fn controller(control: &mut Controller) -> &mut Controller {
         control
+    }
+
+    fn server_exit(_: &Controller) -> Option<Exit> {
+        None
+    }
+
+    fn has_open_editor(control: &mut Controller) -> bool {
+        control.editor().is_some_and(|mut editor| editor.is_open())
     }
 
     fn poll_report(control: &mut Controller, _: &mut Context<'_>) -> Poll<Report> {

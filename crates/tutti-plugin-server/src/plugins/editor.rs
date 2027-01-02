@@ -47,20 +47,6 @@ pub(super) struct EditorWindow {
     is_closing_view: Cell<bool>,
 }
 
-#[cfg(all(target_os = "macos", feature = "in-app"))]
-impl EditorWindow {
-    /// The window and what it is, in words.
-    pub(super) fn describe(&self) -> String {
-        let Ok(window) = self.window.try_borrow() else {
-            return "editor in use".to_owned();
-        };
-        match window.as_ref() {
-            Some(window) => format!("editor in window {}, {}", window.id(), window.in_words()),
-            None => "no editor".to_owned(),
-        }
-    }
-}
-
 pub(super) type Slot = Rc<EditorWindow>;
 
 /// Where an editor is opened.
@@ -214,7 +200,11 @@ impl EditorPlace {
             }
             #[cfg(all(target_os = "macos", feature = "in-app"))]
             EditorPlace::View(view) => editor.set_size(size).inspect(|()| {
-                view.resize(size);
+                // What the unit's view took: it may clamp, and one with no size yet is 600 by
+                // 400 whatever was asked.
+                if let Ok(taken) = editor.size() {
+                    view.resize(taken);
+                }
             }),
         }
     }
@@ -222,16 +212,6 @@ impl EditorPlace {
     /// Whether it is a container in a view of the app's.
     fn is_view(&self) -> bool {
         !matches!(self, EditorPlace::Window(_))
-    }
-
-    fn in_words(&self) -> &'static str {
-        match self {
-            EditorPlace::Window(_) => "a window of the server's",
-            #[cfg(all(target_os = "macos", feature = "in-app"))]
-            EditorPlace::View(view) if view.is_in_window() => "a container in a window",
-            #[cfg(all(target_os = "macos", feature = "in-app"))]
-            EditorPlace::View(_) => "a container in no window",
-        }
     }
 
     /// Whether it is in a view of the app's whose window is closing and has not been attended to.
@@ -315,15 +295,6 @@ const OPEN_LIMIT: Duration = Duration::from_secs(30);
 /// [`OPEN_LIMIT`], or what a trial has put in its place.
 static OPEN_LIMIT_MILLIS: AtomicU64 = AtomicU64::new(OPEN_LIMIT.as_millis() as u64);
 
-/// The opens of this program's servers that asked their plugin more than once for its editor.
-static OPENS_ASKED_AGAIN: AtomicU64 = AtomicU64::new(0);
-
-/// [`OPENS_ASKED_AGAIN`], for a trial to print.
-#[cfg(all(target_os = "macos", feature = "in-app"))]
-pub(crate) fn opens_asked_again() -> u64 {
-    OPENS_ASKED_AGAIN.load(Ordering::Relaxed)
-}
-
 fn open_limit() -> Duration {
     Duration::from_millis(OPEN_LIMIT_MILLIS.load(Ordering::Relaxed))
 }
@@ -334,13 +305,6 @@ fn open_limit() -> Duration {
 pub(crate) fn set_open_limit(limit: Option<Duration>) {
     let limit = limit.unwrap_or(OPEN_LIMIT).as_millis();
     OPEN_LIMIT_MILLIS.store(limit.try_into().unwrap_or(u64::MAX), Ordering::Relaxed);
-}
-
-#[cfg(all(target_os = "macos", feature = "in-app"))]
-impl PendingOpen {
-    pub(super) fn describe(&self) -> (u64, InstanceId, Duration) {
-        (self.call, self.id, self.since.elapsed())
-    }
 }
 
 /// The most events of the windows taken in one pass.
@@ -532,29 +496,21 @@ impl Plugins {
 
     /// Closes the editor that the plugin has not made in time, and says why its open fails.
     fn give_up_open(&mut self, id: InstanceId) -> Error {
-        let place = self
-            .window(id)
-            .map_or("no window", |window| window.in_words());
-        let mut what = format!(
-            "open: the plugin did not make its editor within {:?}, for {place}",
-            open_limit()
-        );
         if let Some(mut editor) = self.editor(id) {
-            if let Some(trace) = editor.open_trace() {
-                what = format!("{what} ({trace})");
-            }
             editor.close();
         }
-        Error::new(ErrorKind::TimedOut, what)
+        Error::new(
+            ErrorKind::TimedOut,
+            format!(
+                "open: the plugin did not make its editor within {:?}; you can ask again",
+                open_limit()
+            ),
+        )
     }
 
     /// Lays out and shows the window of an editor that has opened.
     fn finish_open(&mut self, id: InstanceId, window: &Rc<EditorPlace>) -> Result<Answer, Error> {
         let mut editor = self.editor(id).ok_or_else(|| closed("open"))?;
-        // Here, where the editor is at hand: getting a plugin's editor anew calls into the plugin.
-        if editor.request_count() > 1 {
-            OPENS_ASKED_AGAIN.fetch_add(1, Ordering::Relaxed);
-        }
         let answer = window.within(|| {
             window.set_resizable(editor.can_resize());
             // What it is now, attached: a plugin without a size before has one, and one may have changed it.

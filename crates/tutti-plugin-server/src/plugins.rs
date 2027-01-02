@@ -32,7 +32,7 @@ use crate::os::{CurrentWorkgroup, Waker};
 use crate::plugins::active::{ActivationEnd, Active};
 use crate::plugins::editor::EditorPlacement;
 #[cfg(all(target_os = "macos", feature = "in-app"))]
-pub(crate) use crate::plugins::editor::{opens_asked_again, set_open_limit};
+pub(crate) use crate::plugins::editor::set_open_limit;
 pub(crate) use crate::plugins::front::{Editors, Fronted, Loads, Outbox};
 
 /// One loaded plugin.
@@ -62,23 +62,6 @@ struct PendingLoad {
     reply: Reply<Plugin>,
 }
 
-#[cfg(all(target_os = "macos", feature = "in-app"))]
-impl Instance {
-    fn describe(&mut self) -> String {
-        let state = match &self.state {
-            State::Inactive(_) => "inactive",
-            State::Active(active) if active.requested_end.is_some() => "ending",
-            State::Active(_) => "active",
-        };
-        let window = self.window.describe();
-        let open = match self.editor().and_then(|mut editor| editor.open_trace()) {
-            Some(trace) => format!(", last open: {trace}"),
-            None => String::new(),
-        };
-        format!("{state}, {window}, {}{open}", self.signal.describe())
-    }
-}
-
 enum State {
     Inactive(Plugin),
     Active(Box<Active>),
@@ -100,9 +83,6 @@ pub(crate) struct Plugins {
     /// The editors their user or their plugin has closed, until [`finish`](Plugins::finish) ends
     /// them.
     editors_to_close: Vec<InstanceId>,
-    /// The calls taken and not answered, by number, for [`describe`](Plugins::describe).
-    #[cfg(feature = "in-app")]
-    unanswered: BTreeMap<u64, &'static str>,
     /// The app's audio workgroup.
     workgroup: CurrentWorkgroup,
     /// The ARA objects that are no plugin's.
@@ -125,8 +105,6 @@ impl Plugins {
             pending_loads: Vec::new(),
             pending_opens: Vec::new(),
             editors_to_close: Vec::new(),
-            #[cfg(feature = "in-app")]
-            unanswered: BTreeMap::new(),
             workgroup: CurrentWorkgroup::new(),
             ara: Default::default(),
         }
@@ -157,8 +135,6 @@ impl Plugins {
             on_take(call);
         }
         let name = ask.name();
-        #[cfg(feature = "in-app")]
-        self.unanswered.insert(call, name);
         if let Some(refused) = self.fronted.refusal(&ask) {
             self.send_answer(name, call, plugin, Err(refused));
             return true;
@@ -294,8 +270,6 @@ impl Plugins {
         plugin: InstanceId,
         answer: Result<Answer, Error>,
     ) {
-        #[cfg(feature = "in-app")]
-        self.unanswered.remove(&call);
         let message = Message::Answer {
             call,
             plugin,

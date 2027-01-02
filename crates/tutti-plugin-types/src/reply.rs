@@ -338,6 +338,50 @@ impl<T, E> Reply<T, E> {
         }
     }
 
+    /// Returns the error that [`wait`](Self::wait) fails with on this thread while there is no answer, or
+    /// `None` where it may block: see [Replies of one thread](Self#replies-of-one-thread) and
+    /// [Threads that never block](Self#threads-that-never-block).
+    ///
+    /// It does not look whether the answer is there: a reply that has one still returns the error
+    /// here, and [`wait`](Self::wait) returns the answer. A reply of one thread asked on another
+    /// is the exception: `wait` fails there with this error, answer or not.
+    ///
+    /// It is for code that waits for a reply by means of its own, and so has to refuse where
+    /// [`wait`](Self::wait) would.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_types::{ErrorKind, Reply, hosting};
+    ///
+    /// let (_answer, reply) = hosting::channel::<u32, _>();
+    /// assert!(reply.blocking_error().is_none());
+    /// let _never = hosting::never_block();
+    /// let error: tutti_plugin_types::Error = reply.blocking_error().expect("never blocks");
+    /// assert_eq!(error.kind(), ErrorKind::WrongThread);
+    /// # drop(_never);
+    /// // A wait for a reply of one thread blocks on no thread, and on another than its own
+    /// // it fails with the same error.
+    /// let bound: Reply<u32> = hosting::on_this_thread(|_| std::task::Poll::Pending);
+    /// std::thread::spawn(move || {
+    ///     let error = bound.blocking_error().expect("not its thread");
+    ///     assert_eq!(error.to_string(), bound.wait().unwrap_err().to_string());
+    /// })
+    /// .join()
+    /// .expect("asked elsewhere");
+    /// ```
+    #[must_use]
+    pub fn blocking_error(&self) -> Option<E> {
+        match &self.thread_binding {
+            // `wait` never blocks for one of these, on its thread or on another.
+            Some(binding) if binding.thread == thread::current().id() => {
+                Some((binding.would_block_error)())
+            }
+            Some(binding) => Some((binding.wrong_thread_error)()),
+            None => never_blocks().then(|| (self.would_block_error)()),
+        }
+    }
+
     /// Waits for the answer, however long it takes.
     ///
     /// On Windows, do not call this on the thread that runs your windows for a reply of a plugin

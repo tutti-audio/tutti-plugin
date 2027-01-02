@@ -12,7 +12,7 @@ mod connection;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{in_app_opens_asked_again, in_app_state, set_in_app_open_limit};
+pub use mac::set_in_app_open_limit;
 #[cfg_attr(
     not(target_os = "macos"),
     allow(

@@ -167,32 +167,6 @@ impl<C: Visit> Turns<C> {
         slot.connection.take()
     }
 
-    /// The turns and each connection, in words.
-    #[cfg(target_os = "macos")]
-    pub(super) fn describe(&self, connection: impl Fn(&mut C) -> String) -> String {
-        // A panic may be what asks, with anything borrowed.
-        let Ok(mut slots) = self.slots.try_borrow_mut() else {
-            return "turns: in use".to_owned();
-        };
-        let slots: Vec<String> = slots
-            .iter_mut()
-            .map(|slot| {
-                let what = match &mut slot.connection {
-                    Some(there) => connection(there),
-                    None => "being visited".to_owned(),
-                };
-                format!("connection {}: {what}", slot.number)
-            })
-            .collect();
-        format!(
-            "turns: {} on the stack, next in line {}, deferred by a nested run: {}\n  {}",
-            self.depth.get(),
-            self.next_in_line.get(),
-            self.has_deferred.get(),
-            slots.join("\n  "),
-        )
-    }
-
     /// Whether a nested run has left something for a run that is not.
     pub(super) fn has_deferred(&self) -> bool {
         self.has_deferred.get()

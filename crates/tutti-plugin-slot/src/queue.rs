@@ -22,6 +22,9 @@ pub(crate) struct EventQueue {
     param_clears: usize,
     /// How many events were ever pushed, which says whether a call said anything.
     pushed: u64,
+    /// The gestures and the groups of edits whose begin was passed on, and whose end was not.
+    gestures: Vec<ParamId>,
+    groups: usize,
 }
 
 fn is_marker(notice: &Notice) -> bool {
@@ -87,6 +90,41 @@ impl EventQueue {
         }
     }
 
+    /// Ends the gestures and the groups of edits that are open, for an instance that goes: the
+    /// app was told that they began, and no other will say that they ended.
+    ///
+    /// These ends go past the bound on markers, as one that was dropped would leave its gesture
+    /// open for good. What is open has bounds of its own: a gesture for each parameter told of,
+    /// and [`MOST`] groups.
+    pub(crate) fn end_edits(&mut self) {
+        let gestures = mem::take(&mut self.gestures).into_iter().map(|id| {
+            let kind = EditKind::End;
+            Notice::Edit { id, kind }
+        });
+        let groups = std::iter::repeat_n(Notice::EditGroupEnd, mem::take(&mut self.groups));
+        for notice in gestures.chain(groups) {
+            self.pushed += 1;
+            self.append(SlotEvent::Notice(notice));
+        }
+    }
+
+    /// Keeps what [`end_edits`](Self::end_edits) has to end.
+    fn follow_edits(&mut self, notice: &Notice) {
+        match notice {
+            Notice::Edit {
+                id,
+                kind: EditKind::Begin,
+            } if !self.gestures.contains(id) => self.gestures.push(*id),
+            Notice::Edit {
+                id,
+                kind: EditKind::End,
+            } => self.gestures.retain(|open| open != id),
+            Notice::EditGroupBegin => self.groups = (self.groups + 1).min(MOST),
+            Notice::EditGroupEnd => self.groups = self.groups.saturating_sub(1),
+            _ => {}
+        }
+    }
+
     fn append(&mut self, event: SlotEvent) {
         match &event {
             SlotEvent::Notice(notice) if is_marker(notice) => self.markers += 1,
@@ -138,9 +176,10 @@ impl EventQueue {
 
     fn push_notice(&mut self, notice: Notice) {
         if is_marker(&notice) {
-            if self.markers == MOST {
+            if self.markers >= MOST {
                 self.lose(Losses::lost(1));
             } else {
+                self.follow_edits(&notice);
                 self.append(SlotEvent::Notice(notice));
             }
             return;
@@ -251,6 +290,45 @@ mod tests {
             SlotEvent::Notice(Notice::StateDirty),
         ];
         assert_eq!(taken(&mut queue), said(&expected));
+    }
+
+    #[test]
+    fn what_is_open_is_ended_once() {
+        let marker = |notice| SlotEvent::Notice(notice);
+        let mut queue = EventQueue::default();
+        queue.push_back(marker(Notice::EditGroupBegin));
+        queue.push_back(edit(1, EditKind::Begin));
+        queue.push_back(edit(2, EditKind::Begin));
+        queue.push_back(edit(2, EditKind::End));
+        let _ = taken(&mut queue);
+        queue.end_edits();
+        let expected = [edit(1, EditKind::End), marker(Notice::EditGroupEnd)];
+        assert_eq!(taken(&mut queue), said(&expected));
+        queue.end_edits();
+        assert_eq!(taken(&mut queue), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_is_open_is_ended_also_in_a_full_queue() {
+        let marker = |notice| SlotEvent::Notice(notice);
+        let mut queue = EventQueue::default();
+        queue.push_back(marker(Notice::EditGroupBegin));
+        queue.push_back(edit(1, EditKind::Begin));
+        // Markers nobody takes, until no more are kept.
+        for _ in 0..MOST {
+            queue.push_back(edit(2, EditKind::Begin));
+            queue.push_back(edit(2, EditKind::End));
+        }
+        queue.end_edits();
+        // A marker after them is still refused.
+        queue.push_back(edit(3, EditKind::Begin));
+        let events = taken(&mut queue);
+        let expected = [edit(1, EditKind::End), marker(Notice::EditGroupEnd)];
+        let ends = said(&expected);
+        for end in &ends {
+            assert!(events.contains(end), "no {end}");
+        }
+        assert!(!events.contains(&said(&[edit(3, EditKind::Begin)])[0]));
     }
 
     #[test]

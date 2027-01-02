@@ -42,6 +42,7 @@ mod app;
 /// What a block does to the slot, and the slot does between blocks.
 mod ara;
 mod lives;
+mod loading;
 mod session;
 mod turns;
 /// A slot and a plugin that play different sample types.
@@ -1109,6 +1110,116 @@ fn main() {
         trial(
             &format!("{format}::server::random_lives"),
             Box::new(move || lives::server_lives(format)),
+        );
+    }
+    macro_rules! loading_over_hostings {
+        ($test:ident) => {
+            for format in [Format::Clap, Format::Vst3] {
+                trial(
+                    &format!("{format}::{}", stringify!($test)),
+                    Box::new(move || {
+                        let files = PluginFiles::new();
+                        let mut setup = setup(&files, format);
+                        setup.layout = Layout::default();
+                        let (notifiers, tick) = Notifiers::new();
+                        std::thread::spawn(move || tick.expect("a tick").run());
+                        let slot = PluginSlot::in_process(setup, &notifiers, test_host()).0;
+                        let load = |source| {
+                            let main = MainThreadMarker::new().expect("a trial's main thread");
+                            host::Plugin::load(source, &test_host(), main)
+                        };
+                        loading::$test(slot, load, &files, format);
+                    }),
+                );
+                trial(
+                    &format!("{format}::server::{}", stringify!($test)),
+                    Box::new(move || {
+                        let files = PluginFiles::new();
+                        let mut setup = setup(&files, format);
+                        setup.layout = Layout::default();
+                        let slot = PluginSlot::<Served>::new(setup, notifiers());
+                        let load = |source| {
+                            let timeouts = Timeouts::new().with_spawn(LIMIT).with_load(LIMIT);
+                            tutti_plugin_client::load(server_path(), source, &test_host(), timeouts)
+                        };
+                        loading::$test(slot, load, &files, format);
+                    }),
+                );
+            }
+        };
+    }
+    loading_over_hostings!(a_load_plays_with_the_default_layout);
+    loading_over_hostings!(a_load_that_fails_is_its_answer);
+    loading_over_hostings!(a_going_plugin_ends_its_gestures);
+    #[cfg(target_os = "macos")]
+    trial(
+        "au::a_wait_for_the_load_of_an_audio_unit_ends",
+        Box::new(loading::a_wait_for_the_load_of_an_audio_unit_ends),
+    );
+    trial(
+        "server::a_wait_for_a_load_of_this_thread_is_refused",
+        Box::new(loading::a_wait_for_a_load_of_this_thread_is_refused),
+    );
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::a_load_follows_a_remove"),
+            Box::new(move || loading::a_load_follows_a_remove(format)),
+        );
+        trial(
+            &format!("{format}::status_wakes_for_what_it_finds"),
+            Box::new(move || loading::status_wakes_for_what_it_finds(format)),
+        );
+        trial(
+            &format!("{format}::server::a_load_follows_a_move_that_its_server_ends"),
+            Box::new(move || loading::a_load_follows_a_move_that_its_server_ends(format)),
+        );
+        trial(
+            &format!("{format}::server::an_ended_plugin_ends_its_gestures"),
+            Box::new(move || loading::an_ended_plugin_ends_its_gestures(format)),
+        );
+        trial(
+            &format!("{format}::server::a_dropped_load_stops"),
+            Box::new(move || loading::a_dropped_load_stops(format)),
+        );
+        for (name, then) in [
+            ("configure", loading::WaitingMove::Configure),
+            ("remove", loading::WaitingMove::Remove),
+            ("restore", loading::WaitingMove::Restore),
+        ] {
+            trial(
+                &format!("{format}::server::a_server_that_ends_before_a_{name}_ends_it"),
+                Box::new(move || loading::a_server_that_ends_before_a_move_ends_it(format, then)),
+            );
+        }
+        trial(
+            &format!("{format}::server::a_server_that_ends_before_an_install_leaves_it"),
+            Box::new(move || loading::a_server_that_ends_before_an_install_leaves_it(format)),
+        );
+        trial(
+            &format!("{format}::server::a_wait_that_would_hang_on_a_load_is_refused"),
+            Box::new(move || loading::a_wait_that_would_hang_on_a_load_is_refused(format)),
+        );
+        trial(
+            &format!("{format}::server::a_load_of_this_thread_that_is_there_at_once_is_waited_for"),
+            Box::new(move || {
+                loading::a_load_of_this_thread_that_is_there_at_once_is_waited_for(format)
+            }),
+        );
+        trial(
+            &format!("{format}::server::a_load_follows_a_move"),
+            Box::new(move || loading::a_load_follows_a_move(format)),
+        );
+        trial(
+            &format!("{format}::server::a_save_during_a_load_is_answered_at_once"),
+            Box::new(move || loading::a_save_during_a_load_is_answered_at_once(format)),
+        );
+        trial(
+            &format!("{format}::server::an_ended_server_is_seen_before_its_report"),
+            Box::new(move || loading::an_ended_server_is_seen_before_its_report(format)),
+        );
+        trial(
+            &format!("{format}::server::a_replacement_says_the_window_closed"),
+            Box::new(move || loading::a_replacement_says_the_window_closed(format)),
         );
     }
     session_over_hostings!(the_node_epoch_changes_when_a_node_no_longer_fits);

@@ -29,9 +29,7 @@ use tutti_plugin_client::{
     Loaded, Offer, Output, Process, Processor, Progress, Reply, Server, Setup, StatePurpose,
     Timeouts, TryWaitError, load_in_app,
 };
-use tutti_plugin_server::{
-    InAppServer, MainThreadMarker, in_app_opens_asked_again, in_app_state, set_in_app_open_limit,
-};
+use tutti_plugin_server::{InAppServer, MainThreadMarker, set_in_app_open_limit};
 use tutti_plugin_types::InstanceId;
 use tutti_plugin_wire::{Ask, MAX_MESSAGE, Message, Unnumbered, ara};
 
@@ -53,8 +51,7 @@ pub(super) fn name_trial(name: &'static str) {
     *TRIAL.lock().unwrap_or_else(PoisonError::into_inner) = name;
 }
 
-/// Says with every panic which trial it was in, on the line that says `panicked`, and what the
-/// server in this program is doing.
+/// Says with every panic which trial it was in, on the line that says `panicked`.
 pub(crate) fn say_which_trial_panics() {
     let as_before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
@@ -65,7 +62,6 @@ pub(crate) fn say_which_trial_panics() {
             .replace('\n', " | ");
         let at = panic.location().map(ToString::to_string);
         eprintln!("TRIAL {trial} panicked at {at:?}: {message}");
-        eprintln!("{}", in_app_state());
         as_before(panic);
     }));
 }
@@ -115,7 +111,7 @@ fn turn(mode: &NSRunLoopMode, longest: Duration) {
     NSRunLoop::currentRunLoop().runMode_beforeDate(mode, &until);
 }
 
-/// Runs the app's loop in `mode` until `reply` is answered, and says which call it waited for.
+/// Runs the app's loop in `mode` until `reply` is answered; past `LONG` it says which call.
 #[track_caller]
 fn drive_in<T, E: std::fmt::Debug>(reply: &mut Reply<T, E>, mode: &NSRunLoopMode) -> Result<T, E> {
     let call = std::panic::Location::caller();
@@ -135,11 +131,6 @@ fn drive_in<T, E: std::fmt::Debug>(reply: &mut Reply<T, E>, mode: &NSRunLoopMode
                 continue;
             }
         };
-        let trial = *TRIAL.lock().unwrap_or_else(PoisonError::into_inner);
-        println!(
-            "{trial}: the call at {call} was answered after {:?}, {turns} turns",
-            began.elapsed()
-        );
         return answer;
     }
 }

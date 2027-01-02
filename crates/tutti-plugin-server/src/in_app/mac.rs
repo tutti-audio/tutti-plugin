@@ -133,34 +133,11 @@ thread_local! {
     static FRONT: OnceCell<&'static MainFront> = const { OnceCell::new() };
 }
 
-/// What the server in the app is doing, in words, for a trial that gives up on it. Empty off the
-/// main thread, and before there was a server.
-#[doc(hidden)]
-pub fn in_app_state() -> String {
-    FRONT.with(|front| {
-        let Some(front) = front.get() else {
-            return String::new();
-        };
-        format!(
-            "server there: {}\n{}\n{}",
-            front.has_server.get(),
-            front.app_loop.describe(),
-            front.turns.describe(Connection::describe),
-        )
-    })
-}
-
 /// Puts another limit on how long the servers of this program wait for a plugin to make its
 /// editor, for a trial; `None` for the usual one.
 #[doc(hidden)]
 pub fn set_in_app_open_limit(limit: Option<std::time::Duration>) {
     crate::plugins::set_open_limit(limit);
-}
-
-/// How many editor opens of this program's servers asked their plugin more than once, for a trial.
-#[doc(hidden)]
-pub fn in_app_opens_asked_again() -> u64 {
-    crate::plugins::opens_asked_again()
 }
 
 /// A server while it lives.

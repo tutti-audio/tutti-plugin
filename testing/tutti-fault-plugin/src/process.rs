@@ -73,6 +73,8 @@ unsafe extern "C" fn process(
     let sample = match Mode::current() {
         Mode::SegfaultInProcess => crate::os::segfault(),
         Mode::WaitInProcess(path) => {
+            // A test that does not look is no worse off when this fails.
+            let _ = std::fs::write(path.with_extension("entered"), b"");
             crate::os::wait_for(path);
             1.0
         }

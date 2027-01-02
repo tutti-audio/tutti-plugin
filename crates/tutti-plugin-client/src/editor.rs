@@ -2,9 +2,13 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Poll, ready};
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use tutti_plugin_types::hosting;
 use tutti_plugin_types::{EditorSize, Error, ErrorKind, InstanceId};
 
 use crate::Reply;
@@ -56,11 +60,9 @@ use tutti_plugin_wire::{Ask, Parent};
 ///     let size = editor.open_in(window, 1.0).wait_timeout(timeout)?;
 ///     println!("the editor is {size:?}");
 ///
-///     // Your user drags the window: ask what the plugin accepts, then set it.
-///     if editor.can_resize().wait_timeout(timeout)? {
-///         let accepted = editor.adjust_size(requested_size).wait_timeout(timeout)?;
-///         editor.set_size(accepted).wait_timeout(timeout)?;
-///     }
+///     // Your user resized the window: give the editor the size, and take the one it became.
+///     let size = editor.resize(requested_size).wait_timeout(timeout)?;
+///     println!("now {size:?}");
 ///     editor.close().wait_timeout(timeout)?;
 ///     Ok(())
 /// }
@@ -198,7 +200,10 @@ impl<'a> Editor<'a> {
     /// - [`ErrorKind::Refused`]: the plugin could not open its editor. A plugin can also fail with
     ///   another kind.
     /// - [`ErrorKind::TimedOut`]: the plugin did not make its editor within 30 seconds, which an
-    ///   Audio Unit may never do. The plugin stays as it was, and you may ask again.
+    ///   Audio Unit may never do. The plugin stays as it was, and you may ask again. To give an
+    ///   open up before that, [close](Self::close) the editor, and the open fails. Dropping the
+    ///   reply, or a wait on it that runs out, ends your waiting alone: the server goes on opening,
+    ///   and another open fails as that of an editor open already until you close.
     ///
     /// See [`Editor`]'s [examples](Editor#examples).
     pub fn open_window(&mut self, title: &str) -> Reply<()> {
@@ -310,6 +315,52 @@ impl<'a> Editor<'a> {
     pub fn set_size(&mut self, size: EditorSize) -> Reply<()> {
         let ask = Ask::EditorSetSize { size };
         self.connection.ask_for(self.plugin, ask)
+    }
+
+    /// Gives the editor the nearest size to `size` that the plugin takes, after your user resized
+    /// your window, and returns the size it has then: make your window that large.
+    ///
+    /// It is [`can_resize`](Self::can_resize), [`adjust_size`](Self::adjust_size),
+    /// [`set_size`](Self::set_size) and [`size`](Self::size) as one reply. An editor that your user
+    /// may not resize keeps its size, which is returned. Dropping the reply stops before the next
+    /// of these is asked.
+    ///
+    /// # Errors
+    ///
+    /// Those of the four. [`ErrorKind::InvalidInput`] if the editor is not open.
+    ///
+    /// See [`Editor`]'s [examples](Editor#examples).
+    pub fn resize(&mut self, size: EditorSize) -> Reply<EditorSize> {
+        enum Stage {
+            Asking(Reply<bool>),
+            Adjusting(Reply<EditorSize>),
+            Setting(Reply<()>),
+            Measuring(Reply<EditorSize>),
+        }
+        let connection = Arc::clone(self.connection);
+        let plugin = self.plugin;
+        let mut stage = Stage::Asking(self.can_resize());
+        hosting::from_poll(move |cx| {
+            let mut editor = Editor::new(&connection, plugin);
+            loop {
+                stage = match &mut stage {
+                    Stage::Asking(reply) => match ready!(Pin::new(reply).poll(cx)) {
+                        Ok(true) => Stage::Adjusting(editor.adjust_size(size)),
+                        Ok(false) => Stage::Measuring(editor.size()),
+                        Err(error) => return Poll::Ready(Err(error)),
+                    },
+                    Stage::Adjusting(reply) => match ready!(Pin::new(reply).poll(cx)) {
+                        Ok(adjusted) => Stage::Setting(editor.set_size(adjusted)),
+                        Err(error) => return Poll::Ready(Err(error)),
+                    },
+                    Stage::Setting(reply) => match ready!(Pin::new(reply).poll(cx)) {
+                        Ok(()) => Stage::Measuring(editor.size()),
+                        Err(error) => return Poll::Ready(Err(error)),
+                    },
+                    Stage::Measuring(reply) => return Pin::new(reply).poll(cx),
+                };
+            }
+        })
     }
 
     /// Tells the editor that the display's scale changed, for example because your window moved to

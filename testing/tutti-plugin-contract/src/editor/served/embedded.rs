@@ -31,6 +31,10 @@ pub(super) fn cases(format: Format) -> Vec<(&'static str, EditorCase)> {
         ),
         ("an_editor_inside_a_window_is_laid_out_by_the_app", laid_out),
         (
+            "a_resize_in_one_call_returns_the_size_it_became",
+            resized_at_once,
+        ),
+        (
             "a_resize_asked_inside_a_window_is_refused_and_told",
             resize_refused,
         ),
@@ -157,6 +161,30 @@ fn laid_out(context: &CaseContext<'_>, screen: &Screen) {
         .collect();
     assert_eq!(told.len(), usize::from(SCALED), "{told:?}");
     assert!(told.iter().all(|call| call.2 == 1.5), "{told:?}");
+    close(plugin);
+}
+
+/// [`resize`](client::Editor::resize) gives the plugin the size it takes of the one asked for, and
+/// answers with it.
+fn resized_at_once(context: &CaseContext<'_>, screen: &Screen) {
+    let app = AppWindow::new(screen);
+    let mut plugin = load(context);
+    let error = wait(editor(&mut plugin).resize(size(ASKED))).expect_err("not open");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+
+    open_in(editor(&mut plugin), &app, 1.0);
+    let child = inside(&app);
+    let mut calls = Calls::new();
+    calls.of(&mut plugin);
+    let became = wait(editor(&mut plugin).resize(size((437, 319)))).expect("resized");
+    assert_eq!(became, size((430, 310)));
+    app.sized(child, (430, 310));
+    let made = calls.of(&mut plugin);
+    assert!(made.contains(&(Kind::EditorAdjust, 437, 319.0)), "{made:?}");
+    assert!(
+        made.contains(&(Kind::EditorSetSize, 430, 310.0)),
+        "{made:?}"
+    );
     close(plugin);
 }
 

@@ -12,9 +12,15 @@ use std::time::{Duration, Instant};
 use libtest_mimic::Trial;
 use objc2::rc::{Retained, Weak, autoreleasepool};
 use objc2::runtime::AnyObject;
-use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSView,
+    NSViewFrameDidChangeNotification, NSWindow, NSWindowStyleMask,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize,
+    NSString,
+};
 use tutti_plugin_client::raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
@@ -22,9 +28,8 @@ use tutti_plugin_client::tutti_plugin_db::{AuId, PluginId};
 use tutti_plugin_client::{EditorSize, Loaded, Notice, Report, RestartReasons};
 
 use super::{
-    ErrorKind, LONG, Timeouts, default_mode, drive, host, hosting_processes,
-    in_app_opens_asked_again, load, load_in_app, playing, render, server, set_in_app_open_limit,
-    turn, turn_until,
+    ErrorKind, LONG, Timeouts, default_mode, drive, host, hosting_processes, load, load_in_app,
+    playing, render, server, set_in_app_open_limit, turn, turn_until,
 };
 
 /// The size of the app's view in every trial.
@@ -511,6 +516,101 @@ fn the_editor_stays_at_the_top_left_of_a_view_that_is_resized() {
     }
 }
 
+struct ClampIvars {
+    most: NSSize,
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no rule for subclasses, and there is no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ClampIvars]
+    struct Clamp;
+
+    impl Clamp {
+        /// Takes back what is over the most, as a view that clamps in `setFrameSize:`.
+        #[unsafe(method(resized:))]
+        fn resized(&self, told: &NSNotification) {
+            let Some(view) = told.object().and_then(|of| of.downcast::<NSView>().ok()) else {
+                return;
+            };
+            let (size, most) = (view.frame().size, self.ivars().most);
+            let clamped = NSSize::new(size.width.min(most.width), size.height.min(most.height));
+            if clamped != size {
+                view.setFrameSize(clamped);
+            }
+        }
+    }
+);
+
+impl Clamp {
+    /// Lets `view` be no larger than `most`, from now on.
+    fn new(view: &NSView, most: NSSize) -> Retained<Clamp> {
+        let clamp = Clamp::alloc(marker()).set_ivars(ClampIvars { most });
+        // SAFETY: `NSObject`'s designated initialiser.
+        let clamp: Retained<Clamp> = unsafe { msg_send![super(clamp), init] };
+        view.setPostsFrameChangedNotifications(true);
+        // SAFETY: the method takes the notification, and the name is AppKit's.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                &clamp,
+                sel!(resized:),
+                Some(NSViewFrameDidChangeNotification),
+                Some(view),
+            );
+        }
+        clamp
+    }
+}
+
+/// After a resize the container is as large as the unit's view, whatever was asked.
+fn a_resize_leaves_the_container_as_large_as_the_units_view() {
+    application();
+    let server = server();
+    let mut loaded = load(&server.connector());
+    let (_window, view) = window(false);
+    let size = open(&mut loaded, &view);
+    let container = the_container(&view);
+    let unit = container.subviews().objectAtIndex(0);
+    let at_the_top = |size: EditorSize| {
+        let (width, height) = (f64::from(size.width), f64::from(size.height));
+        (0.0, VIEW.height - height, width, height)
+    };
+    let more = |width, height| EditorSize::new(size.width + width, size.height + height);
+    let mut editor = loaded.plugin.editor().expect("an editor");
+
+    // Apple's delay has one size.
+    assert!(!drive(&mut editor.can_resize()).expect("answers"));
+    assert_eq!(
+        drive(&mut editor.resize(more(100, 80))).expect("answers"),
+        size
+    );
+    assert_eq!(position(&container), at_the_top(size));
+
+    // The same view, as one that resizes.
+    unit.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    let larger = more(100, 80);
+    assert_eq!(drive(&mut editor.resize(larger)).expect("resizes"), larger);
+    assert_eq!(position(&container), at_the_top(larger));
+
+    // And one that takes no more than some size.
+    let most = more(140, 110);
+    let _clamp = Clamp::new(&unit, NSSize::new(most.width.into(), most.height.into()));
+    assert_eq!(
+        drive(&mut editor.resize(more(300, 200))).expect("resizes"),
+        most
+    );
+    assert_eq!(position(&container), at_the_top(most));
+
+    // As after `set_size` alone.
+    drive(&mut editor.set_size(larger)).expect("sets");
+    assert_eq!(position(&container), at_the_top(larger));
+    drive(&mut editor.set_size(more(300, 200))).expect("sets");
+    assert_eq!(position(&container), at_the_top(most));
+}
+
 /// A unit that changes the size of its view is followed, and the app is told.
 fn a_size_the_unit_takes_is_followed() {
     application();
@@ -889,9 +989,6 @@ fn open_and_close(loaded: &mut Loaded) -> Result<(), String> {
     })
 }
 
-/// Before the number of the opens that succeeded after asking their unit more than once.
-const ASKED_AGAIN: &str = "opens that asked the unit more than once: ";
-
 /// One open in some tens was once not answered: enough of them to see it.
 fn an_editor_opens_again_and_again() {
     application();
@@ -906,7 +1003,6 @@ fn an_editor_opens_again_and_again() {
         })
         .collect();
     println!("opens failed: {} of {count}", failed.len());
-    println!("{ASKED_AGAIN}{}", in_app_opens_asked_again());
     assert!(failed.is_empty(), "{} of {count}: {failed:?}", failed.len());
 }
 
@@ -930,7 +1026,6 @@ pub(super) fn open_as_child(count: &str) -> ! {
         }
     }
     println!("opens failed: {failed} of {count}");
-    println!("{ASKED_AGAIN}{}", in_app_opens_asked_again());
     std::process::exit(i32::from(failed > 0));
 }
 
@@ -945,7 +1040,6 @@ fn editors_open_in_processes_at_once() {
         })
         .collect();
     let mut failed = 0;
-    let mut asked_again = 0;
     for (number, app) in apps.into_iter().enumerate() {
         let output = app.join().expect("waits");
         println!(
@@ -955,12 +1049,7 @@ fn editors_open_in_processes_at_once() {
             String::from_utf8_lossy(&output.stderr),
         );
         failed += usize::from(!output.status.success());
-        asked_again += String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.strip_prefix(ASKED_AGAIN)?.parse::<u64>().ok())
-            .sum::<u64>();
     }
-    println!("{ASKED_AGAIN}{asked_again}, in all the apps");
     assert_eq!(failed, 0, "apps with an open that failed");
 }
 
@@ -986,6 +1075,7 @@ pub(super) fn trials() -> Vec<Trial> {
         a_close_on_its_way_lets_go_of_the_units_view_and_the_apps,
         the_editor_stays_at_the_top_left_of_a_view_that_is_resized,
         a_size_the_unit_takes_is_followed,
+        a_resize_leaves_the_container_as_large_as_the_units_view,
         the_keyboard_is_left_alone_when_the_editor_does_not_have_it,
         a_view_is_taken_on_the_main_thread_alone,
         the_app_may_let_its_view_go_before_the_open_is_served,

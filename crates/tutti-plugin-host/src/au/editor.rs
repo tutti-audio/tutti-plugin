@@ -8,49 +8,11 @@ use std::task::Poll;
 use raw_window_handle::HasWindowHandle;
 use tutti_au::{State, View, ViewSize};
 use tutti_plugin_types::{EditorSize, Error, ErrorKind};
-use web_time::Instant;
 
 use crate::au::{AuPlugin, error_map};
 use crate::editor::{
     BeforeAttach, EditorBinding, OpenProgress, editor_not_open_error, plugin_size,
 };
-
-/// The steps of one open, for a server that gives up on it: the unit may never answer.
-#[derive(Debug)]
-pub(crate) struct OpenTrace {
-    asked: Instant,
-    /// How often the unit has been asked for its view.
-    request_count: u32,
-    look_count: u32,
-    last_look: Option<Instant>,
-    answer: Option<(Instant, &'static str)>,
-}
-
-impl OpenTrace {
-    fn new() -> OpenTrace {
-        OpenTrace {
-            asked: Instant::now(),
-            request_count: 1,
-            look_count: 0,
-            last_look: None,
-            answer: None,
-        }
-    }
-
-    fn describe(&self) -> String {
-        let answer = match self.answer {
-            Some((at, what)) => format!("answered {what} after {:?}", at - self.asked),
-            None => "not answered".to_owned(),
-        };
-        format!(
-            "view asked {:?} ago, {} times in all, {answer}; looked {} times, last {:?} ago",
-            self.asked.elapsed(),
-            self.request_count,
-            self.look_count,
-            self.last_look.map(|at| at.elapsed()),
-        )
-    }
-}
 
 /// Where the view is. An open that the unit has not answered yet shares it.
 #[derive(Clone, Default)]
@@ -230,9 +192,7 @@ impl<S: State> EditorBinding for AuPlugin<S> {
             ));
         }
         let opening = Opening::begin_open(&self.about.editor);
-        let trace = Rc::clone(&self.about.open_trace);
         let mut request = self.unit.request_view();
-        *trace.borrow_mut() = Some(OpenTrace::new());
         let mut window = Some((parent, sized));
         let completion = self.about.waker.clone();
         Ok(OpenProgress::Opening(crate::reply::on_main_thread(
@@ -241,20 +201,7 @@ impl<S: State> EditorBinding for AuPlugin<S> {
                     return Poll::Ready(Err(closed_while_opening_error()));
                 }
                 completion.register(cx.waker());
-                let answer = request.try_take();
-                if let Some(trace) = trace.borrow_mut().as_mut() {
-                    trace.request_count = request.request_count();
-                    trace.look_count += 1;
-                    trace.last_look = Some(Instant::now());
-                    if let Some(answer) = &answer {
-                        let what = match answer {
-                            Ok(_) => "with a view",
-                            Err(_) => "with an error",
-                        };
-                        trace.answer = Some((Instant::now(), what));
-                    }
-                }
-                let Some(answer) = answer else {
+                let Some(answer) = request.try_take() else {
                     return Poll::Pending;
                 };
                 let Some((parent, sized)) = window.take() else {
@@ -273,16 +220,6 @@ impl<S: State> EditorBinding for AuPlugin<S> {
                 }))
             },
         )))
-    }
-
-    fn open_trace(&mut self) -> Option<String> {
-        let trace = self.about.open_trace.borrow();
-        trace.as_ref().map(OpenTrace::describe)
-    }
-
-    fn request_count(&mut self) -> u32 {
-        let trace = self.about.open_trace.borrow();
-        trace.as_ref().map_or(0, |trace| trace.request_count)
     }
 
     fn size(&mut self) -> Result<EditorSize, Error> {

@@ -1,11 +1,12 @@
 //! The calls that are answered later, and what a slot says.
 
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tutti_plugin_db::PluginId;
 use tutti_plugin_types::{Error, ErrorKind, Notice, ParamId};
+use tutti_rt_notify::Notifier;
 use tutti_units::{Latency, Losses};
 
 use crate::SavedSlot;
@@ -34,6 +35,21 @@ pub struct Call<T, E = Error> {
     pub(crate) take: fn(Result<Answer, Error>) -> Result<T, E>,
     /// Its answer was taken.
     pub(crate) is_answered: bool,
+    /// A [`load`](crate::PluginSlot::load) is told that its call was dropped.
+    pub(crate) on_drop: Option<OnDrop>,
+}
+
+/// Tells the slot, as it goes, that the call was dropped.
+pub(crate) struct OnDrop {
+    pub(crate) is_dropped: Arc<AtomicBool>,
+    pub(crate) notifier: Notifier,
+}
+
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        self.is_dropped.store(true, Ordering::Release);
+        self.notifier.notify();
+    }
 }
 
 impl<T, E> Call<T, E> {
@@ -61,6 +77,28 @@ impl<T, E> fmt::Debug for Call<T, E> {
     }
 }
 
+/// Whether a slot's plugin plays, and if not, why: [`PluginSlot::status`](crate::PluginSlot::status).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum Status {
+    /// An instance plays. Another can be on its way to take over from it. It does not say that
+    /// your processor sounds: one made before the ports changed does not
+    /// ([`Stale`](crate::Away::Stale)), and a block that the slot is busy
+    /// for plays nothing.
+    Playing,
+    /// None plays, and one is on its way: from a [`load`](crate::PluginSlot::load), an install,
+    /// or between two activations of the same one.
+    Loading,
+    /// There is none: none was installed, or it was [removed](crate::PluginSlot::remove).
+    Empty,
+    /// There is none: the one that was on its way did not come to play, for this reason. A load
+    /// that fails while another plays is only that call's answer.
+    Failed(Error),
+    /// There is none: the one that played is gone though not replaced, as
+    /// [`SlotEvent::Ended`] said.
+    Ended(Error),
+}
+
 /// What a slot says, from [`PluginSlot::try_next_event`](crate::PluginSlot::try_next_event) or
 /// [`PluginSlot::poll_next_event`](crate::PluginSlot::poll_next_event).
 #[derive(Debug)]
@@ -72,6 +110,11 @@ pub enum SlotEvent {
         call: CallId,
     },
     /// The plugin's own notice.
+    ///
+    /// When a plugin that plays is replaced, removed or gone, the slot ends the gestures and the
+    /// group of edits that it had said had begun, ahead of [`Notice::EditorClosed`],
+    /// [`Started`](Self::Started) and [`Ended`](Self::Ended). A restart keeps the plugin and ends
+    /// nothing.
     Notice(Notice),
     /// The knobs have the values the plugin has now.
     ValuesRead,

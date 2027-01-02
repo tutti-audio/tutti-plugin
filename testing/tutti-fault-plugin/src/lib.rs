@@ -28,7 +28,8 @@
 //!
 //! In `process`, of an instance with one mono output and one note output: `segfault-in-process`, `workgroup-in-process`
 //! (macOS: writes ones to its output when its thread is in an audio workgroup, and zeros when it is not), and
-//! `wait-in-process(PATH)` (blocks until the file exists, then writes a note on at frame 0 and ones to its output;
+//! `wait-in-process(PATH)` (blocks until the file exists, then writes a note on at frame 0 and ones to its output; entering
+//! the block makes the file `PATH` with the extension `entered`,
 //! its destroy makes the file `PATH` with the extension `destroyed`).
 #![allow(
     unsafe_code,
