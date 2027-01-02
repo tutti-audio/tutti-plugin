@@ -93,6 +93,13 @@ objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
 core-foundation-sys.workspace = true
 
+# The measuring program of an Audio Unit's view (`examples/au_view_measure.rs`).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tutti-au.workspace = true
+block2.workspace = true
+objc2-app-kit = { workspace = true, features = ["block2"] }
+objc2-foundation = { workspace = true, features = ["block2", "NSOperation"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
@@ -154,6 +161,11 @@ path = "tests/helpers/orphan.rs"
 [[example]]
 name = "plugin-server-mac-app"
 path = "tests/helpers/mac_app.rs"
+
+# What the view of an Audio Unit in a process of its own does, on a Mac (see its header).
+[[example]]
+name = "au_view_measure"
+required-features = ["au"]
 
 # A measurement, not a test: `-- measure` (see its header).
 [[example]]
