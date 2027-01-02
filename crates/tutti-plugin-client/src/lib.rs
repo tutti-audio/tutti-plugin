@@ -83,8 +83,8 @@
 //!
 //! # What can wait
 //!
-//! Only [`Server::spawn`], the `wait` methods of a [`Reply`] and [`Processor::recv_deadline`] wait
-//! for the server. On a thread that runs a server in your app, the `wait` methods do not: they
+//! Only the `wait` methods of a [`Reply`] and [`Processor::recv_deadline`] wait for the server. On
+//! a thread that runs a server in your app, the `wait` methods do not: they
 //! [fail at once](Reply#threads-that-never-block). Everything else returns at once, with two exceptions:
 //!
 //! - Dropping the last handle of a server process waits for the host's notify function, if that

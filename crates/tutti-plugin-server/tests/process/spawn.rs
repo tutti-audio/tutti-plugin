@@ -2,7 +2,11 @@
 
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+use tutti_plugin_client::load;
 use tutti_plugin_client::{ErrorKind, Server, Timeouts, TryWaitError};
+#[cfg(target_os = "linux")]
+use tutti_plugin_db::Format;
 use tutti_plugin_wire::PROTOCOL;
 
 use crate::fault::example;
@@ -65,7 +69,7 @@ fn is_locked(path: &std::path::Path) -> bool {
     std::fs::File::open(path).is_ok_and(|lock| lock.try_lock().is_err())
 }
 
-fn until(what: &str, ready: impl Fn() -> bool) {
+fn until(what: &str, mut ready: impl FnMut() -> bool) {
     let start = Instant::now();
     while !ready() {
         assert!(start.elapsed() < LIMIT, "waited for {what} for ever");
@@ -85,4 +89,145 @@ fn a_server_is_started_without_waiting_and_ends_with_a_reply_dropped_unread() {
     until("the server", || is_locked(&lock));
     drop(reply);
     until("the server's end", || !is_locked(&lock));
+}
+
+/// A write lease on a program: whoever would run it waits in the system until this is dropped, as
+/// for a program that the system is slow to start.
+#[cfg(target_os = "linux")]
+struct Lease(std::fs::File);
+
+#[cfg(target_os = "linux")]
+impl Lease {
+    fn on(program: &std::path::Path) -> Lease {
+        // SAFETY: to ignore a signal installs no handler. The system says with `SIGIO` that the
+        // program is waited for, which would end this process.
+        unsafe { libc::signal(libc::SIGIO, libc::SIG_IGN) };
+        let lease = Lease(std::fs::File::open(program).expect("the program"));
+        // Refused while another thread's child has the copy's file open, for the moment until it
+        // runs its own program.
+        until("the lease", || {
+            lease.fcntl(libc::F_SETLEASE, libc::F_WRLCK) == 0
+        });
+        lease
+    }
+
+    fn fcntl(&self, command: libc::c_int, argument: libc::c_int) -> libc::c_int {
+        use std::os::fd::AsRawFd;
+        // SAFETY: an open descriptor, and a command whose argument is an integer.
+        unsafe { libc::fcntl(self.0.as_raw_fd(), command, argument) }
+    }
+
+    /// Whether someone waits to run the program.
+    fn is_waited_for(&self) -> bool {
+        self.fcntl(libc::F_GETLEASE, 0) != libc::F_WRLCK
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // By name, not by closing: a child that waits to run the program has the descriptor too,
+        // until it does.
+        self.fcntl(libc::F_SETLEASE, libc::F_UNLCK);
+    }
+}
+
+/// The processes that run `program`.
+#[cfg(target_os = "linux")]
+fn processes_of(program: &std::path::Path) -> Vec<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let runs_it = |folder: &std::path::PathBuf| {
+        std::fs::read(folder.join("cmdline")).is_ok_and(|line| {
+            line.split(|&b| b == 0).next() == Some(program.as_os_str().as_bytes())
+        })
+    };
+    let processes = std::fs::read_dir("/proc").expect("the processes");
+    processes
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(runs_it)
+        .collect()
+}
+
+/// Whether a thread of this process is still making a server's process.
+#[cfg(target_os = "linux")]
+fn is_starting() -> bool {
+    let threads = std::fs::read_dir("/proc/self/task").expect("the threads");
+    threads.filter_map(Result::ok).any(|thread| {
+        std::fs::read_to_string(thread.path().join("comm"))
+            .is_ok_and(|name| name.trim() == "tp-server-start")
+    })
+}
+
+/// A copy of `program` that only this case runs.
+#[cfg(target_os = "linux")]
+fn copy(plugin_files: &PluginFiles, program: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let path = plugin_files.path(name);
+    std::fs::copy(program, &path).unwrap();
+    path
+}
+
+/// A program that takes long to become a process holds up no call that starts it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_is_slow_to_start_holds_up_no_caller() {
+    let plugin_files = PluginFiles::new();
+    let path = copy(&plugin_files, &example("plugin-server-fake"), "fake-deaf");
+    let lease = Lease::on(&path);
+    let limits = Timeouts::new().with_spawn(LIMIT);
+    let since = Instant::now();
+    let mut spawning = Server::spawn(&path, limits);
+    let mut loading = load(&path, "no.clap", &host(), limits);
+    // The system breaks a lease itself after 45 seconds, by which a call that waited returns.
+    assert!(
+        since.elapsed() < Duration::from_secs(20),
+        "a call waited for the process"
+    );
+    until("the start", || lease.is_waited_for());
+    assert!(matches!(spawning.try_wait(), Err(TryWaitError::Pending)));
+    assert!(matches!(loading.try_wait(), Err(TryWaitError::Pending)));
+    drop(lease);
+    answer(spawning).expect("it starts then");
+}
+
+/// A reply dropped while the process is being made ends that process once it is there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_server_ends_if_its_reply_is_dropped_while_it_is_made() {
+    let plugin_files = PluginFiles::new();
+    let path = copy(&plugin_files, &example("plugin-server-fake"), "fake-silent");
+    let lease = Lease::on(&path);
+    // Without the limit on a start, so that only the drop can end a server.
+    let limits = Timeouts::new().without_spawn();
+    let spawning = Server::spawn(&path, limits);
+    let loading = load(&path, "no.clap", &host(), limits);
+    until("the start", || lease.is_waited_for());
+    drop((spawning, loading));
+    drop(lease);
+    until("the processes' end", || {
+        !is_starting() && processes_of(&path).is_empty()
+    });
+}
+
+/// A `load` dropped while its plugin loads ends the server it started.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_load_dropped_while_the_plugin_loads_ends_its_server() {
+    let plugin_files = PluginFiles::new();
+    let path = copy(&plugin_files, SERVER.as_ref(), "server");
+    let fault = plugin_files.fault(Format::Clap, "hangs", "hang");
+    let mut loading = load(
+        &path,
+        fault.source(),
+        &host(),
+        Timeouts::new().with_spawn(LIMIT),
+    );
+    let library = fault.path.to_str().expect("a path of text");
+    until("the load", || {
+        assert!(matches!(loading.try_wait(), Err(TryWaitError::Pending)));
+        processes_of(&path).iter().any(|process| {
+            std::fs::read_to_string(process.join("maps")).is_ok_and(|maps| maps.contains(library))
+        })
+    });
+    drop(loading);
+    until("the server's end", || processes_of(&path).is_empty());
 }
