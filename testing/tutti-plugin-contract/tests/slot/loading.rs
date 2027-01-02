@@ -514,7 +514,7 @@ pub(crate) fn a_replacement_says_the_window_closed(format: Format) {
     let files = PluginFiles::new();
     let setup = setup(&files, format);
     let screen = Screen::new(&server_path());
-    let mut slot = PluginSlot::<Served>::new(setup, notifiers());
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
     let load = || load_in_server(screen.server(), &files, format);
     let call = slot.load(load()).expect("asked");
     slot.wait(call).expect("loaded");
@@ -530,10 +530,15 @@ pub(crate) fn a_replacement_says_the_window_closed(format: Format) {
         said.iter()
             .any(|event| matches!(event, SlotEvent::Notice(Notice::EditorClosed)))
     };
+    let layout = setup.layout.clone();
+    begin_a_gesture(&mut slot, &layout, format);
     let call = slot.load(load()).expect("asked");
     slot.wait(call).expect("loaded again");
     let said: Vec<_> = std::iter::from_fn(|| slot.try_next_event()).collect();
-    assert!(closed(&said), "{said:?}");
+    let at = places(&said, |event| {
+        matches!(event, SlotEvent::Notice(Notice::EditorClosed))
+    });
+    assert!(closed(&said) && the_end(&said) < at[0], "{said:?}");
     let call = slot.load(load()).expect("asked");
     slot.wait(call).expect("loaded once more");
     let said: Vec<_> = std::iter::from_fn(|| slot.try_next_event()).collect();
@@ -674,6 +679,116 @@ pub(crate) fn a_load_follows_a_move_that_its_server_ends(format: Format) {
         "{:?}",
         slot.status()
     );
+}
+
+fn gain_edit(event: &SlotEvent, kind: EditKind) -> bool {
+    matches!(
+        event,
+        SlotEvent::Notice(Notice::Edit { id: of, kind: told })
+            if *of == id(spec::id::GAIN) && *told == kind
+    )
+}
+
+/// Has the test plugin begin a gesture on its gain, and waits until the slot has said so.
+fn begin_a_gesture<P: Instance>(slot: &mut PluginSlot<P>, layout: &Layout, format: Format) {
+    let mut processor: SlotProcessor<P, f32> = slot.processor();
+    block(&mut processor, layout).expect("it plays");
+    // A CLAP plugin tells its edits from a block, and a VST 3 one as it loads a state.
+    match format {
+        Format::Clap => knob(slot, SCRIPT, f64::from(spec::trigger::EDIT_OPEN) / 255.0),
+        _ => session::load_scripted(slot, 0, spec::trigger::EDIT_OPEN, 0.5),
+    }
+    let start = Instant::now();
+    loop {
+        block(&mut processor, layout).expect("it plays");
+        while let Some(event) = slot.try_next_event() {
+            if gain_edit(&event, EditKind::Begin) {
+                return;
+            }
+        }
+        assert!(start.elapsed() < LIMIT, "no gesture began");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Where each event that `is` picks is.
+fn places(said: &[SlotEvent], is: impl Fn(&SlotEvent) -> bool) -> Vec<usize> {
+    (0..said.len()).filter(|&at| is(&said[at])).collect()
+}
+
+/// The one end of the gesture among `said`.
+fn the_end(said: &[SlotEvent]) -> usize {
+    let ends = places(said, |event| gain_edit(event, EditKind::End));
+    assert_eq!(ends.len(), 1, "{said:?}");
+    ends[0]
+}
+
+/// A gesture that is open when its plugin is replaced or removed is ended, and one of a plugin
+/// that is configured again is not.
+pub(crate) fn a_going_plugin_ends_its_gestures<P: Instance>(
+    mut slot: PluginSlot<P>,
+    loading: impl Fn(PluginSource) -> Reply<P::Loaded>,
+    files: &PluginFiles,
+    format: Format,
+) {
+    let call = slot.load(loading(source(files, format))).expect("asked");
+    slot.wait(call).expect("loaded");
+    let layout = setup(files, format).layout;
+
+    begin_a_gesture(&mut slot, &layout, format);
+    let call = slot.configure(setup(files, format)).expect("asked");
+    slot.wait(call).expect("configured");
+    let said: Vec<_> = std::iter::from_fn(|| slot.try_next_event()).collect();
+    assert!(
+        places(&said, |event| gain_edit(event, EditKind::End)).is_empty(),
+        "the same instance goes on: {said:?}"
+    );
+
+    // The gesture is open still.
+    let call = slot.load(loading(source(files, format))).expect("asked");
+    slot.wait(call).expect("replaced");
+    let said: Vec<_> = std::iter::from_fn(|| slot.try_next_event()).collect();
+    let started = places(&said, |event| matches!(event, SlotEvent::Started { .. }));
+    assert!(the_end(&said) < started[0], "{said:?}");
+
+    begin_a_gesture(&mut slot, &layout, format);
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+    let said: Vec<_> = std::iter::from_fn(|| slot.try_next_event()).collect();
+    the_end(&said);
+}
+
+/// A gesture that is open when its plugin's server ends is ended, before the slot says so.
+pub(crate) fn an_ended_plugin_ends_its_gestures(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    install(&mut slot, in_server(&server, &files, format));
+    begin_a_gesture(&mut slot, &setup.layout, format);
+    server.kill();
+    let said = said_until(&mut slot, |event| matches!(event, SlotEvent::Ended(_)));
+    assert_eq!(the_end(&said) + 2, said.len(), "{said:?}");
+}
+
+/// What the slot says, up to the first event that `is_it` picks.
+fn said_until<P: Instance>(
+    slot: &mut PluginSlot<P>,
+    is_it: impl Fn(&SlotEvent) -> bool,
+) -> Vec<SlotEvent> {
+    let start = Instant::now();
+    let mut said = Vec::new();
+    loop {
+        while let Some(event) = slot.try_next_event() {
+            let is_found = is_it(&event);
+            said.push(event);
+            if is_found {
+                return said;
+            }
+        }
+        assert!(start.elapsed() < LIMIT, "not said: {said:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// What `status` finds in what a plugin in this process has said wakes whoever polls, where the

@@ -22,6 +22,9 @@ pub(crate) struct EventQueue {
     param_clears: usize,
     /// How many events were ever pushed, which says whether a call said anything.
     pushed: u64,
+    /// The gestures and the groups of edits whose begin was passed on, and whose end was not.
+    gestures: Vec<ParamId>,
+    groups: usize,
 }
 
 fn is_marker(notice: &Notice) -> bool {
@@ -87,6 +90,35 @@ impl EventQueue {
         }
     }
 
+    /// Ends the gestures and the groups of edits that are open, for an instance that goes: the
+    /// app was told that they began, and no other will say that they ended.
+    pub(crate) fn end_edits(&mut self) {
+        for id in mem::take(&mut self.gestures) {
+            let kind = EditKind::End;
+            self.push_back(SlotEvent::Notice(Notice::Edit { id, kind }));
+        }
+        for _ in 0..mem::take(&mut self.groups) {
+            self.push_back(SlotEvent::Notice(Notice::EditGroupEnd));
+        }
+    }
+
+    /// Keeps what [`end_edits`](Self::end_edits) has to end.
+    fn follow_edits(&mut self, notice: &Notice) {
+        match notice {
+            Notice::Edit {
+                id,
+                kind: EditKind::Begin,
+            } if !self.gestures.contains(id) => self.gestures.push(*id),
+            Notice::Edit {
+                id,
+                kind: EditKind::End,
+            } => self.gestures.retain(|open| open != id),
+            Notice::EditGroupBegin => self.groups += 1,
+            Notice::EditGroupEnd => self.groups = self.groups.saturating_sub(1),
+            _ => {}
+        }
+    }
+
     fn append(&mut self, event: SlotEvent) {
         match &event {
             SlotEvent::Notice(notice) if is_marker(notice) => self.markers += 1,
@@ -141,6 +173,7 @@ impl EventQueue {
             if self.markers == MOST {
                 self.lose(Losses::lost(1));
             } else {
+                self.follow_edits(&notice);
                 self.append(SlotEvent::Notice(notice));
             }
             return;
@@ -251,6 +284,22 @@ mod tests {
             SlotEvent::Notice(Notice::StateDirty),
         ];
         assert_eq!(taken(&mut queue), said(&expected));
+    }
+
+    #[test]
+    fn what_is_open_is_ended_once() {
+        let marker = |notice| SlotEvent::Notice(notice);
+        let mut queue = EventQueue::default();
+        queue.push_back(marker(Notice::EditGroupBegin));
+        queue.push_back(edit(1, EditKind::Begin));
+        queue.push_back(edit(2, EditKind::Begin));
+        queue.push_back(edit(2, EditKind::End));
+        let _ = taken(&mut queue);
+        queue.end_edits();
+        let expected = [edit(1, EditKind::End), marker(Notice::EditGroupEnd)];
+        assert_eq!(taken(&mut queue), said(&expected));
+        queue.end_edits();
+        assert_eq!(taken(&mut queue), Vec::<String>::new());
     }
 
     #[test]

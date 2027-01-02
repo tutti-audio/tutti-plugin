@@ -1150,6 +1150,7 @@ fn main() {
     }
     loading_over_hostings!(a_load_plays_with_the_default_layout);
     loading_over_hostings!(a_load_that_fails_is_its_answer);
+    loading_over_hostings!(a_going_plugin_ends_its_gestures);
     #[cfg(target_os = "macos")]
     trial(
         "au::a_wait_for_the_load_of_an_audio_unit_is_refused",
@@ -1167,6 +1168,10 @@ fn main() {
         trial(
             &format!("{format}::server::a_load_follows_a_move_that_its_server_ends"),
             Box::new(move || loading::a_load_follows_a_move_that_its_server_ends(format)),
+        );
+        trial(
+            &format!("{format}::server::an_ended_plugin_ends_its_gestures"),
+            Box::new(move || loading::an_ended_plugin_ends_its_gestures(format)),
         );
         trial(
             &format!("{format}::server::a_dropped_load_stops"),

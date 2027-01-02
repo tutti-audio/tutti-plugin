@@ -1917,6 +1917,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         call: Option<CallId>,
         error: Error,
     ) -> Life<P, F> {
+        self.events.end_edits();
         self.slot.is_there.store(false, Ordering::Relaxed);
         self.has_dead_processor = true;
         self.drop_dead_processor();
@@ -2177,6 +2178,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 // The processor before the instance it is of.
                 drop(processor);
                 drop(live);
+                self.events.end_edits();
                 self.vacancy = Status::Empty;
                 self.answer(call, Ok(Answer::Done));
                 (Life::Empty, false)
@@ -2523,6 +2525,8 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         }
         match from {
             From::New { id, replacement } => {
+                // Of the instance before, and ahead of all that is said of this one.
+                self.events.end_edits();
                 self.plugin = Some(id);
                 if let Some(setup) = replacement {
                     // Looked at again: it can have been turned since the new one was told.

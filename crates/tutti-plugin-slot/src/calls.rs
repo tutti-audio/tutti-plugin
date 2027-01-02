@@ -110,6 +110,11 @@ pub enum SlotEvent {
         call: CallId,
     },
     /// The plugin's own notice.
+    ///
+    /// When a plugin that plays is replaced, removed or gone, the slot ends the gestures and the
+    /// group of edits that it had said had begun, ahead of [`Notice::EditorClosed`],
+    /// [`Started`](Self::Started) and [`Ended`](Self::Ended). A restart keeps the plugin and ends
+    /// nothing.
     Notice(Notice),
     /// The knobs have the values the plugin has now.
     ValuesRead,
