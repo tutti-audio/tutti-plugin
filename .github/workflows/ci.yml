@@ -1,7 +1,7 @@
 name: probe
 on: pull_request
 env:
-  CARGO_TERM_COLOR: always
+  CARGO_TERM_COLOR: never
 jobs:
   probe:
     name: probe (macos-latest)
@@ -21,7 +21,7 @@ jobs:
         run: cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast --success-output immediate
       - name: four times more
         if: always()
-        run: for i in 1 2 3 4; do cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast 2>&1 | grep -E '^ *(FAIL|TIMEOUT|SIG)|Summary|panicked' | sort -u; done
+        run: for i in 1 2 3 4 5 6 7 8 9 10; do cargo nextest run -p tutti-plugin-server --features in-app --test in_app --locked --no-fail-fast 2>&1 | grep -E '^ *(FAIL|TIMEOUT|SIG)|Summary|panicked' | sort -u; done
       - name: the host's unit tests of the view
         if: always()
         run: cargo nextest run -p tutti-plugin-host --all-features --lib --locked --no-fail-fast -E 'test(/editor|view/)'
