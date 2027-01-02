@@ -282,11 +282,13 @@ impl<F: Float> Processor<F> {
     /// - The next call to [`process`](Self::process) uses up what you pushed, even if it fails.
     ///   [`flush`](Self::flush) does not.
     /// - Events of one frame go in the order pushed, but a key struck again is released first, and
-    ///   a note starts with the controllers of its frame: a note-off of a note that was sounding
+    ///   a note starts with the controllers of its frame unless a note-off or a choke lies
+    ///   between: a note-off of a note that was sounding
     ///   already goes ahead of the note-ons of its key, and a MIDI message that is not for one
     ///   note, or a SysEx message, goes ahead of the note-ons pushed before it, as far as no
     ///   note-off, choke or other such message stands between. An expression or key pressure
-    ///   pushed before the note-on it is for follows it.
+    ///   pushed before the note-on it is for follows it. A channel mode message that ends notes
+    ///   (controllers 120 and 123 to 127) stays where it was pushed, and nothing passes it.
     /// - A CLAP plugin gets the parameter changes and modulations of an offset before its events.
     ///   A VST 3 plugin has parameter changes, mapped MIDI controllers and pedals among them, apart
     ///   from its events, with no order between the two at one offset, and of two values of one
@@ -693,12 +695,6 @@ impl<F: Float> Processor<F> {
     #[doc(hidden)]
     pub fn keep_events(&mut self) {
         self.input.keep_events();
-    }
-
-    /// For a plugin slot: counts events that it kept and will not push again.
-    #[doc(hidden)]
-    pub fn count_lost_events(&mut self, events: Losses) {
-        self.input.drop_events(events);
     }
 
     /// Ends every note that is sounding, without clearing the sound the plugin still has: the next

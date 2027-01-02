@@ -112,6 +112,13 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         is_stale.then_some(Away::Stale)
     }
 
+    /// The events that were kept for a later block and then dropped, in all: the notes ended
+    /// before there was one, or the plugin left.
+    #[must_use]
+    pub fn events_dropped(&self) -> Losses {
+        self.kept.dropped()
+    }
+
     /// Takes the plugin for one block, and gives it the knobs turned by now. It never waits.
     ///
     /// # Errors
@@ -218,10 +225,6 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             kept.replay(|event| P::push_event::<F>(&mut now.processor, event).is_ok());
         }
         let carried = kept.len();
-        let dropped = kept.take_dropped();
-        if dropped != Losses::ZERO {
-            P::count_lost_events::<F>(&mut now.processor, dropped);
-        }
         P::keep_events::<F>(&mut now.processor);
         // From here a value can be out of its cell and not in the plugin, until a block has played.
         *seen = None;
@@ -358,7 +361,8 @@ impl<'a, F: Float> Gap<'a, F> {
     /// [`notes_epoch`](SlotBlock::notes_epoch).
     ///
     /// Whether the plugin takes it at all is seen when it is given, and one it does not take is
-    /// then counted in [`SlotBlock::counts`], as are those that are dropped.
+    /// then counted in [`SlotBlock::counts`]. Those that are dropped are counted in
+    /// [`SlotProcessor::events_dropped`].
     ///
     /// # Errors
     ///
@@ -494,7 +498,8 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
     }
 
     /// What this instance's processor has lost, refused or given otherwise than pushed, in all. An
-    /// event that is kept for a later block is not lost.
+    /// event that is kept for a later block is not lost, and one that is kept and then dropped is
+    /// in [`SlotProcessor::events_dropped`].
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
         P::counts::<F>(&self.place_processor().processor)
@@ -564,7 +569,8 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
     /// Pushes an event for the next [`process_deadline`](Self::process_deadline).
     ///
     /// Events of one frame go in the order pushed, but a key struck again is released first, and
-    /// a note starts with the controllers of its frame. A VST 3 plugin has a mapped controller,
+    /// a note starts with the controllers of its frame unless a Note Off or a choke lies between. A channel mode message that ends notes (controllers 120 and 123 to 127) stays where
+    /// it was pushed. A VST 3 plugin has a mapped controller,
     /// a pedal among them, as a parameter: see its processor's `push_event` for what that cannot
     /// order.
     ///

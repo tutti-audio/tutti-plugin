@@ -13,7 +13,7 @@ use tutti_plugin_types::{
     StatePurpose, TrackInfo, ValueMark,
 };
 use tutti_rt_notify::Notifiers;
-use tutti_units::{Losses, Normalized};
+use tutti_units::Normalized;
 
 use super::{Activated, Deactivation, Instance, sealed};
 use crate::{PluginSlot, SavedSlot};
@@ -133,10 +133,6 @@ impl Instance for Plugin {
 
     fn keep_events<F: Float>(processor: &mut Processor<F>) {
         processor.keep_events();
-    }
-
-    fn count_lost_events<F: Float>(processor: &mut Processor<F>, events: Losses) {
-        processor.count_lost_events(events);
     }
 
     fn take_late_failure<F: Float>(_: &mut Processor<F>) -> bool {

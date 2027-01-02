@@ -407,12 +407,6 @@ impl<F: Float> Processor<F> {
         self.keeps_events = true;
     }
 
-    /// For a plugin slot: counts events that it kept and will not push again.
-    #[doc(hidden)]
-    pub fn count_lost_events(&mut self, events: Losses) {
-        self.counts.client.input_events_lost += events;
-    }
-
     /// For a plugin slot: takes the answer of a late block if it has arrived, and returns whether
     /// a block failed late since the last call.
     #[doc(hidden)]
@@ -802,7 +796,11 @@ impl<F: Float> Processor<F> {
         }
         match &self.pending_block {
             None => Ok(()),
-            Some(pending_block) if pending_block.is_past_deadline => self.read_late_answer(call),
+            // A slot reads it when it begins a block, where what follows from it can still be
+            // said: one that arrives between that and here waits for the next block.
+            Some(pending_block) if pending_block.is_past_deadline && !self.keeps_events => {
+                self.read_late_answer(call)
+            }
             Some(_) => Err(call.busy_error()),
         }
     }
@@ -840,7 +838,12 @@ impl<F: Float> Processor<F> {
             self.values.take_back_pushed(pushed_at);
             // The block may have played in part, so nobody knows what sounds: as a caller resets
             // after a failure in time, the plugin is reset before its next block.
-            if !matches!(error.kind(), ErrorKind::InvalidInput | ErrorKind::Busy) {
+            // An offline block that did not get the values in time played without them: it is
+            // late, and the plugin has not failed.
+            if !matches!(
+                error.kind(),
+                ErrorKind::InvalidInput | ErrorKind::Busy | ErrorKind::TimedOut
+            ) {
                 self.reset = true;
                 self.has_failed_late = true;
             }

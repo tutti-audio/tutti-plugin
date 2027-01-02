@@ -12,7 +12,7 @@ use tutti_plugin_types::{
     ParamModulation, PresetLocation, Process, ProcessError, ProcessStatus, PushError, Reply,
     Report, Setup, State, TrackInfo, ValueMark,
 };
-use tutti_units::{Losses, Normalized};
+use tutti_units::Normalized;
 
 mod sealed {
     pub trait Sealed {}
@@ -116,8 +116,6 @@ pub trait Instance: sealed::Sealed + Sized + 'static {
     /// Says that the events of a block the plugin is not given are pushed again.
     #[doc(hidden)]
     fn keep_events<F: Float>(processor: &mut Self::Processor<F>);
-    #[doc(hidden)]
-    fn count_lost_events<F: Float>(processor: &mut Self::Processor<F>, events: Losses);
     /// Whether a block failed after its deadline, since the last call.
     #[doc(hidden)]
     fn take_late_failure<F: Float>(processor: &mut Self::Processor<F>) -> bool;

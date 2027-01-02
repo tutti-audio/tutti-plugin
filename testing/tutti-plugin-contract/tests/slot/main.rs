@@ -1078,6 +1078,10 @@ fn main() {
             &format!("{format}::server::a_late_block_that_fails_resets"),
             Box::new(move || turns::a_late_block_that_fails_resets(format)),
         );
+        trial(
+            &format!("{format}::server::a_late_failure_is_read_as_a_block_begins"),
+            Box::new(move || turns::a_late_failure_is_read_as_a_block_begins(format)),
+        );
     }
     for format in [Format::Clap, Format::Vst3] {
         trial(

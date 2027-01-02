@@ -25,7 +25,7 @@ pub(crate) struct Kept {
     reserved: usize,
     /// The notes epoch the events are for.
     epoch: Epoch,
-    /// Those that will not be pushed again, and have not been counted.
+    /// Those that will never be pushed again, in all.
     dropped: u64,
 }
 
@@ -83,8 +83,8 @@ impl Kept {
         self.clear();
     }
 
-    pub(crate) fn take_dropped(&mut self) -> Losses {
-        Losses::refused(std::mem::take(&mut self.dropped))
+    pub(crate) fn dropped(&self) -> Losses {
+        Losses::refused(self.dropped)
     }
 
     /// Keeps an event no block has taken, with the room a block has for events.

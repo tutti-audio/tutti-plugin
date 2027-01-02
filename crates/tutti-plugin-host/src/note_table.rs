@@ -70,6 +70,13 @@ impl BlockEvent {
         matches!(self, BlockEvent::Note(note) if note.on)
     }
 
+    /// Whether it is a channel mode message that ends notes: all sound or all notes off, and
+    /// those that do that too.
+    fn ends_notes(&self) -> bool {
+        matches!(self, BlockEvent::Midi { message: Message::ControlChange { controller, .. }, .. }
+            if matches!(controller.get(), 120 | 123..=127))
+    }
+
     /// The note an expression or a key pressure is for, and so follows.
     fn target(&self) -> Option<Target> {
         match *self {
@@ -260,8 +267,10 @@ struct Scratch {
     is_waiting: Vec<bool>,
     /// For each that waits and names no id, the next of its key.
     next: Vec<u32>,
-    /// Those that wait and name an id, by key and id.
+    /// Those that may wait and name an id, by key, id and place.
     named: Vec<Named>,
+    /// At the first of each key and id in `named`, how far they have been looked at.
+    read: Vec<u32>,
 }
 
 pub(crate) struct NoteTable {
@@ -288,6 +297,9 @@ pub(crate) struct NoteTable {
     blocks: u64,
     offsets: u64,
     scratch: Scratch,
+    /// How many notes and links have been looked at, for the trial of the cost.
+    #[cfg(test)]
+    steps: u64,
 }
 
 impl NoteTable {
@@ -304,6 +316,8 @@ impl NoteTable {
             keys: vec![NO_KEY; CHANNELS * KEYS].into_boxed_slice(),
             blocks: 0,
             offsets: 0,
+            #[cfg(test)]
+            steps: 0,
             scratch: Scratch {
                 list: List {
                     links: Vec::with_capacity(events),
@@ -313,6 +327,7 @@ impl NoteTable {
                 is_waiting: Vec::with_capacity(events),
                 next: Vec::with_capacity(events),
                 named: Vec::with_capacity(events),
+                read: Vec::with_capacity(events),
             },
         }
     }
@@ -321,6 +336,14 @@ impl NoteTable {
     pub(crate) fn with_ports(mut self, ports: usize) -> NoteTable {
         self.keys = vec![NO_KEY; ports.max(1) * CHANNELS * KEYS].into_boxed_slice();
         self
+    }
+
+    /// Counts a look at a note or a link.
+    fn step(&mut self) {
+        #[cfg(test)]
+        {
+            self.steps += 1;
+        }
     }
 
     pub(crate) fn untracked(&self) -> u64 {
@@ -336,7 +359,8 @@ impl NoteTable {
     /// first: a note-off of a note that was sounding before this offset goes ahead of the note-ons
     /// of its key. And a note starts with the controllers of its frame: a channel message or a
     /// system exclusive message goes ahead of the note-ons pushed before it, but not past a
-    /// note-off, a choke or another such message. An expression or key pressure pushed before the
+    /// note-off, a choke or another such message. A channel mode message that ends notes
+    /// (controllers 120 and 123 to 127) stays where it was pushed, and nothing passes it. An expression or key pressure pushed before the
     /// note-on it is for, with no note of the key playing, follows that note-on.
     pub(crate) fn resolve(
         &mut self,
@@ -431,13 +455,30 @@ impl NoteTable {
                 self.at_offset(key).has_later_on = true;
             } else if let Some(target) = timed.value.target() {
                 let key = self.key_at(target.port, target.channel, target.key);
-                self.scratch.is_waiting[at] = self.at_offset(key).has_later_on;
+                let may_wait = self.at_offset(key).has_later_on;
+                self.scratch.is_waiting[at] = may_wait;
+                if let (true, Some(id)) = (may_wait, target.id) {
+                    self.scratch.named.push(Named {
+                        key: index(key),
+                        id,
+                        at: index(at),
+                    });
+                }
             }
         }
+        // Sorted once: no place is looked for while the events are gone through.
+        self.scratch
+            .named
+            .sort_unstable_by_key(|n| (n.key, n.id.get(), n.at));
+        self.scratch.read.clear();
+        self.scratch.read.resize(self.scratch.named.len(), 0);
         // The first of the note-ons and what follows them that end the list, which a channel
         // message goes ahead of.
         let mut run = NONE;
+        // The link of the last channel mode message that ends notes, which nothing passes.
+        let mut wall = None;
         for (at, &timed) in events.iter().enumerate() {
+            self.step();
             let offset = timed.offset;
             match timed.value {
                 BlockEvent::Note(on) if on.on => {
@@ -449,11 +490,13 @@ impl NoteTable {
                         .push(Timed::new(offset, BlockEvent::Note(on)));
                     run = run.min(link);
                     let state = self.at_offset(key);
-                    state.first_on = state.first_on.min(link);
-                    self.give_waiting(key, &on, events);
+                    if state.first_on == NONE || wall.is_some_and(|wall| state.first_on < wall) {
+                        state.first_on = link;
+                    }
+                    self.give_waiting(key, &on, at, events);
                 }
                 BlockEvent::Note(off) => {
-                    let (off, ahead_of) = self.release(off);
+                    let (off, ahead_of) = self.release(off, wall);
                     let off = Timed::new(offset, BlockEvent::Note(off));
                     self.scratch.list.insert(off, ahead_of);
                     // Links of note-ons are in the order of their places, so the later of two is
@@ -478,13 +521,20 @@ impl NoteTable {
                     Some(target) => {
                         let key = self.key_at(target.port, target.channel, target.key);
                         if self.scratch.is_waiting[at] && self.oldest(key, target.id).is_none() {
-                            self.wait(key, target.id, at);
+                            // Those that name an id are in `named` already.
+                            if target.id.is_none() {
+                                self.wait(key, at);
+                            }
                         } else {
                             self.scratch.is_waiting[at] = false;
                             let event = Timed::new(offset, self.resolve_note(event));
                             let link = self.scratch.list.push(event);
                             run = run.min(link);
                         }
+                    }
+                    None if event.ends_notes() => {
+                        wall = Some(self.scratch.list.push(timed));
+                        run = NONE;
                     }
                     None => {
                         self.scratch.list.insert(timed, run);
@@ -503,14 +553,17 @@ impl NoteTable {
 
     /// Stops what a note-off names, and returns it with the link it goes ahead of: that of the
     /// first note-on of its key when the note was sounding before this offset, and else [`NONE`].
-    fn release(&mut self, off: Note) -> (Note, u32) {
+    fn release(&mut self, off: Note, wall: Option<u32>) -> (Note, u32) {
         let key = self.key_at(off.port, off.channel, off.key);
         let found = self.oldest(key, off.id);
         let mut ahead_of = NONE;
         let mut id = off.id;
         if let Some(at) = found {
             if self.notes[at].since != self.offsets {
-                ahead_of = self.at_offset(key).first_on;
+                let first = self.at_offset(key).first_on;
+                if wall.is_none_or(|wall| first > wall) {
+                    ahead_of = first;
+                }
             }
             id = Some(self.notes[at].id);
             self.stop_at(at);
@@ -518,22 +571,9 @@ impl NoteTable {
         (Note { id, ..off }, ahead_of)
     }
 
-    /// Keeps the event at `at` of the offset's until a note-on it is for.
-    fn wait(&mut self, key: usize, id: Option<NoteId>, at: usize) {
+    /// Keeps the event at `at` of the offset's, which names no id, until a note-on of its key.
+    fn wait(&mut self, key: usize, at: usize) {
         let at = index(at);
-        if let Some(id) = id {
-            let named = Named {
-                key: index(key),
-                id,
-                at,
-            };
-            let place = self
-                .scratch
-                .named
-                .partition_point(|n| (n.key, n.id.get(), n.at) < (named.key, id.get(), at));
-            self.scratch.named.insert(place, named);
-            return;
-        }
         let last = std::mem::replace(&mut self.at_offset(key).waiting_last, at);
         match self.scratch.next.get_mut(last as usize) {
             Some(next) => *next = at,
@@ -541,35 +581,44 @@ impl NoteTable {
         }
     }
 
-    /// Puts after the note-on `on`, of the key at `key`, what was waiting for it: in the order
-    /// pushed, those that name no id and then those that name its id.
-    fn give_waiting(&mut self, key: usize, on: &Note, events: &[Timed<BlockEvent>]) {
+    /// Puts after the note-on `on`, the event at `at` of the offset's, what was waiting for it: in
+    /// the order pushed, those that name no id and then those that name its id.
+    fn give_waiting(&mut self, key: usize, on: &Note, at: usize, events: &[Timed<BlockEvent>]) {
         let state = self.at_offset(key);
-        let mut at = std::mem::replace(&mut state.waiting, NONE);
+        let mut waiting = std::mem::replace(&mut state.waiting, NONE);
         state.waiting_last = NONE;
-        while (at as usize) < events.len() {
-            self.give(events, at as usize);
-            at = self.scratch.next[at as usize];
+        while (waiting as usize) < events.len() {
+            self.give(events, waiting as usize);
+            waiting = self.scratch.next[waiting as usize];
         }
         let Some(id) = on.id else {
             return;
         };
         let wanted = (index(key), id.get());
-        let mut place = self
+        let first = self
             .scratch
             .named
             .partition_point(|n| (n.key, n.id.get()) < wanted);
+        let Some(&read) = self.scratch.read.get(first) else {
+            return;
+        };
+        let mut place = first.max(read as usize);
         while let Some(&named) = self.scratch.named.get(place)
             && (named.key, named.id.get()) == wanted
-            // Those of one id are all given at once.
-            && self.scratch.is_waiting[named.at as usize]
+            // The later ones have not been come to.
+            && (named.at as usize) < at
         {
-            self.give(events, named.at as usize);
+            self.step();
+            if self.scratch.is_waiting[named.at as usize] {
+                self.give(events, named.at as usize);
+            }
             place += 1;
         }
+        self.scratch.read[first] = index(place);
     }
 
     fn give(&mut self, events: &[Timed<BlockEvent>], at: usize) {
+        self.step();
         self.scratch.is_waiting[at] = false;
         let event = Timed::new(events[at].offset, self.resolve_note(events[at].value));
         self.scratch.list.push(event);
@@ -604,6 +653,7 @@ impl NoteTable {
         let mut before = NONE;
         let mut at = self.keys[key].first;
         while let Some(&note) = self.notes.get(at as usize) {
+            self.step();
             if !note.playing() {
                 match self.notes.get_mut(before as usize) {
                     Some(before) => before.next = note.next,
@@ -760,9 +810,11 @@ mod tests {
         Off(u8),
         Controller(u8),
         Choke(u8),
+        /// All notes off.
+        Mode,
     }
 
-    const ALPHABET: [Pushed; 7] = [
+    const ALPHABET: [Pushed; 8] = [
         Pushed::On(40),
         Pushed::Off(40),
         Pushed::On(41),
@@ -770,6 +822,7 @@ mod tests {
         Pushed::Controller(1),
         Pushed::Controller(64),
         Pushed::Choke(40),
+        Pushed::Mode,
     ];
 
     fn key(key: u8) -> NoteNumber {
@@ -793,6 +846,7 @@ mod tests {
                 key: key(k),
                 id: None,
             },
+            Pushed::Mode => return event(Pushed::Controller(123), value),
             Pushed::Controller(number) => BlockEvent::Midi {
                 port: 0,
                 channel: 0,
@@ -835,7 +889,7 @@ mod tests {
                         held.remove(at);
                     }
                 }
-                Pushed::Controller(_) => {}
+                Pushed::Controller(_) | Pushed::Mode => {}
                 Pushed::Choke(k) => held.retain(|&h| h != k),
             }
         }
@@ -878,33 +932,56 @@ mod tests {
                 })
                 .expect("the message")
         };
+        // Nothing passes a mode message, and it passes nothing.
+        let kind = |t: &Timed<BlockEvent>| match t.value {
+            BlockEvent::Note(note) => (u8::from(note.on), note.key.get()),
+            BlockEvent::Choke { key, .. } => (2, key.get()),
+            _ => (3, controllers(std::slice::from_ref(t))[0].0),
+        };
+        for (at, _) in pushed
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| **p == Pushed::Mode)
+        {
+            let value = u8::try_from(at + 1).expect("short");
+            assert_eq!(value_at(value), at, "{}", told());
+            let mut before_it: Vec<_> = out[..at].iter().map(kind).collect();
+            let mut pushed_before: Vec<_> = events[..at].iter().map(kind).collect();
+            before_it.sort_unstable();
+            pushed_before.sort_unstable();
+            assert_eq!(before_it, pushed_before, "{}", told());
+        }
+        let place = |on: bool, k: u8, which: usize| {
+            out.iter()
+                .enumerate()
+                .filter(|(_, t)| {
+                    matches!(t.value, BlockEvent::Note(n) if n.on == on && n.key.get() == k)
+                })
+                .nth(which)
+                .map(|(at, _)| at)
+        };
+        let count =
+            |upto: usize, wanted: Pushed| pushed[..upto].iter().filter(|&&p| p == wanted).count();
         let mut sounded_before = before.to_vec();
         for (at, &p) in pushed.iter().enumerate() {
             match p {
-                // A key struck again is released first.
+                // A key struck again is released first, as far as no mode message stands.
                 Pushed::Off(k) => {
                     if let Some(i) = sounded_before.iter().position(|&h| h == k) {
                         sounded_before.remove(i);
-                        let ons = |t: &Timed<BlockEvent>| matches!(t.value, BlockEvent::Note(n) if n.on && n.key.get() == k);
-                        let offs = |t: &Timed<BlockEvent>| matches!(t.value, BlockEvent::Note(n) if !n.on && n.key.get() == k);
-                        let first_on = out.iter().position(ons);
-                        let released = out.iter().position(offs).expect("the off");
-                        assert!(first_on.is_none_or(|on| released < on), "{}", told());
+                        let wall = pushed[..at].iter().rposition(|&p| p == Pushed::Mode);
+                        let struck = count(wall.unwrap_or(0), Pushed::On(k));
+                        let released = place(false, k, count(at, p)).expect("the off");
+                        let again = place(true, k, struck);
+                        assert!(again.is_none_or(|on| released < on), "{}", told());
                     }
                 }
                 // A note starts with the controllers pushed after it with no note-off between.
                 Pushed::On(k) => {
-                    let which = pushed[..at].iter().filter(|&&p| p == Pushed::On(k)).count();
-                    let started = out
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, t)| matches!(t.value, BlockEvent::Note(n) if n.on && n.key.get() == k))
-                        .nth(which)
-                        .expect("the on")
-                        .0;
+                    let started = place(true, k, count(at, p)).expect("the on");
                     for (later, &p) in pushed.iter().enumerate().skip(at + 1) {
                         match p {
-                            Pushed::Off(_) | Pushed::Choke(_) => break,
+                            Pushed::Off(_) | Pushed::Choke(_) | Pushed::Mode => break,
                             Pushed::Controller(_) => {
                                 let value = u8::try_from(later + 1).expect("short");
                                 assert!(value_at(value) < started, "{}", told());
@@ -913,7 +990,7 @@ mod tests {
                         }
                     }
                 }
-                Pushed::Controller(_) => {}
+                Pushed::Controller(_) | Pushed::Mode => {}
                 Pushed::Choke(k) => sounded_before.retain(|&h| h != k),
             }
         }
@@ -936,6 +1013,104 @@ mod tests {
                         .collect();
                     check(before, &pushed);
                 }
+            }
+        }
+    }
+
+    /// The frames that cost the most are gone through in steps that grow with their events.
+    #[test]
+    fn a_frame_costs_as_its_events() {
+        const NOTES: usize = 256;
+        fn note(on: bool, k: u8, id: Option<usize>) -> Timed<BlockEvent> {
+            let mut timed = event(if on { Pushed::On(k) } else { Pushed::Off(k) }, 0);
+            if let BlockEvent::Note(note) = &mut timed.value {
+                note.id = id.and_then(|id| NoteId::new(i32::try_from(id).ok()?));
+            }
+            timed
+        }
+        fn pressure(k: u8, id: Option<usize>) -> Timed<BlockEvent> {
+            let value = BlockEvent::Expression {
+                port: 0,
+                channel: 0,
+                key: key(k),
+                id: id.and_then(|id| NoteId::new(i32::try_from(id).ok()?)),
+                expression: Expression::Brightness(tutti_units::Normalized::clamped(0.0)),
+            };
+            Timed::new(Samples::ZERO, value)
+        }
+        let cc = || event(Pushed::Controller(1), 1);
+        for n in [512, 2048] {
+            let half = n / 2;
+            let blocks: [(&str, Vec<Timed<BlockEvent>>); 9] = [
+                (
+                    "silent expressions",
+                    (0..n).map(|_| pressure(60, None)).collect(),
+                ),
+                (
+                    "expressions waiting for one note-on",
+                    (1..n)
+                        .map(|_| pressure(60, None))
+                        .chain([note(true, 60, None)])
+                        .collect(),
+                ),
+                (
+                    "expressions waiting over other note-ons",
+                    (0..half)
+                        .map(|_| pressure(60, None))
+                        .chain((1..half).map(|_| note(true, 61, None)))
+                        .chain([note(true, 60, None)])
+                        .collect(),
+                ),
+                (
+                    "expressions of ids and their note-ons, backwards",
+                    (0..half)
+                        .map(|i| pressure(60, Some(i)))
+                        .chain((0..half).rev().map(|i| note(true, 60, Some(i))))
+                        .collect(),
+                ),
+                (
+                    "expressions of one id and many note-ons of it",
+                    (0..half)
+                        .map(|_| pressure(60, Some(7)))
+                        .chain((0..half).map(|_| note(true, 60, Some(7))))
+                        .collect(),
+                ),
+                (
+                    "note-offs of nothing",
+                    (0..n).map(|_| note(false, 60, None)).collect(),
+                ),
+                (
+                    "note-ons then controllers",
+                    (0..half)
+                        .map(|_| note(true, 60, None))
+                        .chain((0..half).map(|_| cc()))
+                        .collect(),
+                ),
+                (
+                    "note-ons then note-offs",
+                    (0..n - NOTES)
+                        .map(|_| note(true, 60, None))
+                        .chain((0..NOTES).map(|_| note(false, 60, None)))
+                        .collect(),
+                ),
+                (
+                    "on and off in turn",
+                    (0..half)
+                        .flat_map(|_| [note(true, 60, None), note(false, 60, None)])
+                        .collect(),
+                ),
+            ];
+            for (name, block) in blocks {
+                let mut table = NoteTable::new(NOTES, n);
+                let mut out = Vec::with_capacity(n + NOTES);
+                let sounding: Vec<_> = (0..NOTES).map(|_| note(true, 62, None)).collect();
+                table.resolve(&sounding[..NOTES / 2], &mut out);
+                table.commit();
+                table.steps = 0;
+                table.resolve(&block, &mut out);
+                assert_eq!(out.len(), block.len(), "{name}");
+                let most = u64::try_from(3 * block.len() + 2 * NOTES).expect("small");
+                assert!(table.steps <= most, "{name}, {n}: {} steps", table.steps);
             }
         }
     }

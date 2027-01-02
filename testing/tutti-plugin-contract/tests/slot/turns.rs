@@ -1471,6 +1471,9 @@ pub(crate) fn events_of_a_busy_gap_reach_the_plugin<P: Instance>(
         go_on(&mut slot);
         let kept = if ending == "replace" { 0.0 } else { 72.0 };
         assert_eq!(plays_at(&mut next, layout), kept, "{ending}");
+        // What was dropped is counted by the processor that kept it.
+        let dropped = u64::from(ending == "replace");
+        assert_eq!(next.events_dropped(), Losses::refused(dropped), "{ending}");
         holding = next;
     }
     let mut newest = holding;
@@ -1809,4 +1812,40 @@ fn lost_events<P: Instance>(processor: &mut SlotProcessor<P, f32>, layout: &Layo
         lost = Some(block.counts().input_events_lost);
     });
     lost.expect("a block")
+}
+
+/// A late failure that arrives when a block has begun waits for the next one: the plugin is not
+/// reset in the middle of it, nor twice.
+#[cfg(target_os = "linux")]
+pub(crate) fn a_late_failure_is_read_as_a_block_begins(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let layout = &setup.layout;
+    let held = HeldServer::new();
+    let server = &held.server;
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    playing_notes(&mut slot, &mut || in_server(server, &files, format), &setup);
+    let mut processor = slot.processor();
+    sound(&mut processor, layout);
+    held.stop();
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            let mut kinds = [None; 2];
+            for (turn, kind) in kinds.iter_mut().enumerate() {
+                let playing = processor.try_begin().expect("a plugin");
+                if turn == 1 {
+                    // The answer arrives while this block is the caller's.
+                    held.go_on();
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                output(layout, |block, out| {
+                    let deadline = Instant::now() + Duration::from_millis(30);
+                    let played = playing.process_deadline(block, deadline, out);
+                    *kind = played.err().map(|error| error.kind());
+                });
+            }
+            assert_eq!(kinds, [Some(ErrorKind::TimedOut), Some(ErrorKind::Busy)]);
+        });
+        audio.join().expect("two blocks");
+    });
 }
