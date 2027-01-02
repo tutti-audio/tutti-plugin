@@ -223,6 +223,7 @@ extern "C" fn look(_: CFRunLoopTimerRef, _: *mut c_void) {
     let Some(app) = APP.with(|app| app.get().cloned()) else {
         return;
     };
+    probe("look", None, front());
     match place_by(front()) {
         Some(place) => follow(&app, place),
         None => look_after(looked + 1),
@@ -274,10 +275,13 @@ define_class!(
                 let key = unsafe { NSWorkspaceApplicationKey };
                 info.objectForKey(key)?.downcast::<NSRunningApplication>().ok()
             });
-            changed(match activated {
+            let pid = activated.as_ref().map(|app| app.processIdentifier());
+            let used = match activated {
                 Some(activated) => process(&activated),
                 None => front(),
-            });
+            };
+            probe("activated", pid, used);
+            changed(used);
         }
 
         /// The apps that run have changed. One without a Dock icon that ends posts no
@@ -290,10 +294,28 @@ define_class!(
             _: Option<&NSDictionary>,
             _: *mut c_void,
         ) {
+            probe("apps changed", None, front());
             changed(front());
         }
     }
 );
+
+/// PROBE, not for the pull request.
+fn probe(what: &str, notified: Option<i32>, used: Option<Process>) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |at| at.as_millis() % 1_000_000);
+    eprintln!(
+        "probe {at} server {} {what}: notified {notified:?} used {used:?} front() {:?} chose {:?} was {:?} windows {}",
+        std::process::id(),
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| (app.processIdentifier(), app.isTerminated())),
+        place_by(used),
+        PLACE.get(),
+        ours().len(),
+    );
+}
 
 /// The process of `app`, when it has one and has not ended.
 fn process(app: &NSRunningApplication) -> Option<Process> {
@@ -757,6 +779,7 @@ impl Window {
     /// While the app is not in front, neither is done: the window is held back until it is.
     pub(crate) fn show(&self) {
         let Ok((app, _)) = application() else { return };
+        probe("show", None, front());
         let said = place_by(front());
         let place = said.unwrap_or_else(|| PLACE.get());
         let state = &self.state;

@@ -1,0 +1,49 @@
+diff --git a/crates/tutti-plugin-server/src/os/macos/window.rs b/crates/tutti-plugin-server/src/os/macos/window.rs
+index d768307..1b045f6 100644
+--- a/crates/tutti-plugin-server/src/os/macos/window.rs
++++ b/crates/tutti-plugin-server/src/os/macos/window.rs
+@@ -197,6 +197,12 @@ define_class!(
+                 Some(activated) => process(&activated),
+                 None => front(),
+             };
++            let pid = notification.userInfo().and_then(|info| {
++                // SAFETY: a key AppKit defines.
++                let key = unsafe { NSWorkspaceApplicationKey };
++                Some(info.objectForKey(key)?.downcast::<NSRunningApplication>().ok()?.processIdentifier())
++            });
++            probe("activated", pid, front);
+             if let Some(app) = APP.with(|app| app.get().cloned()) {
+                 follow(&app, place_by(front));
+             }
+@@ -204,6 +210,23 @@ define_class!(
+     }
+ );
+ 
++/// PROBE, not for the pull request.
++fn probe(what: &str, notified: Option<i32>, used: Option<Process>) {
++    let at = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_or(0, |at| at.as_millis() % 1_000_000);
++    eprintln!(
++        "probe {at} server {} {what}: notified {notified:?} used {used:?} front() {:?} chose {:?} was {:?} windows {}",
++        std::process::id(),
++        NSWorkspace::sharedWorkspace()
++            .frontmostApplication()
++            .map(|app| (app.processIdentifier(), app.isTerminated())),
++        Some(place_by(used)),
++        PLACE.get(),
++        ours().len(),
++    );
++}
++
+ /// The process of `app`, when it has one.
+ fn process(app: &NSRunningApplication) -> Option<Process> {
+     let id = u32::try_from(app.processIdentifier()).ok()?;
+@@ -662,6 +685,7 @@ impl Window {
+     /// While the app is not in front, neither is done: the window is held back until it is.
+     pub(crate) fn show(&self) {
+         let Ok((app, _)) = application() else { return };
++        probe("show", None, front());
+         let place = place_by(front());
+         let state = &self.state;
+         served::without(|| {
