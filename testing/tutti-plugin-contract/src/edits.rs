@@ -152,11 +152,11 @@ fn begin(param: u32) -> Notice {
     edit_of(param, EditKind::Begin)
 }
 
-fn value(param: u32, at: f64) -> Notice {
+pub(crate) fn value(param: u32, at: f64) -> Notice {
     edit_of(param, EditKind::Value(n(at)))
 }
 
-fn done(param: u32) -> Notice {
+pub(crate) fn done(param: u32) -> Notice {
     edit_of(param, EditKind::End)
 }
 
@@ -167,7 +167,7 @@ fn edit_of(param: u32, kind: EditKind) -> Notice {
     }
 }
 
-fn clap(format: Format) -> bool {
+pub(crate) fn clap(format: Format) -> bool {
     match format {
         Format::Clap => true,
         Format::Vst3 | Format::Au => false,
@@ -184,7 +184,7 @@ fn owed(format: Format, values: Vec<(u32, f64)>) -> Vec<(u32, f64)> {
 }
 
 /// One block, inside `assert_no_alloc`; what the plugin wrote.
-fn run(processor: &mut Processor<f32>) -> Output {
+pub(crate) fn run(processor: &mut Processor<f32>) -> Output {
     let mut out = Output::new(&Capacity::default());
     let inputs = [main_signal(2, FRAMES)];
     let mut outputs = [Audio::unwritten(2, FRAMES)];
@@ -193,7 +193,7 @@ fn run(processor: &mut Processor<f32>) -> Output {
 }
 
 /// Makes the test plugin edit what `told` names: VST 3 at once, CLAP in a block, whose output this answers.
-fn edit(
+pub(crate) fn edit(
     context: &CaseContext<'_>,
     controller: &mut Controller,
     processor: &mut Processor<f32>,

@@ -21,6 +21,7 @@ use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
 use crate::menu::Menus;
 use crate::notices::PendingNotices;
+use crate::open_gestures::OpenGestures;
 use tutti_plugin_types::Reply;
 
 /// The number of the next instance. Each format's crate counts its own plugins, so their ids can be
@@ -49,6 +50,8 @@ pub(crate) struct Carried {
     pub(crate) pending: Vec<(ParamId, Normalized)>,
     /// What was [taken in](Plugin::take_in) from the plugin and the next take is to give.
     pub(crate) raised: PendingNotices,
+    /// The gestures the app has seen begin and not end.
+    pub(crate) gestures: OpenGestures,
 }
 
 impl Carried {
@@ -260,9 +263,10 @@ impl Plugin {
         let is_work_asked = std::mem::take(&mut raised.callback)
             | std::mem::take(&mut self.carried.raised.callback);
         raised.callback = is_work_asked && with_its_work;
-        let edits = each_format!(&mut self.loaded, Loaded(plugin) => {
+        let mut edits = each_format!(&mut self.loaded, Loaded(plugin) => {
             FormatPlugin::finish_take(plugin, &mut raised)
         });
+        self.carried.gestures.follow(&mut edits.notices);
         raised.callback |= is_work_asked && !with_its_work;
         if raised.values {
             self.carried.pending.clear();

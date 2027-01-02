@@ -152,7 +152,7 @@ fn a_gesture_of_a_late_answer_is_known() {
     head.put(&mut put);
     block::put_output(&mut put, &Output::new(&Default::default()));
     put.count(1);
-    block::put_gesture(&mut put, id, true);
+    block::put_gesture(&mut put, id, 1, true);
     let len = put.written().expect("it fits");
     server.reply(received.seq, &reply[..len]).expect("replied");
     assert!(!processor.in_gesture(id), "its answer is not taken yet");
