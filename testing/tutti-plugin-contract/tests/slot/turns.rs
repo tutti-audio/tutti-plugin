@@ -202,12 +202,12 @@ pub(crate) fn a_knob_turned_while_a_block_runs_wins<P: Instance>(
 
 /// A plugin in the slot under `script`, whose reading the slot asks for while a block has a turn
 /// of `Gain` on its way: 0.25 at first, then `turn`. Returns the processor once all is answered.
-fn asked_while_a_turn_is_on_its_way<P: Instance>(
+/// A [`levelled`] slot whose plugin follows `script`, with its gain at 0.25.
+fn scripted<P: Instance>(
     slot: &mut PluginSlot<P>,
     load: &mut dyn FnMut() -> P,
     layout: &Layout,
     script: u8,
-    turn: f64,
 ) -> SlotProcessor<P, f32> {
     let mut processor = levelled(slot, load);
     // The script comes by a state, which every part of the plugin is given.
@@ -226,6 +226,17 @@ fn asked_while_a_turn_is_on_its_way<P: Instance>(
     go_on(slot);
     plays_at(&mut processor, layout);
     go_on(slot);
+    processor
+}
+
+fn asked_while_a_turn_is_on_its_way<P: Instance>(
+    slot: &mut PluginSlot<P>,
+    load: &mut dyn FnMut() -> P,
+    layout: &Layout,
+    script: u8,
+    turn: f64,
+) -> SlotProcessor<P, f32> {
+    let mut processor = scripted(slot, load, layout, script);
     knob(slot, spec::id::GAIN, turn);
     during_a_block(&mut processor, layout, Then::Play, || {
         // The plugin says at the track that its values changed, which the slot then reads.
@@ -264,6 +275,48 @@ pub(crate) fn a_value_the_plugin_changes_in_its_block_is_read_after_it<P: Instan
     let mut processor = asked_while_a_turn_is_on_its_way(&mut slot, &mut load, layout, script, 0.5);
     assert_eq!(knob_value(&slot, spec::id::GAIN), 0.125);
     assert!(is_level(plays_at(&mut processor, layout), 0.125));
+}
+
+/// Waits until all that the plugin said before this call is here to be read.
+pub(crate) trait CatchUp {
+    fn catch_up(&mut self);
+}
+
+/// A plugin in this process has said it as its own call returns.
+impl CatchUp for tutti_plugin_host::Controller {
+    fn catch_up(&mut self) {}
+}
+
+/// A server answers in order, so its answer to this comes after.
+impl CatchUp for tutti_plugin_client::Controller {
+    fn catch_up(&mut self) {
+        self.value(id(spec::id::GAIN)).wait().expect("a value");
+    }
+}
+
+/// A reading asked before a block took a turn, and answered after it played, has the value from
+/// before. It is asked again, and does not set the knob back.
+pub(crate) fn a_reading_asked_before_a_block_took_a_turn_does_not_undo_it<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) where
+    P::Controller: CatchUp,
+{
+    let layout = &setup.layout;
+    let script = spec::trigger::VALUES_AT_TRACK;
+    let mut processor = scripted(&mut slot, &mut load, layout, script);
+    knob(&slot, spec::id::GAIN, 0.5);
+    during_a_block(&mut processor, layout, Then::Play, || {
+        slot.set_track(&TrackInfo::default());
+        slot.instance_mut().expect("a plugin").catch_up();
+        // The slot reads that the values changed, and asks for them.
+        slot.try_next_event();
+        slot.instance_mut().expect("a plugin").catch_up();
+    });
+    go_on(&mut slot);
+    assert_eq!(knob_value(&slot, spec::id::GAIN), 0.5);
+    assert!(is_level(plays_at(&mut processor, layout), 0.5));
 }
 
 pub(crate) fn a_later_turn_wins_over_a_set_not_yet_answered<P: Instance>(

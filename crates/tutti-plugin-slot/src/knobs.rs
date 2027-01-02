@@ -206,12 +206,17 @@ impl Knobs {
             on_way,
             has,
             before,
+            replaced,
             ..
         } = self;
         writes.drain(|at, value| {
             let is_taken = Normalized::new(value).is_none_or(|value| accept(ids[at], value));
             if is_taken {
                 before[at] = has[at];
+                // What a reading still to come may answer is what this one replaces.
+                if !replaced[at].is_nan() {
+                    replaced[at] = before[at];
+                }
                 has[at] = value;
                 taken_at[at] = *takes;
                 on_way[at] = true;
@@ -301,6 +306,7 @@ impl Knobs {
             taken_at,
             has: plugins,
             before,
+            replaced,
             ..
         } = self;
         let mut forgotten = Vec::new();
@@ -309,6 +315,7 @@ impl Knobs {
             if is_had {
                 plugins[at] = value;
                 before[at] = f64::NAN;
+                replaced[at] = f64::NAN;
                 taken_at[at] = *takes;
                 forgotten.push(at);
             }
@@ -358,12 +365,18 @@ impl Knobs {
     /// set it since.
     ///
     /// Returns whether the plugin has to be asked again: a value of the app's was taken for it
-    /// since, or is on its way, so this answer does not say which of the two it has now.
+    /// since, or is on its way, so this answer does not say which of the two it has now. While
+    /// the app turns it the asking goes on, one at a time, and ends with the turns.
     ///
-    /// `is_again` for the answer to that second asking, right after a block. A plugin may still
+    /// `is_again` for an answer to such a further asking, right after a block. A plugin may still
     /// answer the value it had before the block then, as an Audio Unit in a process of its own
-    /// does for a moment, so that one value is passed over. A plugin that chose exactly that
-    /// value in that block is passed over too: the knob then keeps what the app set.
+    /// does for a moment, so that one value is passed over. The limits of that:
+    ///
+    /// - A plugin that chose exactly that value, in that block or before it answered, is passed
+    ///   over too: the knob then keeps what the app set.
+    /// - What the plugin had is what the knobs last gave it or read of it. A plugin that rounds
+    ///   what it is given, turned twice with no reading between, has its own rounding of the
+    ///   first, which is not known here: a late answer of that is followed.
     pub(crate) fn follow(
         &mut self,
         id: ParamId,
@@ -382,7 +395,9 @@ impl Knobs {
             true => std::mem::replace(&mut self.replaced[at], f64::NAN),
             false => f64::NAN,
         };
-        if is_value_on_way && self.on_way[at] {
+        // A block has taken the value since the asking, which may then have been answered first.
+        let is_taken_since = self.taken_at[at] > asked.takes && !self.writes.is_written(at);
+        if is_value_on_way && self.on_way[at] || is_taken_since {
             self.replaced[at] = self.before[at];
             return true;
         }
@@ -408,6 +423,7 @@ impl Knobs {
         {
             self.has[at] = value.get();
             self.before[at] = f64::NAN;
+            self.replaced[at] = f64::NAN;
         }
     }
 

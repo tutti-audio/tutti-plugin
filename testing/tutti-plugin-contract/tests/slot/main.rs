@@ -1299,6 +1299,7 @@ fn main() {
     over_hostings!(a_knob_turned_while_a_block_runs_wins);
     over_hostings!(a_reading_from_before_a_block_does_not_undo_its_turn);
     over_hostings!(a_value_the_plugin_changes_in_its_block_is_read_after_it);
+    over_hostings!(a_reading_asked_before_a_block_took_a_turn_does_not_undo_it);
     over_hostings!(a_later_turn_wins_over_a_set_not_yet_answered);
     over_hostings!(an_app_that_turns_a_knob_without_pause_reaches_the_plugin);
     over_hostings!(the_knob_and_the_plugin_agree_after_both_move);
