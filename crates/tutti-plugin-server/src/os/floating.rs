@@ -8,6 +8,27 @@ pub(crate) struct Process {
     pub(crate) parent: Option<u32>,
 }
 
+/// Whether the system has ever called the app a regular one.
+///
+/// A regular app has a Dock icon, so a user can always bring it in front. Asked again, the system
+/// may for a moment give no app, or not call it regular. It may do so as another process ends and
+/// the app is activated.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SeenRegular(bool);
+
+impl SeenRegular {
+    pub(crate) const NOT_YET: SeenRegular = SeenRegular(false);
+
+    /// After the system's answer whether the app is ordinary now, `None` when it has no app to
+    /// give.
+    pub(crate) fn record(self, answer: Option<bool>) -> SeenRegular {
+        SeenRegular(self.0 || answer == Some(true))
+    }
+}
+
+/// The process that takes a child whose parent died.
+const LAUNCHD: u32 = 1;
+
 /// Where a window goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -39,22 +60,38 @@ pub(crate) fn lower(place: Place, is_floating: bool, is_on_screen: bool) -> Lowe
 }
 
 /// Where the windows of the server `server`, which the process `app` started, go while `front` is
-/// in front. `app_comes_to_front` says whether a user can bring the app in front: when not, no
-/// window is hidden, as none could come back.
+/// in front. `is_regular` is the system's answer whether the app is an ordinary one now, and `seen`
+/// what it has said up to and with that. Only an ordinary app has its windows hidden, as another's
+/// could not come back.
 ///
-/// In front for the app are the app, the server, and every other process that either started:
-/// another server of the app's is one.
+/// In front for the app are the app, the server, and every other process that either started.
+/// Another server of the app's is one.
+///
+/// While the app itself is in front, having been regular is enough. It plainly can come there, and
+/// no momentary answer moves its windows. So one that has turned into an accessory since floats
+/// while in front. As its level drops after, its editor may come in front of the other app's window.
+///
+/// `app` is 1, `launchd`, for a server that lost the process that started it before it could ask.
+/// That is no app, and its windows are ordinary.
 pub(crate) fn place(
     app: u32,
     server: u32,
-    app_comes_to_front: bool,
+    is_regular: Option<bool>,
+    seen: SeenRegular,
     front: Option<Process>,
 ) -> Place {
-    let Some(front) = front.filter(|_| app_comes_to_front) else {
+    let Some(front) = front.filter(|_| app != LAUNCHD) else {
         return Place::Ordinary;
     };
     let is_ours = |id| id == app || id == server;
-    if is_ours(front.id) || front.parent.is_some_and(is_ours) {
+    // With the app in front, what it has been; else what it is, as far as the system says.
+    let is_regular_app = match front.id == app {
+        true => seen.0,
+        false => is_regular.unwrap_or(seen.0),
+    };
+    if !is_regular_app {
+        Place::Ordinary
+    } else if is_ours(front.id) || front.parent.is_some_and(is_ours) {
         Place::Floating
     } else {
         Place::Hidden
@@ -63,7 +100,7 @@ pub(crate) fn place(
 
 #[cfg(test)]
 mod tests {
-    use super::{Lowering, Place, Process, lower, place};
+    use super::{Lowering, Place, Process, SeenRegular, lower, place};
 
     const APP: u32 = 100;
     const SERVER: u32 = 200;
@@ -75,41 +112,131 @@ mod tests {
         })
     }
 
-    fn of_a_gui_app(front: Option<Process>) -> Place {
-        place(APP, SERVER, true, front)
+    /// Every kind of process in front that is the app's: the app first.
+    fn ours() -> [Option<Process>; 4] {
+        [
+            // The app itself, then this server, another one, and a program the server started.
+            front(APP, 1),
+            front(SERVER, APP),
+            front(201, APP),
+            front(300, SERVER),
+        ]
     }
 
+    fn others() -> [Option<Process>; 2] {
+        [
+            front(900, 1),
+            Some(Process {
+                id: 900,
+                parent: None,
+            }),
+        ]
+    }
+
+    /// The place after the system has answered `answers` about the app, the last one now.
+    fn after(answers: &[Option<bool>], front: Option<Process>) -> Place {
+        let seen = answers
+            .iter()
+            .fold(SeenRegular::NOT_YET, |seen, &answer| seen.record(answer));
+        let now = answers.last().copied().flatten();
+        place(APP, SERVER, now, seen, front)
+    }
+
+    const REGULAR: Option<bool> = Some(true);
+    const NOT_REGULAR: Option<bool> = Some(false);
+    const NO_APP: Option<bool> = None;
+
     #[test]
-    fn the_window_floats_while_the_app_or_a_process_of_its_is_in_front() {
-        for (what, front) in [
-            ("the app", front(APP, 1)),
-            ("this server", front(SERVER, APP)),
-            ("another server of the app's", front(201, APP)),
-            ("a program the server started", front(300, SERVER)),
-        ] {
-            assert_eq!(of_a_gui_app(front), Place::Floating, "{what}");
+    fn an_ordinary_apps_window_floats_while_a_process_of_its_is_in_front() {
+        for answers in [&[REGULAR][..], &[NOT_REGULAR, REGULAR]] {
+            for front in ours() {
+                assert_eq!(after(answers, front), Place::Floating, "{front:?}");
+            }
         }
     }
 
     #[test]
-    fn the_window_is_hidden_while_another_app_is_in_front() {
-        assert_eq!(of_a_gui_app(front(900, 1)), Place::Hidden);
-        let unknown = Some(Process {
-            id: 900,
-            parent: None,
-        });
-        assert_eq!(of_a_gui_app(unknown), Place::Hidden);
+    fn an_ordinary_apps_window_is_hidden_while_another_app_is_in_front() {
+        for answers in [&[REGULAR][..], &[NOT_REGULAR, REGULAR]] {
+            for front in others() {
+                assert_eq!(after(answers, front), Place::Hidden, "{front:?}");
+            }
+        }
+    }
+
+    /// An accessory app, a program run from a terminal, and an app the system has never given.
+    #[test]
+    fn an_app_never_said_to_be_ordinary_has_ordinary_windows() {
+        for answers in [&[NOT_REGULAR][..], &[NO_APP], &[NOT_REGULAR, NO_APP]] {
+            for front in ours().into_iter().chain(others()) {
+                assert_eq!(
+                    after(answers, front),
+                    Place::Ordinary,
+                    "{answers:?} {front:?}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn a_window_is_never_hidden_for_an_app_that_cannot_come_to_the_front() {
-        // A program run from a terminal: the terminal is in front, and the program never is.
-        for front in [front(900, 1), front(APP, 1), None] {
+    fn a_momentary_other_answer_changes_nothing_while_the_app_is_in_front() {
+        for answer in [NOT_REGULAR, NO_APP] {
             assert_eq!(
-                place(APP, SERVER, false, front),
+                after(&[REGULAR, answer], front(APP, 1)),
+                Place::Floating,
+                "{answer:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_no_app_given_what_was_said_of_it_holds_for_the_others_in_front() {
+        let [_, server, sibling, child] = ours();
+        for front in [server, sibling, child] {
+            assert_eq!(after(&[REGULAR, NO_APP], front), Place::Floating);
+        }
+        for front in others() {
+            assert_eq!(after(&[REGULAR, NO_APP], front), Place::Hidden);
+        }
+    }
+
+    #[test]
+    fn an_app_that_is_ordinary_no_more_is_not_hidden() {
+        let [_, server, sibling, child] = ours();
+        for front in [server, sibling, child].into_iter().chain(others()) {
+            assert_eq!(
+                after(&[REGULAR, NOT_REGULAR], front),
                 Place::Ordinary,
                 "{front:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_server_that_had_no_app_left_to_ask_about_has_ordinary_windows() {
+        // Whatever `launchd` started names it as its parent, as the server does.
+        for front in [front(900, 1), front(SERVER, 1), front(1, 0)] {
+            for answer in [REGULAR, NO_APP] {
+                let seen = SeenRegular::NOT_YET.record(REGULAR);
+                assert_eq!(
+                    place(1, SERVER, answer, seen, front),
+                    Place::Ordinary,
+                    "{answer:?} {front:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_hidden_while_nothing_is_known_to_be_in_front() {
+        for answers in [
+            &[REGULAR][..],
+            &[NOT_REGULAR],
+            &[NO_APP],
+            &[REGULAR, NOT_REGULAR],
+            &[REGULAR, NO_APP],
+        ] {
+            assert_eq!(after(answers, None), Place::Ordinary, "{answers:?}");
         }
     }
 
@@ -136,10 +263,5 @@ mod tests {
     #[test]
     fn a_level_the_plugin_has_set_since_is_left() {
         assert!(!lower(Place::Hidden, false, true).sets_level);
-    }
-
-    #[test]
-    fn nothing_is_hidden_while_nothing_is_known_to_be_in_front() {
-        assert_eq!(of_a_gui_app(None), Place::Ordinary);
     }
 }

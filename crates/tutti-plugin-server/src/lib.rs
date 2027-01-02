@@ -105,7 +105,8 @@
 //! server. In front for it are the app and the processes it or the server started, so that a click
 //! in one server's window hides no window of another's. This is done only for an app of the regular
 //! activation policy (one with a Dock icon): the window of any other is an ordinary one, as it could
-//! be hidden with no way for the user to bring it back.
+//! be hidden with no way for the user to bring it back. An app that was a regular one before, and
+//! is not now, still has them float while it is in front.
 //!
 //! A window the plugin opens at the normal level, a dialog or a list it draws, floats with the
 //! server's. While the app is behind, such a window stays on
