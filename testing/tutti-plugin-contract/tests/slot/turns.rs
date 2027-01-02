@@ -1049,7 +1049,7 @@ pub(crate) fn the_status_of_a_block_follows_the_tail<P: Instance>(
         _ => ProcessStatus::Tail,
     };
     assert_eq!(status(&mut processor, layout), ending);
-    let finite = Tail::Finite(Samples::new(spec::DEFAULT_TAIL as usize));
+    let finite = Tail::Finite(Samples::new(spec::DEFAULT_TAIL));
     block_with(&mut processor, layout, |block| {
         assert_eq!(block.tail(), finite);
     });
@@ -1088,7 +1088,7 @@ pub(crate) fn what_a_plugin_asks_for_is_work<P: Instance>(
         (spec::trigger::PROCESS, Notice::ProcessRequested),
         (
             spec::trigger::TAIL,
-            Notice::TailChanged(Tail::Finite(Samples::new(spec::DEFAULT_TAIL as usize))),
+            Notice::TailChanged(Tail::Finite(Samples::new(spec::DEFAULT_TAIL))),
         ),
     ] {
         for _ in 0..4 {

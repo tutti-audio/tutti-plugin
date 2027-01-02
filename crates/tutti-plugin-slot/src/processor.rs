@@ -15,7 +15,7 @@ use tutti_units::{Samples, Tail};
 
 use crate::Instance;
 use crate::fade::Joint;
-use crate::handover::{Handover, PlayingProcessor, ProcessorPlace};
+use crate::handover::{Handover, NOT_YET, PlayingProcessor, ProcessorPlace};
 use crate::knobs::Knobs;
 
 /// Differs from an earlier one if something changed in between. It has no order.
@@ -28,8 +28,9 @@ pub struct Epoch(u64);
 /// has begun a block plays; an older one gets gaps.
 ///
 /// A new one goes on where the last one was: when the block before was heard from the same
-/// instance, there is no fade, also as a graph is built again. It fades in when the instance has
-/// not been heard yet, and after a gap. One whose first block is a gap has nothing to fade out.
+/// instance, there is no fade, also as a graph is built again. The slot's first block of all goes
+/// out as the plugin made it, with no fade in. A fade in follows a gap, and another instance taking
+/// the place of one. A processor whose first block is a gap has nothing to fade out.
 ///
 /// Dropping one frees memory, so drop it outside the audio callback: send an old one back to the
 /// thread that made it.
@@ -188,7 +189,9 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             .is_some_and(|before| before != now_instance);
         // A processor that takes over from another, as that of a graph built again, does not fade
         // in what was heard all along.
-        if slot.heard.load(Ordering::Relaxed) == now_instance {
+        // Where nothing at all was heard from the place, there is nothing to join.
+        let heard = slot.heard.load(Ordering::Relaxed);
+        if heard == now_instance || heard == NOT_YET {
             joint.go_on();
         } else if has_changed {
             joint.change_instance();

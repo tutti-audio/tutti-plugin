@@ -124,6 +124,9 @@ pub(crate) struct ProcessorPlace<B> {
     pub(crate) instance: u64,
 }
 
+/// [`Handover::heard`] before any block of any processor, gap or not.
+pub(crate) const NOT_YET: u64 = u64::MAX;
+
 /// [`Tail::Unbounded`] as [`Handover::set_tail`] has it.
 const FOREVER: u64 = u64::MAX - 1;
 
@@ -139,8 +142,8 @@ pub(crate) struct Handover<B> {
     /// Raised when a restore or a preset has *answered*, also with an error: until then it
     /// overwrites what a block pushes.
     pub(crate) values_epoch: AtomicU64,
-    /// The instance that was heard at the last block, or 0 after a gap. It is what a new
-    /// processor goes on from. `Relaxed`: a hint that stands for itself, and the lock orders the
+    /// The instance that was heard at the last block, 0 after a gap, or [`NOT_YET`] before any
+    /// block. It is what a new processor goes on from. `Relaxed`: a hint that stands for itself, and the lock orders the
     /// blocks that play.
     pub(crate) heard: AtomicU64,
     /// The tail of the instance that plays: see [`Handover::tail`].
@@ -166,7 +169,7 @@ impl<B> Handover<B> {
             shape: AtomicU64::new(0),
             notes_epoch: AtomicU64::new(0),
             values_epoch: AtomicU64::new(0),
-            heard: AtomicU64::new(0),
+            heard: AtomicU64::new(NOT_YET),
             tail: AtomicU64::new(u64::MAX),
             is_there: AtomicBool::new(false),
             raised: AtomicU64::new(1),

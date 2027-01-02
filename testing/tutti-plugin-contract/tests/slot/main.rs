@@ -659,13 +659,10 @@ fn the_first_block_has_the_knobs() {
         knob(&slot, spec::id::GAIN, 0.25);
         install(&mut slot, in_server(&server, &files, Format::Vst3));
         let mut processor = slot.processor();
-        // What a processor plays first is faded in, from nothing to the knob's -9 dB.
-        let faded_in: Vec<_> = (0..FRAMES)
-            .map(|frame| -9.0 * frame as f32 / FRAMES as f32)
-            .collect();
+        // Nothing was heard from the place yet, so its first block is whole, at the knob's -9 dB.
         assert_eq!(
             heard(&mut processor, &setup.layout),
-            faded_in,
+            vec![-9.0; FRAMES],
             "round {round}"
         );
     }
@@ -1053,7 +1050,7 @@ fn main() {
             Box::new(move || {
                 let files = PluginFiles::new();
                 let setup = setup(&files, format);
-                let slot = PluginSlot::in_process(setup.clone(), &notifiers(), test_host()).0;
+                let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
                 let load = || in_process(&files, format, &test_host());
                 turns::the_status_of_a_block_follows_the_tail(slot, load, &setup, format);
             }),
@@ -1075,7 +1072,7 @@ fn main() {
         Box::new(|| {
             let files = PluginFiles::new();
             let setup = setup(&files, Format::Clap);
-            let slot = PluginSlot::in_process(setup.clone(), &notifiers(), test_host()).0;
+            let slot = PluginSlot::in_process(setup.clone(), notifiers(), test_host()).0;
             let load = || in_process(&files, Format::Clap, &test_host());
             turns::what_a_plugin_asks_for_is_work(slot, load, &setup);
         }),
