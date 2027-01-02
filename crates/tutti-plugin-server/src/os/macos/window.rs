@@ -9,8 +9,10 @@
 //!
 //! A window floats above the windows at the normal level while the app is in front, and is ordered
 //! out while it is not. [`floating::place`] decides which. The app is the process that started the
-//! server. Which app comes in front is what `NSWorkspace` posts, which arrives while the main run
-//! loop runs. A panel that does not activate its app is not used: the process of such a window stays
+//! server. `NSWorkspace` posts which app comes in front, and says when the apps that run change,
+//! an ended one among them: both arrive while the main run loop runs. Neither says that what is in
+//! front now is what it said last, and for a moment the system may not say at all, so after each the
+//! server looks once more ([`LOOK_AFTER`]), and again while it is not told. A panel that does not activate its app is not used: the process of such a window stays
 //! inactive, where a plugin's toolkit may close its menus.
 //!
 //! What the VST 3 SDK's sample host does is followed (`editorhost`, `mac/window.mm`): the size a
@@ -26,13 +28,15 @@ use std::rc::Rc;
 use tutti_plugin_wire::Parent;
 
 use core_foundation_sys::base::{CFRelease, kCFAllocatorDefault};
+use core_foundation_sys::date::CFAbsoluteTimeGetCurrent;
 use core_foundation_sys::dictionary::CFDictionaryRef;
 use core_foundation_sys::runloop::{
     CFRunLoopAddTimer, CFRunLoopGetCurrent, CFRunLoopTimerCreate, CFRunLoopTimerRef,
+    CFRunLoopTimerSetNextFireDate, kCFRunLoopCommonModes,
 };
 use core_foundation_sys::string::CFStringRef;
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask,
@@ -42,8 +46,8 @@ use objc2_app_kit::{
     NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol,
-    NSPoint, NSRect, NSSize, NSString,
+    MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSDictionary, NSNotification, NSObject,
+    NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
@@ -57,6 +61,11 @@ use crate::os::{Event, WindowId, key_event, served};
 
 /// How often, in seconds, the server gets a turn while AppKit runs the loop.
 const TURN_EVERY: f64 = 0.01;
+/// After a change, how long in seconds until the server looks at what is in front, each time from
+/// the one before. It goes on past the first only while the system does not say.
+const LOOK_AFTER: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
+/// A time that never comes, in seconds from now.
+const NEVER: f64 = 1e10;
 /// The most events taken at once, so that a flood does not keep the loop from its requests.
 const MAX_WINDOW_EVENTS: usize = 100;
 /// The largest side given to a window.
@@ -70,6 +79,10 @@ unsafe extern "C" {
 
 thread_local! {
     static APP: OnceCell<Retained<NSApplication>> = const { OnceCell::new() };
+    /// The timer of the next look at what is in front, null before the first window.
+    static LOOK: Cell<CFRunLoopTimerRef> = const { Cell::new(ptr::null_mut()) };
+    /// How many looks have been made since the last change.
+    static LOOKED: Cell<usize> = const { Cell::new(0) };
     /// Hears which app comes in front. The notification center does not keep it.
     static FRONT: OnceCell<Retained<Front>> = const { OnceCell::new() };
     /// The server's windows that are open.
@@ -138,6 +151,17 @@ fn application() -> io::Result<(Retained<NSApplication>, MainThreadMarker)> {
                 None,
             );
     }
+    // SAFETY: `Front` has the method of key-value observing, and is kept for as long as the process,
+    // as the shared workspace is. No option and no context is a value.
+    unsafe {
+        let _: () = msg_send![
+            &*NSWorkspace::sharedWorkspace(),
+            addObserver: &*front,
+            forKeyPath: &*NSString::from_str("runningApplications"),
+            options: 0_usize,
+            context: ptr::null_mut::<c_void>()
+        ];
+    }
     FRONT.with(|kept| {
         let _ = kept.set(front);
     });
@@ -162,6 +186,24 @@ fn application() -> io::Result<(Retained<NSApplication>, MainThreadMarker)> {
         // SAFETY: a live timer, the thread's run loop, and an `NSString`, which is a `CFString`.
         unsafe { CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, mode as CFStringRef) };
     }
+    // SAFETY: as above; its interval is so long that it fires when it is set to, and stays valid.
+    let look = unsafe {
+        CFRunLoopTimerCreate(
+            kCFAllocatorDefault,
+            CFAbsoluteTimeGetCurrent() + NEVER,
+            NEVER,
+            0,
+            0,
+            look,
+            ptr::null_mut(),
+        )
+    };
+    if look.is_null() {
+        return Err(io::Error::other("no timer for the windows"));
+    }
+    // SAFETY: a live timer, the thread's run loop and the modes CoreFoundation defines as common.
+    unsafe { CFRunLoopAddTimer(CFRunLoopGetCurrent(), look, kCFRunLoopCommonModes) };
+    LOOK.set(look);
     APP.with(|kept| {
         let _ = kept.set(app.clone());
     });
@@ -173,6 +215,45 @@ extern "C" fn turn(_: CFRunLoopTimerRef, _: *mut c_void) {
     if let Some(app) = APP.with(|app| app.get().cloned()) {
         keep_others_above(&app);
     }
+}
+
+extern "C" fn look(_: CFRunLoopTimerRef, _: *mut c_void) {
+    let looked = LOOKED.get();
+    LOOKED.set(looked + 1);
+    let Some(app) = APP.with(|app| app.get().cloned()) else {
+        return;
+    };
+    match place_by(front()) {
+        Some(place) => follow(&app, place),
+        None => look_after(looked + 1),
+    }
+}
+
+/// Sets the look that follows `looked` of them, if one does. With no window open there is nothing
+/// to place: one that opens looks for itself.
+fn look_after(looked: usize) {
+    let timer = LOOK.get();
+    let Some(&seconds) = LOOK_AFTER.get(looked) else {
+        return;
+    };
+    if timer.is_null() || ours().is_empty() {
+        return;
+    }
+    // SAFETY: never released once set.
+    unsafe { CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + seconds) };
+}
+
+/// What may be in front has changed, and `front` is in front as far as is known now. With nothing
+/// known the windows stay where they are. Either way the server looks again.
+fn changed(front: Option<Process>) {
+    let Some(app) = APP.with(|app| app.get().cloned()) else {
+        return;
+    };
+    if let Some(place) = place_by(front) {
+        follow(&app, place);
+    }
+    LOOKED.set(0);
+    look_after(0);
 }
 
 define_class!(
@@ -193,19 +274,32 @@ define_class!(
                 let key = unsafe { NSWorkspaceApplicationKey };
                 info.objectForKey(key)?.downcast::<NSRunningApplication>().ok()
             });
-            let front = match activated {
+            changed(match activated {
                 Some(activated) => process(&activated),
                 None => front(),
-            };
-            if let Some(app) = APP.with(|app| app.get().cloned()) {
-                follow(&app, place_by(front));
-            }
+            });
+        }
+
+        /// The apps that run have changed. One without a Dock icon that ends posts no
+        /// notification, and may have been in front.
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn apps_changed(
+            &self,
+            _: Option<&NSString>,
+            _: Option<&AnyObject>,
+            _: Option<&NSDictionary>,
+            _: *mut c_void,
+        ) {
+            changed(front());
         }
     }
 );
 
-/// The process of `app`, when it has one.
+/// The process of `app`, when it has one and has not ended.
 fn process(app: &NSRunningApplication) -> Option<Process> {
+    if app.isTerminated() {
+        return None;
+    }
     let id = u32::try_from(app.processIdentifier()).ok()?;
     Some(Process {
         id,
@@ -230,15 +324,16 @@ fn parent_of(id: u32) -> Option<u32> {
     (read == size).then_some(info.pbi_ppid)
 }
 
-/// Where the windows go while `front` is in front. Only an ordinary app, with a Dock icon, is one a
-/// user can always bring in front: a command-line program is none, and an accessory app may have no
-/// window of its own to click.
-fn place_by(front: Option<Process>) -> Place {
+/// Where the windows go while `front` is in front, when the system says enough to tell. Only an
+/// ordinary app, with a Dock icon, is one a user can always bring in front: a command-line program
+/// is none, and an accessory app may have no window of its own to click. The system has no app to
+/// give for a command-line program, whose windows so stay as they are made, ordinary.
+fn place_by(front: Option<Process>) -> Option<Place> {
     let app = std::os::unix::process::parent_id();
     let comes_to_front = libc::pid_t::try_from(app)
         .ok()
         .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
-        .is_some_and(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
+        .map(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
     floating::place(app, std::process::id(), comes_to_front, front)
 }
 
@@ -662,7 +757,8 @@ impl Window {
     /// While the app is not in front, neither is done: the window is held back until it is.
     pub(crate) fn show(&self) {
         let Ok((app, _)) = application() else { return };
-        let place = place_by(front());
+        let said = place_by(front());
+        let place = said.unwrap_or_else(|| PLACE.get());
         let state = &self.state;
         served::without(|| {
             if !state.is_shown.replace(true) {
@@ -685,6 +781,10 @@ impl Window {
             self.window.orderFrontRegardless();
         });
         follow(&app, place);
+        if said.is_none() {
+            LOOKED.set(0);
+            look_after(0);
+        }
     }
 }
 
