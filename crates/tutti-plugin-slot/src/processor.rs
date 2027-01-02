@@ -25,7 +25,11 @@ pub struct Epoch(u64);
 /// Plays whichever instance is in the slot, on the audio thread.
 ///
 /// You get one from [`PluginSlot::processor`](crate::PluginSlot::processor). The newest one that
-/// has begun a block plays; an older one gets gaps. What it plays first is faded in.
+/// has begun a block plays; an older one gets gaps.
+///
+/// A new one goes on where the last one was: when the block before was heard from the same
+/// instance, there is no fade, also as a graph is built again. It fades in when the instance has
+/// not been heard yet, and after a gap. One whose first block is a gap has nothing to fade out.
 ///
 /// Dropping one frees memory, so drop it outside the audio callback: send an old one back to the
 /// thread that made it.
@@ -114,7 +118,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             return Err(Gap::new(away, &mut self.joint));
         }
         let Some(place) = self.slot.try_lock() else {
-            return Err(Gap::new(Away::Busy, &mut self.joint));
+            return Err(silent_gap(&self.slot, &mut self.joint, Away::Busy));
         };
         Self::enter(
             place,
@@ -143,7 +147,7 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             return Err(Gap::new(away, &mut self.joint));
         }
         if self.slot.flags.has_block_here() {
-            return Err(Gap::new(Away::Busy, &mut self.joint));
+            return Err(silent_gap(&self.slot, &mut self.joint, Away::Busy));
         }
         let place = self.slot.lock();
         Self::enter(
@@ -177,12 +181,16 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
             .as_mut()
             .filter(|_| slot.is_there.load(Ordering::Relaxed))
         else {
-            return Err(Gap::new(Away::Empty, joint));
+            return Err(silent_gap(slot, joint, Away::Empty));
         };
-        if instance
+        let has_changed = instance
             .replace(now_instance)
-            .is_some_and(|before| before != now_instance)
-        {
+            .is_some_and(|before| before != now_instance);
+        // A processor that takes over from another, as that of a graph built again, does not fade
+        // in what was heard all along.
+        if slot.heard.load(Ordering::Relaxed) == now_instance {
+            joint.go_on();
+        } else if has_changed {
             joint.change_instance();
         }
         // From here a value can be out of its cell and not in the plugin, until a block has played.
@@ -240,6 +248,16 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         };
         self.joint.is_fading() || is_raised || has_writes
     }
+}
+
+/// No block, for the processor that plays: silence is then what was last heard of the place.
+fn silent_gap<'a, B, F: Float>(
+    slot: &Handover<B>,
+    joint: &'a mut Joint<F>,
+    away: Away,
+) -> Gap<'a, F> {
+    slot.heard.store(0, Ordering::Relaxed);
+    Gap::new(away, joint)
 }
 
 /// Pushes every knob turned to `processor`, which its next block plays; what it refuses stays
@@ -499,15 +517,16 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         deadline: Instant,
         out: &mut Output,
     ) -> Result<ProcessStatus, ProcessError> {
+        let place = self.place.as_mut().expect("a block is begun on a plugin");
+        let instance = place.instance;
         let PlayingProcessor {
             processor,
             steady_time,
             latency,
             max_block: _,
-        } = self
-            .place
+        } = place
+            .playing
             .as_mut()
-            .and_then(|place| place.playing.as_mut())
             .expect("a block is begun on a plugin");
         // The outputs are lent to the plugin, then to the fade.
         let mut lent = Process::new(block.frames);
@@ -517,14 +536,18 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         lent.audio_out = &mut *block.audio_out;
         *steady_time += block.frames;
         let played = P::process::<F>(processor, lent, deadline, out);
+        let mut is_heard = false;
         if played.is_ok() {
             self.joint.follow(block.audio_out, *latency);
+            is_heard = self.joint.is_in();
         } else {
             for out in &mut *block.audio_out {
                 out.silence();
             }
             self.joint.leave(block.audio_out);
         }
+        let heard = if is_heard { instance } else { 0 };
+        self.slot.heard.store(heard, Ordering::Relaxed);
         // The processor keeps nothing of a block it has run or refused.
         self.has_input = false;
         // A late one has what was pushed too.

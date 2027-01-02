@@ -637,7 +637,8 @@ pub(crate) fn the_old_plugin_plays_until_the_new_one_is_ready<P: Instance>(
     plays_at(&mut processor, layout);
 }
 
-/// What was heard of a plugin fades out after it, and what a processor plays first fades in.
+/// What was heard of a plugin fades out after it, and a new processor goes on where the last one
+/// was.
 pub(crate) fn a_plugin_comes_and_goes_with_a_fade() {
     let files = PluginFiles::new();
     let setup = setup(&files, Format::Clap);
@@ -667,7 +668,7 @@ pub(crate) fn a_plugin_comes_and_goes_with_a_fade() {
 
     let mut newer = slot.processor();
     let (_, first) = sound(&mut newer, layout);
-    assert!(first[0].abs() < full.abs() / 2.0, "no fade in: {first:?}");
+    assert!(first[0].abs() > full.abs() / 2.0, "a dip: {first:?}");
     plays_at(&mut newer, layout);
 
     server.kill();
@@ -785,6 +786,43 @@ pub(crate) fn the_crate_example_survives_a_crash() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(newest.is_some());
+}
+
+/// A new processor goes on where the old one was, as a graph that is built again does: the steady
+/// tone has no dip. One that takes over after a gap fades in.
+pub(crate) fn a_new_processor_goes_on_without_a_fade<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    let mut old = levelled(&mut slot, &mut load);
+    plays_at(&mut old, layout);
+    let (_, steady) = sound(&mut old, layout);
+    assert!(
+        steady.iter().all(|&s| s == steady[0] && s != 0.0),
+        "{steady:?}"
+    );
+    // The old graph's last block, then the new one's first, and one more of the old graph's: it
+    // gets a gap, which is not what the place was last heard with.
+    let mut new = slot.processor();
+    assert_eq!(sound(&mut old, layout), (None, steady.clone()));
+    assert_eq!(sound(&mut new, layout), (None, steady.clone()));
+    assert_eq!(sound(&mut old, layout).0, Some(Away::Stale));
+    assert_eq!(sound(&mut new, layout), (None, steady.clone()));
+    // With no last block of the old one, the same.
+    let mut newer = slot.processor();
+    assert_eq!(sound(&mut newer, layout), (None, steady.clone()));
+
+    // After a gap, the next processor begins from silence.
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+    assert_eq!(sound(&mut newer, layout).0, Some(Away::Empty));
+    install(&mut slot, load());
+    let mut after = slot.processor();
+    let (away, first) = sound(&mut after, layout);
+    assert_eq!(away, None);
+    assert!(first[0].abs() < steady[0].abs() / 2.0, "{first:?}");
 }
 
 /// A block the plugin cannot play costs that block alone, and the knob it took goes with the next.

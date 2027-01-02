@@ -139,6 +139,10 @@ pub(crate) struct Handover<B> {
     /// Raised when a restore or a preset has *answered*, also with an error: until then it
     /// overwrites what a block pushes.
     pub(crate) values_epoch: AtomicU64,
+    /// The instance that was heard at the last block, or 0 after a gap. It is what a new
+    /// processor goes on from. `Relaxed`: a hint that stands for itself, and the lock orders the
+    /// blocks that play.
+    pub(crate) heard: AtomicU64,
     /// The tail of the instance that plays: see [`Handover::tail`].
     tail: AtomicU64,
     /// An instance is in the place and plays. It is also cleared without the lock, so that a
@@ -162,6 +166,7 @@ impl<B> Handover<B> {
             shape: AtomicU64::new(0),
             notes_epoch: AtomicU64::new(0),
             values_epoch: AtomicU64::new(0),
+            heard: AtomicU64::new(0),
             tail: AtomicU64::new(u64::MAX),
             is_there: AtomicBool::new(false),
             raised: AtomicU64::new(1),
