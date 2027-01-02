@@ -83,7 +83,7 @@ impl<T, E> fmt::Debug for Call<T, E> {
 pub enum Status {
     /// An instance plays. Another can be on its way to take over from it. It does not say that
     /// your processor sounds: one made before the ports changed does not
-    /// ([`NeedsNewProcessor`](crate::Away::NeedsNewProcessor)), and a block that the slot is busy
+    /// ([`Stale`](crate::Away::Stale)), and a block that the slot is busy
     /// for plays nothing.
     Playing,
     /// None plays, and one is on its way: from a [`load`](crate::PluginSlot::load), an install,

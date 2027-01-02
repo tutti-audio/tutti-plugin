@@ -1416,7 +1416,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             Some(load) if load.is_dropped.load(Ordering::Acquire) => match &self.life {
                 Life::Empty => true,
                 // Its own move, which the next call stops.
-                Life::Moving { old: None, call, .. } => *call == Some(load.call),
+                Life::Moving {
+                    old: None, call, ..
+                } => *call == Some(load.call),
                 Life::Live(_) | Life::Moving { .. } => false,
             },
             Some(_) => false,

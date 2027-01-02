@@ -10,8 +10,8 @@ use std::task::Wake;
 
 use tutti_plugin_client::Plugin;
 use tutti_plugin_contract::Screen;
-use tutti_plugin_slot::{Call, Status};
 use tutti_plugin_slot::tutti_plugin_types::Reply;
+use tutti_plugin_slot::{Call, Status};
 
 use super::*;
 
@@ -465,7 +465,9 @@ pub(crate) fn a_wait_that_would_hang_on_a_load_is_refused(format: Format) {
     assert!(!slot.is_moving() && slot.is_empty());
 
     let mut call = slot.load(load()).expect("asked");
-    let error = slot.wait_while_moving().expect_err("this thread never blocks");
+    let error = slot
+        .wait_while_moving()
+        .expect_err("this thread never blocks");
     assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
     assert!(slot.is_moving(), "the load goes on");
     let start = Instant::now();
@@ -488,19 +490,21 @@ pub(crate) fn a_wait_for_the_load_of_an_audio_unit_is_refused() {
         MaxBlock::new(Samples::new(FRAMES)).expect("a block"),
         Layout::default(),
     );
-    let mut slot = PluginSlot::<host::Plugin>::new(setup, notifiers());
+    let (mut slot, host) = PluginSlot::<host::Plugin>::in_process(setup, notifiers(), test_host());
     let main = MainThreadMarker::new().expect("a trial runs on the main thread");
     let delay: PluginId = "au:aufx/dely/appl".parse().expect("an id");
     let call = slot
-        .load(host::Plugin::load(delay.clone(), &test_host(), main))
+        .load(host::Plugin::load(delay.clone(), &host, main))
         .expect("asked");
     let error = slot.wait(call).expect_err("the run loop cannot turn");
     assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
 
     let _call = slot
-        .load(host::Plugin::load(delay, &test_host(), main))
+        .load(host::Plugin::load(delay, &host, main))
         .expect("asked");
-    let error = slot.wait_while_moving().expect_err("the run loop cannot turn");
+    let error = slot
+        .wait_while_moving()
+        .expect_err("the run loop cannot turn");
     assert_eq!(error.kind(), ErrorKind::WrongThread, "{error}");
 }
 
@@ -564,5 +568,9 @@ pub(crate) fn a_load_follows_a_move(format: Format) {
             assert!(start.elapsed() < Duration::from_secs(20), "never {what}");
         }
     }
-    assert!(matches!(slot.status(), Status::Playing), "{:?}", slot.status());
+    assert!(
+        matches!(slot.status(), Status::Playing),
+        "{:?}",
+        slot.status()
+    );
 }

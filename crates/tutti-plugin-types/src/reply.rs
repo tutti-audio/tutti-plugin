@@ -350,10 +350,10 @@ impl<T, E> Reply<T, E> {
     /// ```
     /// use tutti_plugin_types::{ErrorKind, Reply, hosting};
     ///
-    /// let reply: Reply<u32> = Reply::ready(Ok(1));
+    /// let (_answer, reply) = hosting::channel::<u32, _>();
     /// assert!(reply.blocking_error().is_none());
     /// let _never = hosting::never_block();
-    /// let error = reply.blocking_error().expect("this thread never blocks");
+    /// let error: tutti_plugin_types::Error = reply.blocking_error().expect("never blocks");
     /// assert_eq!(error.kind(), ErrorKind::WrongThread);
     /// ```
     #[must_use]
