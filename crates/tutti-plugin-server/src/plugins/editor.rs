@@ -305,10 +305,6 @@ pub(super) struct PendingOpen {
     reply: Reply<()>,
     /// When the plugin was asked.
     since: Instant,
-    /// When to look at the reply although nothing has woken the server.
-    look_again: Option<Instant>,
-    /// Whether the plugin may be asked again, as only one whose open wants a look is.
-    can_ask_again: bool,
 }
 
 /// How long a plugin may take to make its editor: an open that is not answered by then fails, and
@@ -476,15 +472,11 @@ impl Plugins {
             )
         });
         let since = Instant::now();
-        // Asked of the editor at hand: getting a plugin's editor anew calls into the plugin.
-        let look_again = editor.look_again_at();
         self.pending_opens.push(PendingOpen {
             id,
             call,
             reply,
             since,
-            look_again,
-            can_ask_again: look_again.is_some(),
         });
         // The window of an open that failed goes before the app is told.
         drop(window);
@@ -501,18 +493,11 @@ impl Plugins {
                 // The unit's view may be there at once, before a close of the window is attended
                 // to: the open is left to that close, which fails it.
                 Some(window) if window.is_closing() || self.editors_to_close.contains(&id) => {
-                    // No look follows: a time that has come would keep the loop awake.
-                    opening.look_again = None;
                     self.pending_opens.push(opening);
                     continue;
                 }
                 Some(window) => match window.within(|| opening.reply.try_wait()) {
                     Err(TryWaitError::Pending) if opening.since.elapsed() < open_limit() => {
-                        if opening.can_ask_again {
-                            opening.look_again = self
-                                .editor(id)
-                                .and_then(|mut editor| editor.look_again_at());
-                        }
                         self.pending_opens.push(opening);
                         continue;
                     }
@@ -523,13 +508,6 @@ impl Plugins {
                 None => Err(closed("open")),
             };
             any = true;
-            if opening.can_ask_again
-                && self
-                    .editor(id)
-                    .is_some_and(|mut editor| editor.request_count() > 1)
-            {
-                OPENS_ASKED_AGAIN.fetch_add(1, Ordering::Relaxed);
-            }
             if answer.is_err()
                 && let Some(instance) = self.plugins.get(&id)
             {
@@ -543,14 +521,12 @@ impl Plugins {
         any
     }
 
-    /// When the first of the pending opens is to be looked at again or given up, for the main loop
-    /// to wake then.
+    /// When the first of the pending opens is to be given up, for the main loop to wake then.
     pub(super) fn open_deadline(&self) -> Option<Instant> {
         let limit = open_limit();
         self.pending_opens
             .iter()
-            .flat_map(|opening| [Some(opening.since + limit), opening.look_again])
-            .flatten()
+            .map(|opening| opening.since + limit)
             .min()
     }
 
@@ -575,6 +551,10 @@ impl Plugins {
     /// Lays out and shows the window of an editor that has opened.
     fn finish_open(&mut self, id: InstanceId, window: &Rc<EditorPlace>) -> Result<Answer, Error> {
         let mut editor = self.editor(id).ok_or_else(|| closed("open"))?;
+        // Here, where the editor is at hand: getting a plugin's editor anew calls into the plugin.
+        if editor.request_count() > 1 {
+            OPENS_ASKED_AGAIN.fetch_add(1, Ordering::Relaxed);
+        }
         let answer = window.within(|| {
             window.set_resizable(editor.can_resize());
             // What it is now, attached: a plugin without a size before has one, and one may have changed it.

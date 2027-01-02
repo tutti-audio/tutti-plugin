@@ -889,7 +889,7 @@ fn open_and_close(loaded: &mut Loaded) -> Result<(), String> {
     })
 }
 
-/// Before the number of the opens that asked their unit more than once.
+/// Before the number of the opens that succeeded after asking their unit more than once.
 const ASKED_AGAIN: &str = "opens that asked the unit more than once: ";
 
 /// One open in some tens was once not answered: enough of them to see it.

@@ -7,7 +7,6 @@
   delay, and answers the next one at once with a view that has nothing in it: an open after one
   that failed this way showed a blank window. Such a view is now let go of and the unit asked
   again, also after a second without an answer, until it gives a real one or you give the open up.
-  Nothing wakes your app for that, so keep looking at the open's reply.
 - With the server inside your app, an Audio Unit's editor opens inside a view of yours:
   `tutti-plugin-client`'s `Editor::open_in` takes an AppKit view there. Breaking, in
   `tutti-plugin-client`: `Editor::can_open_in` takes `&self`, since the answer depends on the
