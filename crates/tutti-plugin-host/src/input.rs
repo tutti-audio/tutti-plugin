@@ -376,7 +376,7 @@ impl BlockInput {
             most_events: events,
             reserved: notes,
             last_event: None,
-            table: NoteTable::new(notes, events.saturating_add(notes)),
+            table: NoteTable::new(notes, events.saturating_add(notes)).with_ports(ports.len()),
             pedals: Pedals::new(ports.len()),
             bytes: Vec::with_capacity(MAX_SYSEX_BYTES),
             events: Vec::with_capacity(events.saturating_add(notes).saturating_add(notes)),

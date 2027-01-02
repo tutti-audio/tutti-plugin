@@ -9,6 +9,10 @@
 //! everything a block has at one offset in the order the plugin is to hear it, and aims a note
 //! expression with no id at a note.
 //!
+//! A block can hold thousands of events at one offset, on the audio thread, so nothing here looks
+//! through the events or the notes once for each event: a key's notes and what an offset has of a
+//! key are found by the key.
+//!
 //! The table changes only with a block that ran: [`resolve`](NoteTable::resolve) makes a block's
 //! changes, [`commit`](NoteTable::commit) keeps them and [`roll_back`](NoteTable::roll_back) undoes
 //! them. Nothing here allocates.
@@ -121,6 +125,8 @@ enum State {
     Stopping,
     /// Owed a note-off since a reset, which the next block that runs sends.
     Reset,
+    /// Started and stopped by the block being made.
+    Gone,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -130,6 +136,10 @@ struct ActiveNote {
     key: NoteNumber,
     id: NoteId,
     state: State,
+    /// The offset of a block that it started at, counted over all blocks.
+    since: u64,
+    /// The next note of its key, while a block is resolved.
+    next: u32,
 }
 
 impl ActiveNote {
@@ -138,31 +148,179 @@ impl ActiveNote {
     }
 }
 
+/// No index.
+const NONE: u32 = u32::MAX;
+const CHANNELS: usize = 16;
+const KEYS: usize = 128;
+
+/// What is known of one key of one channel of a port.
+#[derive(Debug, Clone, Copy)]
+struct KeyState {
+    /// The block the notes are linked for.
+    block: u64,
+    /// Its playing notes, oldest first, as indices of `notes`.
+    first: u32,
+    last: u32,
+    /// The offset of a block that the rest is for.
+    offset: u64,
+    /// Its first note-on in the offset's list.
+    first_on: u32,
+    has_later_on: bool,
+    /// The first and the last of what waits for a note-on of it and names no id, as indices of the
+    /// offset's events.
+    waiting: u32,
+    waiting_last: u32,
+}
+
+const NO_KEY: KeyState = KeyState {
+    block: 0,
+    first: NONE,
+    last: NONE,
+    offset: 0,
+    first_on: NONE,
+    has_later_on: false,
+    waiting: NONE,
+    waiting_last: NONE,
+};
+
+/// One event of the list being made for an offset, linked to those beside it.
+#[derive(Clone, Copy)]
+struct Link {
+    event: Timed<BlockEvent>,
+    before: u32,
+    after: u32,
+}
+
+/// The list of one offset, which takes an event anywhere at no cost.
+struct List {
+    links: Vec<Link>,
+    first: u32,
+    last: u32,
+}
+
+impl List {
+    fn clear(&mut self) {
+        self.links.clear();
+        (self.first, self.last) = (NONE, NONE);
+    }
+
+    /// Puts `event` ahead of the link `after`, or at the end with [`NONE`], and returns its link.
+    fn insert(&mut self, event: Timed<BlockEvent>, after: u32) -> u32 {
+        let at = index(self.links.len());
+        let before = match self.links.get(after as usize) {
+            Some(link) => link.before,
+            None => self.last,
+        };
+        self.links.push(Link {
+            event,
+            before,
+            after,
+        });
+        match self.links.get_mut(before as usize) {
+            Some(link) => link.after = at,
+            None => self.first = at,
+        }
+        match self.links.get_mut(after as usize) {
+            Some(link) => link.before = at,
+            None => self.last = at,
+        }
+        at
+    }
+
+    fn push(&mut self, event: Timed<BlockEvent>) -> u32 {
+        self.insert(event, NONE)
+    }
+
+    fn write(&self, out: &mut Vec<Timed<BlockEvent>>) {
+        let mut at = self.first;
+        while let Some(link) = self.links.get(at as usize) {
+            out.push(link.event);
+            at = link.after;
+        }
+    }
+}
+
+fn index(at: usize) -> u32 {
+    u32::try_from(at).unwrap_or(NONE)
+}
+
+/// What waits for the note-on with an id it names.
+#[derive(Debug, Clone, Copy)]
+struct Named {
+    key: u32,
+    id: NoteId,
+    /// Its index among the offset's events.
+    at: u32,
+}
+
+/// What one offset needs while it is resolved.
+struct Scratch {
+    list: List,
+    /// For each of the offset's events, whether it waits for its note-on.
+    is_waiting: Vec<bool>,
+    /// For each that waits and names no id, the next of its key.
+    next: Vec<u32>,
+    /// Those that wait and name an id, by key and id.
+    named: Vec<Named>,
+}
+
 pub(crate) struct NoteTable {
-    /// Oldest first. Its room is twice `most`: beside the playing notes, those the block stops or
-    /// owes a note-off.
+    /// Oldest first. Beside the playing notes, those the block stops or owes a note-off, and those
+    /// it started and stopped.
     notes: Vec<ActiveNote>,
     /// The most playing notes.
     most: usize,
+    /// The id and the key of each playing note, in order, while a block is resolved: whether an id
+    /// is there at all is found without a look at every note.
+    ids: Vec<(i32, u32)>,
     /// The next id to give, counting down so that it meets an app's own ids, which tend to count
     /// up, late.
     next_id: i32,
+    /// The highest id a note came with.
+    highest_named: i32,
+    /// Whether `next_id` has been round once.
+    has_wrapped: bool,
     /// The note-ons that went to the plugin with the table full.
     untracked: u64,
-    /// While a block's events are resolved, what waits for its note-on.
-    waiting: Vec<Timed<BlockEvent>>,
+    /// One for each key of each channel of each port.
+    keys: Box<[KeyState]>,
+    /// The blocks and the offsets resolved, which tell what in `keys` is current.
+    blocks: u64,
+    offsets: u64,
+    scratch: Scratch,
 }
 
 impl NoteTable {
-    /// A table of `most` playing notes, for blocks of at most `events` pushed events.
+    /// A table of `most` playing notes, for blocks of at most `events` pushed events on one port.
     pub(crate) fn new(most: usize, events: usize) -> NoteTable {
         NoteTable {
-            notes: Vec::with_capacity(most.saturating_mul(2)),
+            notes: Vec::with_capacity(most.saturating_mul(2).saturating_add(events)),
             most,
+            ids: Vec::with_capacity(most),
             next_id: i32::MAX,
+            highest_named: -1,
+            has_wrapped: false,
             untracked: 0,
-            waiting: Vec::with_capacity(events),
+            keys: vec![NO_KEY; CHANNELS * KEYS].into_boxed_slice(),
+            blocks: 0,
+            offsets: 0,
+            scratch: Scratch {
+                list: List {
+                    links: Vec::with_capacity(events),
+                    first: NONE,
+                    last: NONE,
+                },
+                is_waiting: Vec::with_capacity(events),
+                next: Vec::with_capacity(events),
+                named: Vec::with_capacity(events),
+            },
         }
+    }
+
+    /// The same for `ports` event input ports.
+    pub(crate) fn with_ports(mut self, ports: usize) -> NoteTable {
+        self.keys = vec![NO_KEY; ports.max(1) * CHANNELS * KEYS].into_boxed_slice();
+        self
     }
 
     pub(crate) fn untracked(&self) -> u64 {
@@ -197,105 +355,229 @@ impl NoteTable {
             };
             out.push(Timed::new(Samples::ZERO, BlockEvent::Note(off)));
         }
+        self.link_notes();
         for at_one_offset in pushed.chunk_by(|a, b| a.offset == b.offset) {
-            let from = out.len();
-            for (at, &timed) in at_one_offset.iter().enumerate() {
-                let offset = timed.offset;
-                match timed.value {
-                    BlockEvent::Note(on) if on.on => {
-                        let on = self.start(on);
-                        out.push(Timed::new(offset, BlockEvent::Note(on)));
-                        self.give_waiting(&on, out);
-                    }
-                    BlockEvent::Note(off) => self.release(offset, off, from, out),
-                    BlockEvent::Choke {
-                        port,
-                        channel,
-                        key,
-                        id,
-                    } => {
-                        self.choke(port, channel, key, id);
-                        out.push(timed);
-                    }
-                    event => match event.target() {
-                        Some(target) if self.comes_later(&target, &at_one_offset[at + 1..]) => {
-                            self.waiting.push(timed);
-                        }
-                        Some(_) => out.push(Timed::new(offset, self.resolve_note(event))),
-                        None => {
-                            let passed = out[from..]
-                                .iter()
-                                .rev()
-                                .take_while(|t| t.value.is_note_on() || t.value.target().is_some())
-                                .count();
-                            out.insert(out.len() - passed, timed);
-                        }
-                    },
+            self.resolve_offset(at_one_offset);
+            self.scratch.list.write(out);
+        }
+    }
+
+    /// Links the playing notes of each key, for the block that is resolved.
+    fn link_notes(&mut self) {
+        self.blocks += 1;
+        self.ids.clear();
+        for at in 0..self.notes.len() {
+            if self.notes[at].playing() {
+                let key = self.link(at);
+                self.ids.push((self.notes[at].id.get(), index(key)));
+            }
+        }
+        self.ids.sort_unstable();
+    }
+
+    /// Where `keys` has the key, which a port or a channel the table was not made for has not.
+    fn key_at(&self, port: u16, channel: u16, key: NoteNumber) -> usize {
+        let channel = usize::from(channel).min(CHANNELS - 1);
+        let at = (usize::from(port) * CHANNELS + channel) * KEYS + usize::from(key.get());
+        at.min(self.keys.len() - 1)
+    }
+
+    /// Puts the note at `at` last among those of its key.
+    fn link(&mut self, at: usize) -> usize {
+        let note = self.notes[at];
+        let key_at = self.key_at(note.port, note.channel, note.key);
+        let blocks = self.blocks;
+        let key = &mut self.keys[key_at];
+        if key.block != blocks {
+            (key.block, key.first, key.last) = (blocks, NONE, NONE);
+        }
+        self.notes[at].next = NONE;
+        match self.notes.get_mut(key.last as usize) {
+            Some(last) => last.next = index(at),
+            None => key.first = index(at),
+        }
+        key.last = index(at);
+        key_at
+    }
+
+    /// The state of a key for the offset that is resolved.
+    fn at_offset(&mut self, key: usize) -> &mut KeyState {
+        let offsets = self.offsets;
+        let key = &mut self.keys[key];
+        if key.offset != offsets {
+            key.offset = offsets;
+            key.first_on = NONE;
+            key.has_later_on = false;
+            (key.waiting, key.waiting_last) = (NONE, NONE);
+        }
+        key
+    }
+
+    /// Makes the list of the events of one offset.
+    fn resolve_offset(&mut self, events: &[Timed<BlockEvent>]) {
+        self.offsets += 1;
+        self.scratch.list.clear();
+        self.scratch.named.clear();
+        self.scratch.is_waiting.clear();
+        self.scratch.is_waiting.resize(events.len(), false);
+        self.scratch.next.clear();
+        self.scratch.next.resize(events.len(), NONE);
+        // From the back: which expressions and key pressures have a note-on of their key to come.
+        for (at, timed) in events.iter().enumerate().rev() {
+            if let BlockEvent::Note(on) = timed.value
+                && on.on
+            {
+                let key = self.key_at(on.port, on.channel, on.key);
+                self.at_offset(key).has_later_on = true;
+            } else if let Some(target) = timed.value.target() {
+                let key = self.key_at(target.port, target.channel, target.key);
+                self.scratch.is_waiting[at] = self.at_offset(key).has_later_on;
+            }
+        }
+        // The first of the note-ons and what follows them that end the list, which a channel
+        // message goes ahead of.
+        let mut run = NONE;
+        for (at, &timed) in events.iter().enumerate() {
+            let offset = timed.offset;
+            match timed.value {
+                BlockEvent::Note(on) if on.on => {
+                    let key = self.key_at(on.port, on.channel, on.key);
+                    let on = self.start(on);
+                    let link = self
+                        .scratch
+                        .list
+                        .push(Timed::new(offset, BlockEvent::Note(on)));
+                    run = run.min(link);
+                    let state = self.at_offset(key);
+                    state.first_on = state.first_on.min(link);
+                    self.give_waiting(key, &on, events);
                 }
+                BlockEvent::Note(off) => {
+                    let (off, ahead_of) = self.release(off);
+                    let off = Timed::new(offset, BlockEvent::Note(off));
+                    self.scratch.list.insert(off, ahead_of);
+                    // Links of note-ons are in the order of their places, so the later of two is
+                    // the greater. A note-off put among the run ends it there.
+                    run = match ahead_of {
+                        NONE => NONE,
+                        on if run != NONE => run.max(on),
+                        _ => NONE,
+                    };
+                }
+                BlockEvent::Choke {
+                    port,
+                    channel,
+                    key,
+                    id,
+                } => {
+                    self.choke(port, channel, key, id);
+                    self.scratch.list.push(timed);
+                    run = NONE;
+                }
+                event => match event.target() {
+                    Some(target) => {
+                        let key = self.key_at(target.port, target.channel, target.key);
+                        if self.scratch.is_waiting[at] && self.oldest(key, target.id).is_none() {
+                            self.wait(key, target.id, at);
+                        } else {
+                            self.scratch.is_waiting[at] = false;
+                            let event = Timed::new(offset, self.resolve_note(event));
+                            let link = self.scratch.list.push(event);
+                            run = run.min(link);
+                        }
+                    }
+                    None => {
+                        self.scratch.list.insert(timed, run);
+                    }
+                },
             }
-            // Those whose note-on never came to them.
-            for &timed in &self.waiting {
-                out.push(Timed::new(timed.offset, self.resolve_note(timed.value)));
+        }
+        // Those whose note-on never came to them.
+        for (at, &timed) in events.iter().enumerate() {
+            if self.scratch.is_waiting[at] {
+                let event = Timed::new(timed.offset, self.resolve_note(timed.value));
+                self.scratch.list.push(event);
             }
-            self.waiting.clear();
         }
     }
 
-    /// Puts a note-off into `out`, whose events of this offset begin at `from`.
-    fn release(
-        &mut self,
-        offset: Samples,
-        off: Note,
-        from: usize,
-        out: &mut Vec<Timed<BlockEvent>>,
-    ) {
-        let started = |id| {
-            out[from..]
-                .iter()
-                .any(|t| matches!(t.value, BlockEvent::Note(on) if on.on && on.id == Some(id)))
-        };
-        let was_sounding = self
-            .oldest(off.port, off.channel, off.key, off.id)
-            .is_some_and(|at| !started(self.notes[at].id));
-        let id = self.stop(&off).or(off.id);
-        let of_key = |t: &Timed<BlockEvent>| {
-            matches!(t.value, BlockEvent::Note(on)
-                if on.on && (on.port, on.channel, on.key) == (off.port, off.channel, off.key))
-        };
-        let at = out[from..]
-            .iter()
-            .position(of_key)
-            .filter(|_| was_sounding)
-            .map_or(out.len(), |at| from + at);
-        let off = BlockEvent::Note(Note { id, ..off });
-        out.insert(at, Timed::new(offset, off));
-    }
-
-    /// Whether what is for `target` is to wait for a note-on in `later`: no note of its key plays.
-    fn comes_later(&self, target: &Target, later: &[Timed<BlockEvent>]) -> bool {
-        self.oldest(target.port, target.channel, target.key, target.id)
-            .is_none()
-            && later
-                .iter()
-                .any(|t| matches!(t.value, BlockEvent::Note(on) if on.on && target.is_for(&on)))
-    }
-
-    /// Puts after the note-on `on` what was waiting for it.
-    fn give_waiting(&mut self, on: &Note, out: &mut Vec<Timed<BlockEvent>>) {
-        let mut at = 0;
-        while let Some(&timed) = self.waiting.get(at) {
-            if timed.value.target().is_some_and(|target| target.is_for(on)) {
-                self.waiting.remove(at);
-                out.push(Timed::new(timed.offset, self.resolve_note(timed.value)));
-            } else {
-                at += 1;
+    /// Stops what a note-off names, and returns it with the link it goes ahead of: that of the
+    /// first note-on of its key when the note was sounding before this offset, and else [`NONE`].
+    fn release(&mut self, off: Note) -> (Note, u32) {
+        let key = self.key_at(off.port, off.channel, off.key);
+        let found = self.oldest(key, off.id);
+        let mut ahead_of = NONE;
+        let mut id = off.id;
+        if let Some(at) = found {
+            if self.notes[at].since != self.offsets {
+                ahead_of = self.at_offset(key).first_on;
             }
+            id = Some(self.notes[at].id);
+            self.stop_at(at);
         }
+        (Note { id, ..off }, ahead_of)
+    }
+
+    /// Keeps the event at `at` of the offset's until a note-on it is for.
+    fn wait(&mut self, key: usize, id: Option<NoteId>, at: usize) {
+        let at = index(at);
+        if let Some(id) = id {
+            let named = Named {
+                key: index(key),
+                id,
+                at,
+            };
+            let place = self
+                .scratch
+                .named
+                .partition_point(|n| (n.key, n.id.get(), n.at) < (named.key, id.get(), at));
+            self.scratch.named.insert(place, named);
+            return;
+        }
+        let last = std::mem::replace(&mut self.at_offset(key).waiting_last, at);
+        match self.scratch.next.get_mut(last as usize) {
+            Some(next) => *next = at,
+            None => self.at_offset(key).waiting = at,
+        }
+    }
+
+    /// Puts after the note-on `on`, of the key at `key`, what was waiting for it: in the order
+    /// pushed, those that name no id and then those that name its id.
+    fn give_waiting(&mut self, key: usize, on: &Note, events: &[Timed<BlockEvent>]) {
+        let state = self.at_offset(key);
+        let mut at = std::mem::replace(&mut state.waiting, NONE);
+        state.waiting_last = NONE;
+        while (at as usize) < events.len() {
+            self.give(events, at as usize);
+            at = self.scratch.next[at as usize];
+        }
+        let Some(id) = on.id else {
+            return;
+        };
+        let wanted = (index(key), id.get());
+        let mut place = self
+            .scratch
+            .named
+            .partition_point(|n| (n.key, n.id.get()) < wanted);
+        while let Some(&named) = self.scratch.named.get(place)
+            && (named.key, named.id.get()) == wanted
+            // Those of one id are all given at once.
+            && self.scratch.is_waiting[named.at as usize]
+        {
+            self.give(events, named.at as usize);
+            place += 1;
+        }
+    }
+
+    fn give(&mut self, events: &[Timed<BlockEvent>], at: usize) {
+        self.scratch.is_waiting[at] = false;
+        let event = Timed::new(events[at].offset, self.resolve_note(events[at].value));
+        self.scratch.list.push(event);
     }
 
     /// An expression with no id takes that of the oldest playing note on its port, channel and key,
     /// when there is one.
-    fn resolve_note(&self, mut event: BlockEvent) -> BlockEvent {
+    fn resolve_note(&mut self, mut event: BlockEvent) -> BlockEvent {
         if let BlockEvent::Expression {
             port,
             channel,
@@ -305,85 +587,115 @@ impl NoteTable {
         } = &mut event
             && id.is_none()
         {
-            *id = self
-                .oldest(*port, *channel, *key, None)
-                .map(|at| self.notes[at].id);
+            let key = self.key_at(*port, *channel, *key);
+            *id = self.oldest(key, None).map(|at| self.notes[at].id);
         }
         event
     }
 
-    /// Where the oldest playing note on `port`, `channel` and `key` is, with `id` when one is
-    /// given.
-    fn oldest(
-        &self,
-        port: u16,
-        channel: u16,
-        key: NoteNumber,
-        id: Option<NoteId>,
-    ) -> Option<usize> {
-        self.notes.iter().position(|n| {
-            n.playing()
-                && (n.port, n.channel, n.key) == (port, channel, key)
-                && id.is_none_or(|id| id == n.id)
-        })
+    /// Where the oldest playing note of the key at `key` is, with `id` when one is given. Those
+    /// that play no more are dropped from the key's notes on the way.
+    fn oldest(&mut self, key: usize, id: Option<NoteId>) -> Option<usize> {
+        if self.keys[key].block != self.blocks
+            || id.is_some_and(|id| self.ids.binary_search(&(id.get(), index(key))).is_err())
+        {
+            return None;
+        }
+        let mut before = NONE;
+        let mut at = self.keys[key].first;
+        while let Some(&note) = self.notes.get(at as usize) {
+            if !note.playing() {
+                match self.notes.get_mut(before as usize) {
+                    Some(before) => before.next = note.next,
+                    None => self.keys[key].first = note.next,
+                }
+                if self.keys[key].last == at {
+                    self.keys[key].last = before;
+                }
+            } else if id.is_none_or(|id| id == note.id) {
+                return Some(at as usize);
+            } else {
+                before = at;
+            }
+            at = note.next;
+        }
+        None
     }
 
     /// Takes a note-on into the table, giving it an id when it has none. With the table full it
     /// goes as it is.
     fn start(&mut self, note: Note) -> Note {
-        if self.notes.iter().filter(|n| n.playing()).count() >= self.most {
+        if self.ids.len() >= self.most || self.notes.len() == self.notes.capacity() {
             self.untracked = self.untracked.saturating_add(1);
             return note;
         }
-        let id = note.id.unwrap_or_else(|| self.unused_id());
+        let id = match note.id {
+            Some(id) => {
+                self.highest_named = self.highest_named.max(id.get());
+                id
+            }
+            None => self.unused_id(),
+        };
         self.notes.push(ActiveNote {
             port: note.port,
             channel: note.channel,
             key: note.key,
             id,
             state: State::Starting,
+            since: self.offsets,
+            next: NONE,
         });
+        let key = index(self.link(self.notes.len() - 1));
+        let place = self.ids.partition_point(|&other| other < (id.get(), key));
+        self.ids.insert(place, (id.get(), key));
         Note {
             id: Some(id),
             ..note
         }
     }
 
-    /// The id of the oldest playing note `off` names, which the block now stops: the one with its
-    /// id on its port, channel and key, or the oldest there when it has no id.
-    fn stop(&mut self, off: &Note) -> Option<NoteId> {
-        let at = self.oldest(off.port, off.channel, off.key, off.id)?;
-        let id = self.notes[at].id;
-        self.stop_at(at);
-        Some(id)
-    }
-
-    /// The block now stops every playing note on `port`, `channel` and `key`, those with `id` when
-    /// one is given. Each turn takes one note out of the playing ones.
+    /// The block stops every playing note on `port`, `channel` and `key`, those with `id` when one
+    /// is given.
     fn choke(&mut self, port: u16, channel: u16, key: NoteNumber, id: Option<NoteId>) {
-        while let Some(at) = self.oldest(port, channel, key, id) {
+        let key = self.key_at(port, channel, key);
+        while let Some(at) = self.oldest(key, id) {
             self.stop_at(at);
         }
     }
 
     /// The block stops the playing note at `at`.
     fn stop_at(&mut self, at: usize) {
-        if self.notes[at].state == State::Starting {
-            self.notes.remove(at);
-        } else {
-            self.notes[at].state = State::Stopping;
+        let note = self.notes[at];
+        self.notes[at].state = match note.state {
+            State::Starting => State::Gone,
+            _ => State::Stopping,
+        };
+        let key = index(self.key_at(note.port, note.channel, note.key));
+        if let Ok(place) = self.ids.binary_search(&(note.id.get(), key)) {
+            self.ids.remove(place);
         }
     }
 
-    /// An id no note of the table has. It takes at most one try more than the table has notes.
+    /// An id no playing note has. Ids given here count down, so one above every id a note came
+    /// with is free without a look.
     fn unused_id(&mut self) -> NoteId {
         loop {
             let id = NoteId::new(self.next_id).expect("the counter is never negative");
             self.next_id = match self.next_id {
-                0 => i32::MAX,
+                0 => {
+                    self.has_wrapped = true;
+                    i32::MAX
+                }
                 n => n - 1,
             };
-            if !self.notes.iter().any(|n| n.id == id) {
+            let is_above_all = !self.has_wrapped && id.get() > self.highest_named;
+            let from = self.ids.partition_point(|&(other, _)| other < id.get());
+            if is_above_all
+                || self
+                    .ids
+                    .get(from)
+                    .is_none_or(|&(other, _)| other != id.get())
+            {
                 return id;
             }
         }
@@ -392,7 +704,7 @@ impl NoteTable {
     /// The block ran: what it stopped is gone, and what it started sounds.
     pub(crate) fn commit(&mut self) {
         self.notes
-            .retain(|n| !matches!(n.state, State::Stopping | State::Reset));
+            .retain(|n| !matches!(n.state, State::Stopping | State::Reset | State::Gone));
         for note in &mut self.notes {
             note.state = State::Sounding;
         }
@@ -400,7 +712,8 @@ impl NoteTable {
 
     /// The block did not run: the table is as it was before it.
     pub(crate) fn roll_back(&mut self) {
-        self.notes.retain(|n| n.state != State::Starting);
+        self.notes
+            .retain(|n| !matches!(n.state, State::Starting | State::Gone));
         for note in &mut self.notes {
             if note.state == State::Stopping {
                 note.state = State::Sounding;
@@ -410,6 +723,7 @@ impl NoteTable {
 
     /// Every sounding note is owed a note-off.
     pub(crate) fn reset(&mut self) {
+        self.notes.retain(|n| n.state != State::Gone);
         for note in &mut self.notes {
             note.state = State::Reset;
         }
