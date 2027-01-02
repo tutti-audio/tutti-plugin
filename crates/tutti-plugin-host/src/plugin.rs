@@ -15,6 +15,7 @@ use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Losses;
 use tutti_units::Normalized;
 
+use crate::AudioUnitProcess;
 use crate::editor::ResizeAnswer;
 use crate::edits::Edits;
 use crate::format::{FormatPlugin, Loaded, each_format};
@@ -173,11 +174,42 @@ impl Plugin {
         host: &Host,
         main: MainThreadMarker,
     ) -> Reply<Plugin> {
+        Plugin::load_in(source, host, AudioUnitProcess::SystemDefault, main)
+    }
+
+    /// Loads a plugin as [`load`](Self::load) does, an Audio Unit in the process that `process`
+    /// asks for.
+    ///
+    /// [`load`](Self::load) asks for [`AudioUnitProcess::SystemDefault`]. The choice is not part
+    /// of the plugin's [`source`](Self::source): to load it again the same way, ask again.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`load`](Self::load), and
+    /// [`LoadedInProcess`](crate::ErrorKind::LoadedInProcess) when
+    /// [`AudioUnitProcess::Separate`] was asked and the system loaded the unit in your process.
+    ///
+    /// # Examples
+    ///
+    /// See [`AudioUnitProcess`].
+    pub fn load_in(
+        source: impl Into<PluginSource>,
+        host: &Host,
+        process: AudioUnitProcess,
+        main: MainThreadMarker,
+    ) -> Reply<Plugin> {
         let resize: ResizeAnswer = Rc::new(RefCell::new(crate::editor::no_resize_answer()));
         let menus = Menus::default();
         let source = source.into();
         let notify = host.notify();
-        let loaded = Loaded::load(&source, host, Rc::clone(&resize), menus.clone(), main);
+        let loaded = Loaded::load(
+            &source,
+            host,
+            process,
+            Rc::clone(&resize),
+            menus.clone(),
+            main,
+        );
         crate::reply::then_on_this_thread(loaded, |loaded| {
             // Every failure of a load passes here, so here the plugin is named.
             let (loaded, id) = loaded.map_err(|error| error.with_plugin(&source))?;
@@ -200,18 +232,19 @@ impl Plugin {
     /// Runs `load`, which replaces the plugin's values: those set or edited before it are
     /// dropped, unless it fails, and their notices are kept for the next take. What the plugin
     /// edits or reports during the load is taken in as part of it, before this returns, so that
-    /// what is set after this is newer.
+    /// what is set after this is newer. Returns how many edit notices there were before the load.
     pub(crate) fn replace_values(
         &mut self,
         load: impl FnOnce(&mut Loaded) -> Result<(), Error>,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
         self.take_in(false);
+        let told = self.edits.notices.len();
         load(&mut self.loaded)?;
         self.carried.pending.clear();
         self.edits.values.clear();
         self.edits.taken.clear();
         self.take_in(false);
-        Ok(())
+        Ok(told)
     }
 
     /// Takes in what the plugin has reported since the last time: its user's edits, and the
