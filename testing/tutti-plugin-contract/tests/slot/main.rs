@@ -1046,6 +1046,51 @@ fn main() {
     over_hostings!(a_new_processor_goes_on_without_a_fade);
     over_hostings!(end_notes_releases_without_a_cut);
     over_hostings!(a_full_block_has_room_for_a_note_off);
+    over_hostings!(a_block_says_what_drives_it_has_to_know);
+    for format in [Format::Clap, Format::Vst3] {
+        trial(
+            &format!("{format}::the_status_of_a_block_follows_the_tail"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let slot = PluginSlot::in_process(setup.clone(), &notifiers(), test_host()).0;
+                let load = || in_process(&files, format, &test_host());
+                turns::the_status_of_a_block_follows_the_tail(slot, load, &setup, format);
+            }),
+        );
+        trial(
+            &format!("{format}::server::the_status_of_a_block_follows_the_tail"),
+            Box::new(move || {
+                let files = PluginFiles::new();
+                let setup = setup(&files, format);
+                let server = server();
+                let slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+                let load = || in_server(&server, &files, format);
+                turns::the_status_of_a_block_follows_the_tail(slot, load, &setup, format);
+            }),
+        );
+    }
+    trial(
+        "clap::what_a_plugin_asks_for_is_work",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let slot = PluginSlot::in_process(setup.clone(), &notifiers(), test_host()).0;
+            let load = || in_process(&files, Format::Clap, &test_host());
+            turns::what_a_plugin_asks_for_is_work(slot, load, &setup);
+        }),
+    );
+    trial(
+        "clap::server::what_a_plugin_asks_for_is_work",
+        Box::new(|| {
+            let files = PluginFiles::new();
+            let setup = setup(&files, Format::Clap);
+            let server = server();
+            let slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+            let load = || in_server(&server, &files, Format::Clap);
+            turns::what_a_plugin_asks_for_is_work(slot, load, &setup);
+        }),
+    );
     over_hostings!(a_block_does_not_stop_the_control_side);
     over_hostings!(the_old_plugin_plays_until_the_new_one_is_ready);
     trial(

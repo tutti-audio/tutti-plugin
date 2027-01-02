@@ -27,6 +27,7 @@ tutti-buffers.workspace = true
 tutti-events.workspace = true
 tutti-midi1.workspace = true
 tutti-music.workspace = true
+tutti-param.workspace = true
 tutti-plugin-db = { version = "0.1.0", path = "../../crates/tutti-plugin-db" }
 tutti-plugin-host = { version = "0.1.0", path = "../../crates/tutti-plugin-host", features = [
     "clap",

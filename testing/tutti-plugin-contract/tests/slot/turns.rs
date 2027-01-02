@@ -8,8 +8,9 @@ use std::sync::mpsc;
 
 use tutti_events::Timed;
 use tutti_midi1::channel_voice::NoteNumber;
+use tutti_param::Controls;
 use tutti_plugin_slot::SlotBlock;
-use tutti_plugin_types::{ErrorKind, Event};
+use tutti_plugin_types::{ErrorKind, Event, Notice, ProcessStatus};
 use tutti_units::{Samples, Tail, Velocity};
 
 use super::*;
@@ -974,6 +975,138 @@ pub(crate) fn a_full_block_has_room_for_a_note_off<P: Instance>(
         }
     });
     assert_eq!(plays_at(&mut processor, layout), 0.0);
+}
+
+/// One block, and its status.
+fn status<P: Instance>(processor: &mut SlotProcessor<P, f32>, layout: &Layout) -> ProcessStatus {
+    std::thread::scope(|scope| {
+        let audio = scope.spawn(|| {
+            let playing = processor.try_begin().expect("a plugin");
+            let mut status = None;
+            output(layout, |block, out| {
+                let played = playing.process_deadline(block, Instant::now() + LIMIT, out);
+                status = Some(played.expect("a block"));
+            });
+            status.expect("a block ran")
+        });
+        audio.join().expect("a block")
+    })
+}
+
+/// What a block says of its processor's limits, and what the slot says of the plugin it has.
+pub(crate) fn a_block_says_what_drives_it_has_to_know<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    assert!(slot.accepts().is_none(), "nothing loaded yet");
+    install(&mut slot, load());
+    let accepts = slot.accepts().expect("a plugin");
+    assert!(accepts.check_change(id(spec::id::GAIN)).is_ok());
+    let knobs: Vec<_> = slot.params().params();
+    let names: Vec<_> = knobs.iter().map(|knob| knob.name().to_owned()).collect();
+    assert!(names.len() > 1, "{names:?}");
+    for name in &names {
+        let named = ParamId::new(name.parse().expect("an id"));
+        assert!(slot.params().param(named).is_some(), "{name}");
+        assert!(
+            accepts.params.iter().any(|param| param.id == named),
+            "{name}"
+        );
+    }
+
+    let mut processor = slot.processor();
+    block_with(&mut processor, layout, |block| {
+        assert_eq!(block.max_block(), setup.max_block);
+    });
+    let mut larger = setup.clone();
+    larger.max_block = MaxBlock::new(Samples::new(2 * FRAMES)).expect("a block");
+    let call = slot.configure(larger.clone()).expect("asked");
+    slot.wait(call).expect("configured");
+    assert_eq!(slot.setup().max_block, larger.max_block);
+    block_with(&mut processor, layout, |block| {
+        assert_eq!(block.max_block(), larger.max_block);
+    });
+    let call = slot.remove().expect("asked");
+    slot.wait(call).expect("removed");
+    assert!(slot.accepts().is_some(), "kept, as the activation is");
+}
+
+/// A block's status and `tail()` follow the tail the plugin reports: CLAP says its own status,
+/// and for VST 3 the hosting says what is true by the tail.
+pub(crate) fn the_status_of_a_block_follows_the_tail<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+    format: Format,
+) {
+    let layout = &setup.layout;
+    install(&mut slot, load());
+    let mut processor = slot.processor();
+    let ending = match format {
+        Format::Clap => ProcessStatus::Continue,
+        _ => ProcessStatus::Tail,
+    };
+    assert_eq!(status(&mut processor, layout), ending);
+    let finite = Tail::Finite(Samples::new(spec::DEFAULT_TAIL as usize));
+    block_with(&mut processor, layout, |block| {
+        assert_eq!(block.tail(), finite);
+    });
+    let endless = State::new(transcript::encode(&Saved {
+        word: spec::script::INFINITE_TAIL,
+        values: [0.5, 0.0, 0.0, 0.0, 0.0, 0.5],
+        ..Saved::default()
+    }));
+    let call = slot
+        .restore(&SavedSlot {
+            state: Some(endless),
+            ..SavedSlot::default()
+        })
+        .expect("asked");
+    slot.wait(call).expect("restored");
+    go_on(&mut slot);
+    let call = slot.configure(setup.clone()).expect("asked");
+    slot.wait(call).expect("configured");
+    go_on(&mut slot);
+    assert_eq!(status(&mut processor, layout), ProcessStatus::Continue);
+    block_with(&mut processor, layout, |block| {
+        assert_eq!(block.tail(), Tail::Unbounded);
+    });
+}
+
+/// A plugin that asks for a block, or says its tail changed, gives a resting slot work.
+pub(crate) fn what_a_plugin_asks_for_is_work<P: Instance>(
+    mut slot: PluginSlot<P>,
+    mut load: impl FnMut() -> P,
+    setup: &Setup,
+) {
+    let layout = &setup.layout;
+    install(&mut slot, load());
+    let mut processor = slot.processor();
+    for (trigger, what) in [
+        (spec::trigger::PROCESS, Notice::ProcessRequested),
+        (
+            spec::trigger::TAIL,
+            Notice::TailChanged(Tail::Finite(Samples::new(spec::DEFAULT_TAIL as usize))),
+        ),
+    ] {
+        for _ in 0..4 {
+            sound(&mut processor, layout);
+            go_on(&mut slot);
+        }
+        assert!(!processor.has_work(), "at rest before {what:?}");
+        knob(&slot, SCRIPT, f64::from(trigger) / 255.0);
+        sound(&mut processor, layout);
+        assert!(!processor.has_work(), "not yet heard: {what:?}");
+        let said = go_on(&mut slot);
+        assert!(
+            said.iter()
+                .any(|event| matches!(event, SlotEvent::Notice(notice) if *notice == what)),
+            "{what:?}: {said:?}"
+        );
+        assert!(processor.has_work(), "{what:?}");
+    }
 }
 
 /// A block the plugin cannot play costs that block alone, and the knob it took goes with the next.

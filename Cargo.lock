@@ -1634,6 +1634,7 @@ dependencies = [
  "tutti-ipc-exchange",
  "tutti-midi1",
  "tutti-music",
+ "tutti-param",
  "tutti-plugin-client",
  "tutti-plugin-db",
  "tutti-plugin-host",

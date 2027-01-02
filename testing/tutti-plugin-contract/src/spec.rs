@@ -362,7 +362,7 @@ fn normalized(value: f64) -> Normalized {
 }
 
 /// What a block answers after each value of the `Script` parameter, 0 for none: CLAP's four answers
-/// (`process.h`); VST 3 has none, and its answer is always `Continue`.
+/// (`process.h`); VST 3 and Audio Units have none, and their answer follows the tail, which here ends.
 pub fn statuses(format: Format) -> [(u8, ProcessStatus); 4] {
     let clap = [
         (0, ProcessStatus::Continue),
@@ -375,8 +375,8 @@ pub fn statuses(format: Format) -> [(u8, ProcessStatus); 4] {
     ];
     match format {
         Format::Clap => clap,
-        Format::Vst3 => clap.map(|(told, _)| (told, ProcessStatus::Continue)),
-        Format::Au => clap.map(|(told, _)| (told, ProcessStatus::Continue)),
+        Format::Vst3 => clap.map(|(told, _)| (told, ProcessStatus::Tail)),
+        Format::Au => clap.map(|(told, _)| (told, ProcessStatus::Tail)),
     }
 }
 
