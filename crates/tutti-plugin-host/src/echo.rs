@@ -119,6 +119,10 @@ impl GivenValue {
     /// It repeats the host if it is the last value given, or an earlier one that no longer
     /// stands. An earlier one that the parameter does read now is a change back to it, which is
     /// news. `normalize` gives a pushed value as an edit would have it.
+    ///
+    /// A unit in another process can read the value from before for a moment after a block. That
+    /// can take a late repeat of that value for news, as if there were no filter. It drops no
+    /// change of the unit's: by the time one is told, the reading has it.
     pub(crate) fn is_repeated_by(
         &mut self,
         value: Normalized,

@@ -46,6 +46,7 @@ trials!(
     a_state_of_another_unit_is_refused,
     a_restore_while_active_tells_of_the_new_values,
     a_preset_while_active_tells_of_its_values,
+    a_value_set_after_a_preset_outlasts_the_units_edits_of_it,
     a_pushed_value_is_no_gesture,
     a_unit_that_moves_itself_back_to_a_pushed_value_says_so,
 );
@@ -311,12 +312,28 @@ fn a_value_set_on_the_processor_goes_with_the_next_block() {
 
     block(&mut processor, Some(0.0));
     assert!(!processor.has_pending_values());
-    near(controller.value(mix).expect("a value"), 0.75);
+    // The state is made where the unit is, and has what the block just gave.
+    let state = controller.save(StatePurpose::Project).expect("a state");
+    turn_until_reads(&mut controller, mix, 0.75);
 
     let at = Timed::new(Samples::new(100), change(mix, 0.1));
     processor.push_param(at).expect("room");
     block(&mut processor, Some(0.0));
-    near(controller.value(mix).expect("a value"), 0.1);
+    turn_until_reads(&mut controller, mix, 0.1);
+
+    controller
+        .restore(&state, StatePurpose::Project)
+        .expect("the unit's own state");
+    near(controller.value(mix).expect("a value"), 0.75);
+}
+
+/// Turns the main thread's run loop until the parameter reads `value`. A unit in another process is read through an
+/// object of the system's, which is told of what a block gave the unit a moment after the block: a reading made at
+/// once can still be the value from before.
+fn turn_until_reads(controller: &mut Controller, id: ParamId, value: f64) {
+    turn_until("the value of the block is read", || {
+        (controller.value(id).expect("a value").get() - value).abs() < 1e-4
+    });
 }
 
 fn a_note_sounds_until_its_release() {
@@ -560,6 +577,9 @@ fn a_restore_while_active_tells_of_the_new_values() {
     let mut plugin = load(DELAY);
     let mix = param(&mut plugin, MIX).id();
     let (mut controller, processor) = activate(plugin);
+    // A range can move with the activation, as a filter's highest cutoff does with the sample rate, and the host
+    // follows it at a take. Values read before and after one are not on the same scale.
+    told(&mut controller);
     controller
         .set(mix, Normalized::new(0.25).unwrap())
         .expect("a set");
@@ -577,7 +597,10 @@ fn a_restore_while_active_tells_of_the_new_values() {
     assert!(has_new_values(&notices), "{notices:?}");
     assert_edits_are_the_values(&mut controller, &notices);
     for ((id, now), (_, then)) in values(&mut controller).into_iter().zip(saved) {
-        assert!((now.get() - then.get()).abs() < 1e-3, "{id:?}: {now:?}");
+        assert!(
+            (now.get() - then.get()).abs() < 1e-3,
+            "{id:?}: {now:?}, saved {then:?}"
+        );
     }
 
     // A set right after a restore stands over what the unit says of the restore later.
@@ -614,6 +637,33 @@ fn a_preset_while_active_tells_of_its_values() {
         _ => false,
     });
     assert!(!is_in_gesture, "{notices:?}");
+    controller.close(processor).expect("closed");
+}
+
+/// A unit tells of a preset's values again later, as edits. A value given to the processor since is the newer, and
+/// still waits for its block when they come.
+fn a_value_set_after_a_preset_outlasts_the_units_edits_of_it() {
+    let (mut controller, mut processor) = activate(load(REVERB));
+    block(&mut processor, Some(0.0));
+    told(&mut controller);
+    let before = values(&mut controller);
+    controller
+        .load_preset(PresetLocation::Plugin, Some("1"))
+        .expect("a factory preset");
+    let (id, own) = before
+        .into_iter()
+        .zip(values(&mut controller))
+        .find_map(|((id, then), (_, now))| {
+            ((then.get() - now.get()).abs() > 0.05).then_some((id, then))
+        })
+        .expect("the preset changes a value");
+    processor
+        .set_value(ParamChange { id, value: own })
+        .expect("room");
+    let notices = told(&mut controller);
+    assert!(processor.has_pending_values(), "{notices:?}");
+    block(&mut processor, Some(0.0));
+    turn_until_reads(&mut controller, id, own.get());
     controller.close(processor).expect("closed");
 }
 

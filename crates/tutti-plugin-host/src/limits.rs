@@ -122,8 +122,9 @@
 //! - The system may refuse to activate it with a short largest block, so it is activated with one
 //!   of 512 frames at least. Your blocks are still checked against your
 //!   [`Setup::max_block`](crate::Setup::max_block).
-//! - Your app must have its `NSApplication` before it opens the editor. Beyond that the editor,
-//!   and what a block does when its process hangs or ends, are not tested.
+//! - Your app must have its `NSApplication` before it opens the editor, or the open fails with
+//!   [`ErrorKind::Refused`](crate::ErrorKind::Refused). Beyond that the editor, and what a block
+//!   does when its process hangs or ends, are not tested.
 //!
 //! # What the plugin is not offered
 //!

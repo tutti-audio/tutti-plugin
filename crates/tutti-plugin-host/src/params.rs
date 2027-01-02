@@ -328,6 +328,8 @@ impl Controller {
     ///   [`take_notices`](Self::take_notices), so call that first to get the latest value.
     /// - A value outside the parameter's range is moved to the nearest end of it, and counted in
     ///   [`ControllerCounts::values_clamped`](crate::ControllerCounts::values_clamped).
+    /// - An Audio Unit in a process other than yours can read the value from before for a moment
+    ///   after a block that gave it another (measured with Apple's delay: under a millisecond).
     ///
     /// # Examples
     ///
