@@ -46,8 +46,6 @@ pub(crate) struct AudioSignals {
     main_waker: Waker,
     on_audio_panic: OnAudioPanic,
     is_raised: AtomicBool,
-    /// A request is being run.
-    is_in_block: AtomicBool,
     is_stopped: AtomicBool,
     /// The mark of the last values that have arrived in a request.
     received_mark: AtomicU64,
@@ -69,7 +67,6 @@ impl AudioSignals {
             main_waker,
             on_audio_panic,
             is_raised: AtomicBool::new(false),
-            is_in_block: AtomicBool::new(false),
             is_stopped: AtomicBool::new(false),
             received_mark: AtomicU64::new(0),
             reached_mark: AtomicU64::new(0),
@@ -92,10 +89,6 @@ impl AudioSignals {
 
     pub(crate) fn take_raised(&self) -> bool {
         self.is_raised.swap(false, Ordering::Acquire)
-    }
-
-    pub(crate) fn is_in_block(&self) -> bool {
-        self.is_in_block.load(Ordering::SeqCst)
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -329,7 +322,6 @@ fn run_audio_thread<F: SampleWidth>(
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        signal.is_in_block.store(true, Ordering::SeqCst);
         signal.start_block_time();
         if let Some(membership) = &mut membership {
             membership.update();
@@ -357,7 +349,6 @@ fn run_audio_thread<F: SampleWidth>(
             wake || has_arrived_further || has_reached_further
         });
         signal.stop_block_time();
-        signal.is_in_block.store(false, Ordering::SeqCst);
         // What a plugin raises itself runs its wake, in the block or later. A block with new values
         // wakes too, for their mark: an atomic alone while the main loop has a wake to take, else
         // one write that never blocks.

@@ -452,7 +452,8 @@ impl Plugins {
         active.join_if_stopped(signal);
         if active.is_abandoned {
             // The host's drop of a controller waits for a block in flight, which the main thread must not.
-            if !signal.is_in_block() {
+            // Not merely between blocks, as the thread may start one: its end wakes this thread.
+            if signal.is_stopped() {
                 drop(active.controller.take());
             }
             if active.controller.is_none() && active.processor.is_some() {
