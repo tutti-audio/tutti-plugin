@@ -113,7 +113,7 @@ thread_local! {
     static NEVER_BLOCKS: Cell<usize> = const { Cell::new(0) };
 }
 
-fn never_blocks() -> bool {
+pub(crate) fn never_blocks() -> bool {
     NEVER_BLOCKS
         .try_with(|count| count.get() > 0)
         .unwrap_or(false)

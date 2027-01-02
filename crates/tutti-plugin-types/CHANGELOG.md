@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `hosting::may_block` says whether the thread may block, or a plugin server in the app runs on it.
 - `Reply::blocking_error` returns the error a wait on this thread would fail with, for code that waits by its own
   means.
 - The module `gesture_ends`, hidden from the docs: how the plugin hosts end the gestures of a CLAP
