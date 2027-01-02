@@ -267,9 +267,11 @@ const RESTART_SPACING: Duration = Duration::from_secs(1);
 /// A knob you turn reaches the plugin with the next block, or, while none runs, through the slot's
 /// own calls. When you and the plugin, from its window for one, change a parameter at the same
 /// moment, the plugin decides which stands, and the knob then shows that one. A plugin can go on
-/// answering the value it had before a block for a moment after it, so that value is not taken
-/// from the next answer the slot asks for after the block: a plugin that chose exactly it, in the
-/// block that brought your turn or before that answer, leaves the knob at yours.
+/// answering the value it had before a block for a moment after it. Where the slot was already
+/// asking for values as your turn went to the plugin, it does not take that value from the answer
+/// it asks for after the block: a plugin that chose exactly it, in the block that brought your turn
+/// or before that answer, leaves the knob at yours. An answer to a reading first asked after the
+/// block is followed as it is.
 ///
 /// See the [crate's example](crate).
 pub struct PluginSlot<P: Instance, F: Float = f32> {
