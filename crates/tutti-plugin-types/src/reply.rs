@@ -342,6 +342,9 @@ impl<T, E> Reply<T, E> {
     /// `None` where it may block: see [Replies of one thread](Self#replies-of-one-thread) and
     /// [Threads that never block](Self#threads-that-never-block).
     ///
+    /// It does not look whether the answer is there: a reply that has one still returns the error
+    /// here, and [`wait`](Self::wait) returns the answer.
+    ///
     /// It is for code that waits for a reply by means of its own, and so has to refuse where
     /// [`wait`](Self::wait) would.
     ///
@@ -355,14 +358,18 @@ impl<T, E> Reply<T, E> {
     /// let _never = hosting::never_block();
     /// let error: tutti_plugin_types::Error = reply.blocking_error().expect("never blocks");
     /// assert_eq!(error.kind(), ErrorKind::WrongThread);
+    /// # drop(_never);
+    /// // A wait for a reply of one thread blocks on no thread.
+    /// let bound: Reply<u32> = hosting::on_this_thread(|_| std::task::Poll::Pending);
+    /// std::thread::spawn(move || assert!(bound.blocking_error().is_some()))
+    ///     .join()
+    ///     .expect("asked elsewhere");
     /// ```
     #[must_use]
     pub fn blocking_error(&self) -> Option<E> {
         match &self.thread_binding {
-            Some(binding) if binding.thread == thread::current().id() => {
-                Some((binding.would_block_error)())
-            }
-            Some(binding) => never_blocks().then(|| (binding.would_block_error)()),
+            // `wait` never blocks for one of these, on its thread or on another.
+            Some(binding) => Some((binding.would_block_error)()),
             None => never_blocks().then(|| (self.would_block_error)()),
         }
     }

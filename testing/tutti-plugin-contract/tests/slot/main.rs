@@ -1157,6 +1157,18 @@ fn main() {
     );
     for format in [Format::Clap, Format::Vst3] {
         trial(
+            &format!("{format}::a_load_follows_a_remove"),
+            Box::new(move || loading::a_load_follows_a_remove(format)),
+        );
+        trial(
+            &format!("{format}::status_wakes_for_what_it_finds"),
+            Box::new(move || loading::status_wakes_for_what_it_finds(format)),
+        );
+        trial(
+            &format!("{format}::server::a_load_follows_a_move_that_its_server_ends"),
+            Box::new(move || loading::a_load_follows_a_move_that_its_server_ends(format)),
+        );
+        trial(
             &format!("{format}::server::a_dropped_load_stops"),
             Box::new(move || loading::a_dropped_load_stops(format)),
         );

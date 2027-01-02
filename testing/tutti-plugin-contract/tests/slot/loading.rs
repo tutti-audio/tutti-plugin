@@ -10,7 +10,7 @@ use std::task::Wake;
 
 use tutti_plugin_client::Plugin;
 use tutti_plugin_contract::Screen;
-use tutti_plugin_slot::tutti_plugin_types::Reply;
+use tutti_plugin_slot::tutti_plugin_types::{Reply, TrackInfo};
 use tutti_plugin_slot::{Call, Status};
 
 use super::*;
@@ -573,4 +573,136 @@ pub(crate) fn a_load_follows_a_move(format: Format) {
         "{:?}",
         slot.status()
     );
+}
+
+/// Exits the process if it is not dropped in time: for a trial whose failure is a wait that never
+/// returns.
+struct Alarm {
+    _dropped: mpsc::Sender<()>,
+}
+
+impl Alarm {
+    fn new(what: &'static str) -> Alarm {
+        let (dropped, is_dropped) = mpsc::channel();
+        std::thread::spawn(move || {
+            if is_dropped.recv_timeout(LIMIT) == Err(mpsc::RecvTimeoutError::Timeout) {
+                eprintln!("{what}: the wait never returned");
+                std::process::exit(1);
+            }
+        });
+        Alarm { _dropped: dropped }
+    }
+}
+
+/// A load asked while a remove waits for the block in its way is waited for in this process,
+/// where its reply is the main thread's: by its call, and with
+/// [`wait_while_moving`](PluginSlot::wait_while_moving).
+pub(crate) fn a_load_follows_a_remove(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    for is_waiting_for_the_call in [true, false] {
+        let (mut slot, host) =
+            PluginSlot::<host::Plugin>::in_process(setup.clone(), notifiers(), test_host());
+        install(&mut slot, in_process(&files, format, &host));
+        let mut processor = slot.processor();
+        block(&mut processor, &setup.layout).expect("it plays");
+        let playing = processor.try_begin().expect("a plugin");
+        let mut removing = slot.remove().expect("asked");
+        let main = MainThreadMarker::new().expect("a trial runs on the main thread");
+        let mut loading = slot
+            .load(host::Plugin::load(source(&files, format), &host, main))
+            .expect("asked");
+        assert!(slot.is_moving(), "the remove waits for the block");
+        drop(playing);
+        if is_waiting_for_the_call {
+            slot.wait(loading).expect("loaded");
+        } else {
+            slot.wait_while_moving().expect("no refusal");
+            slot.try_wait(&mut loading).expect("loaded");
+        }
+        slot.try_wait(&mut removing).expect("removed");
+        assert!(
+            matches!(slot.status(), Status::Playing),
+            "{:?}",
+            slot.status()
+        );
+    }
+}
+
+/// A load that waits for a configure, which ends with its plugin as the server does, is still
+/// looked at.
+pub(crate) fn a_load_follows_a_move_that_its_server_ends(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let server = server();
+    let mut slot = PluginSlot::<Served>::new(setup.clone(), notifiers());
+    install(&mut slot, in_server(&server, &files, format));
+    let mut processor: SlotProcessor<Served, f32> = slot.processor();
+    block(&mut processor, &setup.layout).expect("it plays");
+    let playing = processor.try_begin().expect("a plugin");
+    let mut configuring = slot.configure(setup.clone()).expect("asked");
+    let mut loading = slot
+        .load(load_in_server(&server_path(), &files, format))
+        .expect("asked");
+    server.kill();
+    let start = Instant::now();
+    while slot
+        .instance_mut()
+        .is_some_and(|controller| controller.server_exit().is_none())
+    {
+        assert!(start.elapsed() < LIMIT, "the server never ended");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // For the report to be there, so that the move ends in the first look.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(playing);
+    // A wake that is left over from before would have the wait look twice.
+    std::thread::park_timeout(Duration::ZERO);
+    let alarm = Alarm::new("a_load_follows_a_move_that_its_server_ends");
+    slot.wait_while_moving().expect("no refusal");
+    drop(alarm);
+    assert!(
+        matches!(
+            slot.try_wait(&mut configuring),
+            Err(TryWaitError::Failed(_))
+        ),
+        "the configure"
+    );
+    slot.try_wait(&mut loading).expect("loaded");
+    assert!(
+        matches!(slot.status(), Status::Playing),
+        "{:?}",
+        slot.status()
+    );
+}
+
+/// What `status` finds in what a plugin in this process has said wakes whoever polls, where the
+/// plugin's `Host` wakes nobody.
+pub(crate) fn status_wakes_for_what_it_finds(format: Format) {
+    let files = PluginFiles::new();
+    let setup = setup(&files, format);
+    let (mut slot, _host) =
+        PluginSlot::<host::Plugin>::in_process(setup.clone(), notifiers(), test_host());
+    install(&mut slot, in_process(&files, format, &test_host()));
+    let mut processor = slot.processor();
+    block(&mut processor, &setup.layout).expect("it plays");
+    session::load_scripted(&mut slot, 0, spec::trigger::VALUES_AT_TRACK, 0.5);
+    let woken = Arc::new(Woken::default());
+    let waker = Waker::from(Arc::clone(&woken));
+    let mut context = Context::from_waker(&waker);
+    while slot.poll_next_event(&mut context).is_ready() {}
+    let track = TrackInfo {
+        name: Some("drums".to_owned()),
+        ..TrackInfo::default()
+    };
+    slot.instance_mut()
+        .expect("a plugin")
+        .set_track(&track)
+        .expect("told");
+    woken.0.store(false, Ordering::Release);
+    let _ = slot.status();
+    let is_woken = woken.0.load(Ordering::Acquire);
+    let said: Vec<_> = std::iter::from_fn(|| slot.try_next_event()).collect();
+    assert!(!said.is_empty(), "the plugin said nothing");
+    assert!(is_woken, "who polls is woken: {said:?}");
 }

@@ -1624,7 +1624,6 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     pub(crate) fn advance(&mut self, cx: &mut Context<'_>) {
         self.drop_dead_processor();
         loop {
-            let has_loaded = self.go_on_loading(cx);
             // Before a plugin that plays is looked at: it could ask for a restart again.
             if !self.is_changing() {
                 self.ask_saves();
@@ -1635,6 +1634,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 Life::Moving { old, step, call } => self.step(old, step, call, cx),
             };
             self.life = life;
+            // After the move: a load waits while one runs, and is looked at in the pass that
+            // ends it, however it ends. So no pass returns with no move running and the load's
+            // reply not polled, which is what `blocked_load` goes by.
+            let has_loaded = self.go_on_loading(cx);
             if !has_moved && !has_loaded && (self.saves.is_empty() || self.is_changing()) {
                 return;
             }
