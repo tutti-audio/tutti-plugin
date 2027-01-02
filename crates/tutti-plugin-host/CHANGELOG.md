@@ -4,8 +4,8 @@
 
 - An Audio Unit no longer gives a `Notice::Edit` that only repeats what you gave it: the echo of a
   value pushed to a block, which could undo a value set after it, and the values a state or a
-  preset loaded, also one the unit took by itself. After those, `Notice::ParamsChanged` says to
-  read the values again, also where the unit says nothing of a load of yours.
+  preset of yours loaded. After those, `Notice::ParamsChanged` says to read the values again,
+  also where the unit says nothing of the load.
 - `Plugin::load_in` with `AudioUnitProcess::Separate` loads an Audio Unit in a process other than
   yours, or fails with `ErrorKind::LoadedInProcess`. `Plugin::load` asks for the same process as
   before.

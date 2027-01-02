@@ -18,8 +18,8 @@ use tutti_plugin_host::{
     TryWaitError,
 };
 use tutti_plugin_types::{
-    Capacity, EditKind, Error, Event, Host, Layout, Notice, ParamChange, ParamId, ParamInfo,
-    PresetLocation, Setup, State, StatePurpose,
+    Capacity, EditKind, Error, Event, Host, Layout, Notice, ParamChange, ParamFlags, ParamId,
+    ParamInfo, PresetLocation, Setup, State, StatePurpose,
 };
 
 trials!(
@@ -48,7 +48,7 @@ trials!(
     a_preset_while_active_tells_of_its_values,
     a_value_set_after_a_preset_outlasts_the_units_edits_of_it,
     a_pushed_value_is_no_gesture,
-    a_preset_of_the_units_own_is_told_as_new_values,
+    a_unit_that_moves_itself_back_to_a_pushed_value_says_so,
 );
 
 thread_local! {
@@ -664,6 +664,11 @@ fn a_restore_while_active_tells_of_the_new_values() {
 /// seen to report it.
 fn a_value_the_preset_changes() -> (ParamId, Normalized) {
     let (mut controller, processor) = activate(load(REVERB));
+    let automatable: Vec<ParamId> = params(controller.params())
+        .iter()
+        .filter(|info| info.flags().contains(ParamFlags::AUTOMATABLE))
+        .map(ParamInfo::id)
+        .collect();
     let before = values(&mut controller);
     controller
         .load_preset(PresetLocation::Plugin, Some("1"))
@@ -672,9 +677,10 @@ fn a_value_the_preset_changes() -> (ParamId, Normalized) {
         .into_iter()
         .zip(values(&mut controller))
         .find_map(|((id, then), (_, now))| {
-            ((then.get() - now.get()).abs() > 0.05).then_some((id, then))
+            let is_changed = (then.get() - now.get()).abs() > 0.05;
+            (is_changed && automatable.contains(&id)).then_some((id, then))
         })
-        .expect("the preset changes a value");
+        .expect("the preset changes a value a block can bring");
     assert!(
         unit_edited(&mut controller, id),
         "no report of {id:?}, so a trial of it shows nothing"
@@ -768,9 +774,8 @@ fn move_itself(controller: &mut Controller, number: isize) {
     unit.set_current_preset(&preset).expect("it loads");
 }
 
-/// A preset the unit takes by itself is told as new values to read, and what it reports of them is no edit, also
-/// of a value the host pushed or set a while ago.
-fn a_preset_of_the_units_own_is_told_as_new_values() {
+/// A change of the unit's own to a value the host pushed a while ago is still its news.
+fn a_unit_that_moves_itself_back_to_a_pushed_value_says_so() {
     let (mut controller, mut processor) = activate(load(REVERB));
     let load = |controller: &mut Controller, key| {
         controller
@@ -796,8 +801,10 @@ fn a_preset_of_the_units_own_is_told_as_new_values() {
 
     move_itself(&mut controller, 1);
     let notices = told(&mut controller);
-    assert!(has_new_values(&notices), "{notices:?}");
-    assert!(!notices.iter().any(is_edit), "{notices:?}");
-    turn_until_reads(&mut controller, id, pushed.get());
+    let is_told = notices.iter().any(|notice| {
+        matches!(notice, Notice::Edit { id: edited, kind: EditKind::Value(value) }
+            if *edited == id && (value.get() - pushed.get()).abs() < 1e-3)
+    });
+    assert!(is_told, "{pushed:?} of {id:?}: {notices:?}");
     controller.close(processor).expect("closed");
 }

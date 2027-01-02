@@ -1,6 +1,7 @@
 //! A loaded Audio Unit, and what it does as an inactive plugin.
 
 use crate::au::control_pages;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Waker;
@@ -49,6 +50,8 @@ pub(crate) struct About {
     pub(crate) given: GivenValues,
     /// The host loaded a state or a preset that no take has told of.
     has_loaded: bool,
+    /// The edits the unit made during a load of the host's, for the next take.
+    load_edits: Vec<Notice>,
     /// Wakes the reply that waits for the unit.
     pub(crate) waker: CompletionWaker,
 }
@@ -113,6 +116,7 @@ impl AuPlugin {
                 is_state_checked: is_elsewhere || is_version_3,
                 given: GivenValues::default(),
                 has_loaded: false,
+                load_edits: Vec::new(),
                 waker,
             }),
             unit,
@@ -167,24 +171,58 @@ impl<S: Activity> AuPlugin<S> {
 
     /// A load of the host's went through: its values are recorded, and the next take tells of
     /// new values, which a unit need not do itself.
+    ///
+    /// The unit's reports that are here already were made before the load or during it, so they
+    /// are not held against what it loaded. Where the last of them for a parameter says what the
+    /// parameter reads now, they are the unit's own edits, and all are kept; where it does not, the
+    /// load has replaced them. A report that comes later and repeats the loaded value is no edit.
     fn note_load(&mut self) {
+        let table = self.table();
+        let reported = notices::edits(self.unit.take_edits(), &table);
         self.about.has_loaded = true;
-        self.record_loaded();
+        self.about.given.forget_all();
+        let readings: Vec<(ParamId, Option<Normalized>)> = table
+            .0
+            .iter()
+            .map(|p| (p.id, p.reading().ok().map(|reading| reading.value)))
+            .collect();
+        for &(id, value) in &readings {
+            self.about.given.load(id, value);
+        }
+        self.about.load_edits.extend(reported.notices);
+        let mut last = BTreeMap::new();
+        for notice in &self.about.load_edits {
+            if let Notice::Edit {
+                id,
+                kind: EditKind::Value(value),
+            } = notice
+            {
+                last.insert(*id, *value);
+            }
+        }
+        last.retain(|&id, &mut value| !readings.contains(&(id, Some(value))));
+        self.about.load_edits.retain(|notice| match notice {
+            Notice::Edit {
+                id,
+                kind: EditKind::Value(_),
+            } => !last.contains_key(id),
+            _ => true,
+        });
+    }
+
+    /// The unit says its values are new.
+    pub(crate) fn note_new_values(&mut self) {
+        let table = self.table();
+        for param in &table.0 {
+            let standing = param.reading().ok().map(|reading| reading.value);
+            let normalize = |plain| param.clamped(plain).map(|echo| echo.value);
+            self.about.given.note_change(param.id, standing, normalize);
+        }
     }
 
     /// Whether the host loaded something since the last call.
     pub(crate) fn take_load(&mut self) -> bool {
         std::mem::take(&mut self.about.has_loaded)
-    }
-
-    /// Records the values the unit has now as loaded, by the host or by the unit itself: a report
-    /// of them is no edit. A unit in another process may still be read with a value from before a
-    /// block that has just run: a turn back to just that value would then be taken for a report.
-    pub(crate) fn record_loaded(&mut self) {
-        for param in &self.table().0 {
-            let value = param.reading().ok().map(|reading| reading.value);
-            self.about.given.load(param.id, value);
-        }
     }
 
     /// The edits in `reported`, without those that only repeat what the host gave: no gesture is
@@ -199,8 +237,16 @@ impl<S: Activity> AuPlugin<S> {
         mut is_held: impl FnMut(usize, Option<bool>) -> bool,
     ) -> Edits {
         let mut edits = notices::edits(reported, table);
+        // Those of a load come first, and are none of them a repeat of what it loaded.
+        let mut load_edits = std::mem::take(&mut self.about.load_edits);
         let given = &mut self.about.given;
+        let from_load = load_edits.len();
+        load_edits.append(&mut edits.notices);
+        edits.notices = load_edits;
+        let mut at = 0;
         edits.notices.retain(|notice| {
+            let is_from_load = at < from_load;
+            at += 1;
             let Notice::Edit { id, kind } = notice else {
                 return true;
             };
@@ -219,7 +265,7 @@ impl<S: Activity> AuPlugin<S> {
                 EditKind::Value(value) => {
                     if is_held(slot, None) {
                         given.forget(*id);
-                    } else {
+                    } else if !is_from_load {
                         let standing = param.reading().ok().map(|reading| reading.value);
                         let normalize = |plain| param.clamped(plain).map(|echo| echo.value);
                         if given.is_repeated_by(*id, *value, standing, normalize) {
@@ -314,7 +360,7 @@ impl FormatPlugin for AuPlugin {
 
     fn finish_take(&mut self, _: &mut PendingNotices) -> Edits {
         let reported = self.unit.take_edits();
-        if reported.is_empty() {
+        if reported.is_empty() && self.about.load_edits.is_empty() {
             return Edits::default();
         }
         // No block runs, and no gesture is kept of an inactive unit.

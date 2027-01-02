@@ -79,6 +79,9 @@ pub(crate) struct GivenValue {
     set_at: u32,
     /// What the last state or preset loaded.
     loaded: Option<Normalized>,
+    /// The plugin has changed the parameter since `set` or `loaded`, neither of which is what it
+    /// was last given any more. Both are still what it was given.
+    is_changed: bool,
 }
 
 impl GivenValue {
@@ -86,6 +89,7 @@ impl GivenValue {
     pub(crate) fn set(&mut self, value: Option<Normalized>, pushed: Option<&PushedValues>) {
         self.set = value;
         self.set_at = count_of(pushed);
+        self.is_changed = false;
     }
 
     /// A state or preset loaded `value`, which replaces all that was given before.
@@ -106,7 +110,38 @@ impl GivenValue {
             set: None,
             set_at: count_of(pushed),
             loaded: None,
+            is_changed: false,
         };
+    }
+
+    /// The plugin says its values are new, as after a preset chosen in its window, and reads
+    /// `standing` now: what was last given is the last no longer, if the parameter reads another
+    /// value. In a process other than the host's it may still read the value from before a block
+    /// that has just run; a later turn back to just that value is then taken for a repeat.
+    pub(crate) fn note_change(
+        &mut self,
+        standing: Option<Normalized>,
+        pushed: Option<&PushedValues>,
+        normalize: impl Fn(f32) -> Option<Normalized>,
+    ) {
+        let last = self.last(pushed, normalize);
+        if last.is_some() && standing.is_some() && last != standing {
+            self.set_at = count_of(pushed);
+            self.is_changed = true;
+        }
+    }
+
+    /// The last value given, where the plugin has not changed the parameter since.
+    fn last(
+        &self,
+        pushed: Option<&PushedValues>,
+        normalize: impl Fn(f32) -> Option<Normalized>,
+    ) -> Option<Normalized> {
+        let called = self.set.or(self.loaded).filter(|_| !self.is_changed);
+        pushed
+            .and_then(|pushed| pushed.since(self.set_at).next())
+            .and_then(normalize)
+            .or(called)
     }
 
     /// The pushed values are gone with their activation, or a new one starts to count.
@@ -133,11 +168,7 @@ impl GivenValue {
         pushed: Option<&PushedValues>,
         normalize: impl Fn(f32) -> Option<Normalized>,
     ) -> bool {
-        let last = pushed
-            .and_then(|pushed| pushed.since(self.set_at).next())
-            .and_then(&normalize)
-            .or(self.set)
-            .or(self.loaded);
+        let last = self.last(pushed, &normalize);
         let was_given = self.set == Some(value)
             || self.loaded == Some(value)
             || pushed
@@ -212,6 +243,18 @@ impl GivenValues {
         for (id, pushed) in self.pushed.iter().flat_map(|pushed| pushed.iter()) {
             self.values.entry(*id).or_default().forget(Some(pushed));
         }
+    }
+
+    /// [`GivenValue::note_change`].
+    pub(crate) fn note_change(
+        &mut self,
+        id: ParamId,
+        standing: Option<Normalized>,
+        normalize: impl Fn(f32) -> Option<Normalized>,
+    ) {
+        let pushed = pushed_of(self.pushed.as_deref(), id);
+        let given = self.values.entry(id).or_default();
+        given.note_change(standing, pushed, normalize);
     }
 
     /// [`GivenValue::is_repeated_by`].
@@ -322,10 +365,36 @@ mod tests {
         let pushed = PushedValues::default();
         let mut given = GivenValue::default();
         given.set(Some(at(0.75)), Some(&pushed));
-        // A preset of the plugin's own, whose values are recorded as a load's.
-        given.load(Some(at(0.5)), Some(&pushed));
-        assert!(is_held_back(&mut given, &pushed, 0.5, 0.5));
+        // A preset of the plugin's own.
+        given.note_change(Some(at(0.5)), Some(&pushed), normalize);
         assert!(!is_held_back(&mut given, &pushed, 0.75, 0.75));
+    }
+
+    #[test]
+    fn a_late_report_of_a_value_set_before_new_values_does_not_pass() {
+        let pushed = PushedValues::default();
+        let mut given = GivenValue::default();
+        given.set(Some(at(0.75)), Some(&pushed));
+        given.note_change(Some(at(0.5)), Some(&pushed), normalize);
+        assert!(is_held_back(&mut given, &pushed, 0.75, 0.5));
+    }
+
+    #[test]
+    fn new_values_leave_the_last_of_a_parameter_that_reads_as_it() {
+        let pushed = PushedValues::default();
+        let mut given = GivenValue::default();
+        pushed.record(0.25);
+        given.note_change(Some(at(0.25)), Some(&pushed), normalize);
+        assert!(is_held_back(&mut given, &pushed, 0.25, 0.25));
+    }
+
+    #[test]
+    fn what_the_plugin_tells_of_its_new_values_is_an_edit() {
+        let pushed = PushedValues::default();
+        let mut given = GivenValue::default();
+        given.set(Some(at(0.875)), Some(&pushed));
+        given.note_change(Some(at(0.25)), Some(&pushed), normalize);
+        assert!(!is_held_back(&mut given, &pushed, 0.25, 0.25));
     }
 
     #[test]
