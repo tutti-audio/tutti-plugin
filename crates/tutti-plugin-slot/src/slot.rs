@@ -462,6 +462,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     /// cannot be activated twice, so the plugin is silent from when it is deactivated until it is
     /// active again.
     ///
+    /// A CLAP plugin may keep its voices over this, so the first audio block after it resets the
+    /// plugin and lifts the pedals, as one after a restart the plugin asked for does. An Audio
+    /// Unit that runs in a process of its own can take longer than a block to be reset.
+    ///
     /// # Errors
     ///
     /// [`Busy`](ErrorKind::Busy) while another move runs.
@@ -1864,6 +1868,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         } = arrival;
         let mut answer = Ok(Answer::Done);
         let mut carried = None;
+        let is_same = matches!(from, From::Same { .. });
+        if !is_same {
+            place.pedals.clear();
+        }
         match from {
             From::New { id, replacement } => {
                 self.plugin = Some(id);
@@ -1931,6 +1939,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 latency: activation.latency(),
                 max_block: self.setup.max_block,
                 steady_time: Frame::ZERO,
+                needs_rest: is_same,
             }),
         );
         self.has_dead_processor = false;
@@ -1983,11 +1992,10 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
     fn resume(
         &mut self,
         mut live: Live<P>,
-        mut processor: AnyProcessor<P, F>,
+        processor: AnyProcessor<P, F>,
         call: Option<CallId>,
         error: Error,
     ) -> Life<P, F> {
-        processor.reset();
         if self.tell(&mut live, &self.settings.clone()) {
             self.settings.bypass = None;
         }
@@ -2004,6 +2012,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
                 latency,
                 max_block,
                 steady_time: Frame::ZERO,
+                needs_rest: true,
             }),
         );
         drop(place);

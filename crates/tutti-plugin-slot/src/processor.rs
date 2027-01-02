@@ -207,7 +207,9 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         if !slot.unsent.take(number) {
             kept.clear();
         }
-        let Some(now) = place
+        let held = &mut *place;
+        let pedals = &mut held.pedals;
+        let Some(now) = held
             .playing
             .as_mut()
             .filter(|_| slot.is_there.load(Ordering::Relaxed))
@@ -241,6 +243,11 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         } else if has_changed {
             joint.change_instance();
         }
+        // A plugin that was activated again may have kept its voices and pedals, and the new
+        // activation knows of neither.
+        if now.needs_rest {
+            now.processor.reset();
+        }
         // What earlier blocks did not get to the plugin goes first, at this block's start, and
         // before the knobs are pushed, which clearing would undo. One the plugin does not take is
         // counted by its hosting.
@@ -249,7 +256,20 @@ impl<P: Instance, F: Float> SlotProcessor<P, F> {
         // The hosting may still have what a refused block left.
         if kept.len() > 0 {
             now.processor.clear_input();
-            kept.replay(|event| now.processor.push_event(event).is_ok());
+        }
+        // Before what is kept: a pedal put down since is to stay down. Again at each block until
+        // one has reached the plugin.
+        if now.needs_rest {
+            for event in pedals.lifts() {
+                // One that does not fit is counted by the hosting.
+                let _ = now.processor.push_event(event);
+            }
+        }
+        if kept.len() > 0 {
+            kept.replay(|event| {
+                pedals.push_down(&event.value);
+                now.processor.push_event(event).is_ok()
+            });
         }
         let carried = kept.len();
         now.processor.keep_events();
@@ -668,7 +688,11 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         event: Timed<Event<'e>>,
     ) -> Result<(), PushError<Timed<Event<'e>>>> {
         self.has_input = true;
+        let pushed = event.value;
         self.playing().processor.push_event(event)?;
+        if let Some(place) = &mut self.place {
+            place.pedals.push_down(&pushed);
+        }
         // Kept too, until the block is played. There is room for all that a block takes.
         self.kept.record(event)
     }
@@ -733,15 +757,16 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
     ) -> Result<ProcessStatus, ProcessError> {
         let place = self.place.as_mut().expect("a block is begun on a plugin");
         let instance = place.instance;
+        let ProcessorPlace {
+            playing, pedals, ..
+        } = &mut **place;
         let PlayingProcessor {
             processor,
             steady_time,
             latency,
             max_block: _,
-        } = place
-            .playing
-            .as_mut()
-            .expect("a block is begun on a plugin");
+            needs_rest,
+        } = playing.as_mut().expect("a block is begun on a plugin");
         // The outputs are lent to the plugin, then to the fade.
         let mut lent = Process::new(block.frames);
         lent.steady_time = Some(*steady_time);
@@ -750,6 +775,20 @@ impl<P: Instance, F: Float> SlotBlock<'_, P, F> {
         lent.audio_out = &mut *block.audio_out;
         *steady_time += block.frames;
         let played = processor.process(lent, deadline, out);
+        // The plugin was given the block, in time or late.
+        if played
+            .as_ref()
+            .map_or_else(|error| error.kind() == ErrorKind::TimedOut, |_| true)
+        {
+            if std::mem::take(needs_rest) {
+                pedals.clear();
+            }
+            // In their order: what is let up here is up from now on.
+            self.kept.replay(|event| {
+                pedals.push(&event.value);
+                true
+            });
+        }
         let mut is_heard = false;
         if played.is_ok() {
             self.joint.follow(block.audio_out, *latency);

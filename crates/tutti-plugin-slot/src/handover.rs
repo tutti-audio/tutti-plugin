@@ -11,6 +11,8 @@ use tutti_buffers::MaxBlock;
 use tutti_rt_notify::Notifier;
 use tutti_units::{Frame, Latency, Samples, Tail};
 
+use crate::pedals::Pedals;
+
 /// A number of the calling thread that no other thread has, and that is not 0. It never
 /// allocates.
 fn thread_number() -> u64 {
@@ -232,6 +234,9 @@ pub(crate) struct PlayingProcessor<B> {
     pub(crate) latency: Latency,
     pub(crate) max_block: MaxBlock,
     pub(crate) steady_time: Frame,
+    /// The same plugin was activated again, and may have kept what sounded: its first block
+    /// brings it to rest.
+    pub(crate) needs_rest: bool,
 }
 
 /// What the lock has.
@@ -240,6 +245,8 @@ pub(crate) struct ProcessorPlace<B> {
     pub(crate) playing: Option<PlayingProcessor<B>>,
     /// Differs for each instance that was put here.
     pub(crate) instance: u64,
+    /// Of the instance, over its activations.
+    pub(crate) pedals: Pedals,
 }
 
 /// [`Handover::heard`] before any block of any processor, gap or not.
@@ -282,6 +289,7 @@ impl<B> Handover<B> {
             place: Mutex::new(ProcessorPlace {
                 playing: None,
                 instance: 0,
+                pedals: Pedals::default(),
             }),
             flags: BlockFlags::new(),
             unsent: Unsent::new(),

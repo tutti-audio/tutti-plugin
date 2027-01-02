@@ -1776,6 +1776,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-dsp-splice",
  "tutti-events",
+ "tutti-midi1",
  "tutti-param",
  "tutti-plugin-client",
  "tutti-plugin-db",

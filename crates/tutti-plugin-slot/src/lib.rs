@@ -140,6 +140,7 @@ mod handover;
 mod hosting;
 mod kept;
 mod knobs;
+mod pedals;
 mod processor;
 mod queue;
 mod saved;
