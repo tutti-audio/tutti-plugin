@@ -26,9 +26,11 @@ use std::rc::Rc;
 use tutti_plugin_wire::Parent;
 
 use core_foundation_sys::base::{CFRelease, kCFAllocatorDefault};
+use core_foundation_sys::date::CFAbsoluteTimeGetCurrent;
 use core_foundation_sys::dictionary::CFDictionaryRef;
 use core_foundation_sys::runloop::{
-    CFRunLoopAddTimer, CFRunLoopGetCurrent, CFRunLoopTimerCreate, CFRunLoopTimerRef,
+    CFRunLoopAddTimer, CFRunLoopGetCurrent, CFRunLoopTimerContext, CFRunLoopTimerCreate,
+    CFRunLoopTimerRef, kCFRunLoopCommonModes,
 };
 use core_foundation_sys::string::CFStringRef;
 use objc2::rc::{Retained, Weak};
@@ -238,14 +240,88 @@ fn parent_of(id: u32) -> Option<u32> {
 /// server, what it last said holds ([`ComesToFront`]).
 fn place_by(front: Option<Process>) -> Place {
     let app = std::os::unix::process::parent_id();
+    let mut told = None;
     let answer = libc::pid_t::try_from(app)
         .ok()
         .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
-        .map(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
+        .map(|app| {
+            let policy = app.activationPolicy();
+            // The very answer the choice is made of, not one asked for again.
+            told = Some(policy.0);
+            policy == NSApplicationActivationPolicy::Regular
+        });
     let mut known = APP_COMES_TO_FRONT.get();
     let comes_to_front = known.told(answer);
     APP_COMES_TO_FRONT.set(known);
-    floating::place(app, std::process::id(), comes_to_front, front)
+    let place = floating::place(app, std::process::id(), comes_to_front, front);
+    probe_choice(app, told, comes_to_front, front, place);
+    place
+}
+
+// PROBE, not for a pull request: what the system says the app is, at each choice and after it.
+
+fn probe_at() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |at| at.as_millis() % 1_000_000)
+}
+
+/// The system's answer about the process `app`: its activation policy, `None` for no app.
+fn probe_ask(app: u32) -> Option<isize> {
+    libc::pid_t::try_from(app)
+        .ok()
+        .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
+        .map(|app| app.activationPolicy().0)
+}
+
+extern "C" fn probe_again(_: CFRunLoopTimerRef, info: *mut c_void) {
+    // SAFETY: what `probe_choice` leaked for this one timer, which fires once.
+    let (choice, app, after) = unsafe { *info.cast::<(u64, u32, u32)>() };
+    eprintln!(
+        "probe {} server {} choice {choice} after {after}ms: answer {:?}",
+        probe_at(),
+        std::process::id(),
+        probe_ask(app),
+    );
+}
+
+fn probe_choice(app: u32, told: Option<isize>, used: bool, front: Option<Process>, place: Place) {
+    thread_local! {
+        static CHOICE: Cell<u64> = const { Cell::new(0) };
+    }
+    let choice = CHOICE.get() + 1;
+    CHOICE.set(choice);
+    eprintln!(
+        "probe {} server {} choice {choice}: answer {told:?} used {used} front {:?} place {place:?} was {:?}",
+        probe_at(),
+        std::process::id(),
+        front.map(|front| front.id),
+        PLACE.get(),
+    );
+    for after in [10_u32, 50, 200] {
+        let mut context = CFRunLoopTimerContext {
+            version: 0,
+            info: Box::into_raw(Box::new((choice, app, after))).cast(),
+            retain: None,
+            release: None,
+            copyDescription: None,
+        };
+        // SAFETY: the context is copied and what it points to is never freed; the loop keeps the
+        // timer.
+        unsafe {
+            let timer = CFRunLoopTimerCreate(
+                kCFAllocatorDefault,
+                CFAbsoluteTimeGetCurrent() + f64::from(after) / 1000.0,
+                0.0,
+                0,
+                0,
+                probe_again,
+                &mut context,
+            );
+            CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopCommonModes);
+            CFRelease(timer.cast());
+        }
+    }
 }
 
 /// The server's windows that are open.
