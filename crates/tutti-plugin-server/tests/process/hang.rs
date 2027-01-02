@@ -10,7 +10,7 @@ use tutti_plugin_client::{
 use tutti_plugin_db::Format;
 use tutti_plugin_types::PluginSource;
 
-use crate::fault::example;
+use crate::fault::fake;
 use crate::support::*;
 
 /// Runs `work` on a thread and fails when it does not end: the guard of a call that must not wait.
@@ -131,8 +131,7 @@ fn load_nothing(server: &Server) -> impl Sized {
 #[test]
 fn no_call_waits_for_a_server_that_reads_nothing() {
     let plugin_files = PluginFiles::new();
-    let deaf = plugin_files.path(&format!("fake-deaf{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(example("plugin-server-fake"), &deaf).unwrap();
+    let deaf = fake(&plugin_files, "fake-deaf");
     let server = Server::spawn(deaf, Timeouts::new().with_spawn(LIMIT))
         .wait()
         .expect("it says hello");

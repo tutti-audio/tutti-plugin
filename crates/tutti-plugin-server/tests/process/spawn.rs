@@ -8,21 +8,8 @@ use tutti_plugin_client::{ErrorKind, Server, Timeouts, TryWaitError};
 use tutti_plugin_db::Format;
 use tutti_plugin_wire::PROTOCOL;
 
-use crate::fault::example;
+use crate::fault::{example, fake};
 use crate::support::*;
-
-/// The fake server under `name`, which is what it goes by. On Unix a link: a copy is open for
-/// writing in the children that other trials start at that moment, until they run their own
-/// programs, and no one can run it until then.
-fn fake(plugin_files: &PluginFiles, name: &str) -> std::path::PathBuf {
-    let path = plugin_files.path(&format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    let program = example("plugin-server-fake");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(program, &path).expect("a link");
-    #[cfg(not(unix))]
-    std::fs::copy(program, &path).expect("a copy");
-    path
-}
 
 /// The fake server run under `name`, which says what it does.
 fn spawn(plugin_files: &PluginFiles, name: &str, limit: Duration) -> (ErrorKind, String) {
