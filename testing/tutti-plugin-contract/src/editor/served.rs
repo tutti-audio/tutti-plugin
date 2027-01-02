@@ -807,7 +807,7 @@ fn no_embedding(context: &CaseContext<'_>, _: &Screen) {
             .map_err(tutti_plugin_types::Error::from)
             .expect_err("no embedding");
         assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
-        assert!(error.reason().contains("`open`"), "{error}");
+        assert!(error.reason().contains("`open_window`"), "{error}");
         assert!(!editor(&mut plugin).is_open());
     }
     let made = calls.of(&mut plugin);
