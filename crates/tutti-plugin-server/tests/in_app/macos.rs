@@ -7,7 +7,7 @@ use std::pin::Pin;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -29,7 +29,7 @@ use tutti_plugin_client::{
     Loaded, Offer, Output, Process, Processor, Progress, Reply, Server, Setup, StatePurpose,
     Timeouts, TryWaitError, load_in_app,
 };
-use tutti_plugin_server::{InAppServer, MainThreadMarker};
+use tutti_plugin_server::{InAppServer, MainThreadMarker, in_app_state};
 use tutti_plugin_types::InstanceId;
 use tutti_plugin_wire::{Ask, MAX_MESSAGE, Message, Unnumbered, ara};
 
@@ -43,6 +43,30 @@ const QUITTING: &str = "TUTTI_IN_APP_QUITS_BY";
 const PLAYING: &str = "the unit plays, hosted by:";
 /// What it prints once the drop of its server has ended its connection.
 const CUT: &str = "the dropped server has ended the connection";
+
+/// The trial that runs, for what says that it failed.
+static TRIAL: Mutex<&str> = Mutex::new("");
+
+pub(super) fn name_trial(name: &'static str) {
+    *TRIAL.lock().unwrap_or_else(PoisonError::into_inner) = name;
+}
+
+/// Says with every panic which trial it was in, on the line that says `panicked`, and what the
+/// server in this program is doing.
+pub(crate) fn say_which_trial_panics() {
+    let as_before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        let trial = *TRIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        let message = panic
+            .payload_as_str()
+            .unwrap_or("(no words)")
+            .replace('\n', " | ");
+        let at = panic.location().map(ToString::to_string);
+        eprintln!("TRIAL {trial} panicked at {at:?}: {message}");
+        eprintln!("{}", in_app_state());
+        as_before(panic);
+    }));
+}
 
 /// The processes in which Apple hosts Audio Units.
 fn hosting_processes() -> BTreeSet<u32> {
@@ -89,21 +113,36 @@ fn turn(mode: &NSRunLoopMode, longest: Duration) {
     NSRunLoop::currentRunLoop().runMode_beforeDate(mode, &until);
 }
 
-/// Runs the app's loop in `mode` until `reply` is answered.
+/// Runs the app's loop in `mode` until `reply` is answered, and says which call it waited for.
+#[track_caller]
 fn drive_in<T, E: std::fmt::Debug>(reply: &mut Reply<T, E>, mode: &NSRunLoopMode) -> Result<T, E> {
-    let deadline = Instant::now() + LONG;
+    let call = std::panic::Location::caller();
+    let began = Instant::now();
+    let mut turns = 0u64;
     loop {
-        match reply.try_wait() {
-            Ok(value) => return Ok(value),
-            Err(TryWaitError::Failed(error)) => return Err(error),
+        let answer = match reply.try_wait() {
+            Ok(value) => Ok(value),
+            Err(TryWaitError::Failed(error)) => Err(error),
             Err(TryWaitError::Pending) => {
-                assert!(Instant::now() < deadline, "no answer in time");
+                assert!(
+                    began.elapsed() < LONG,
+                    "no answer in time to the call at {call}, after {turns} turns of the loop"
+                );
                 turn(mode, Duration::from_millis(10));
+                turns += 1;
+                continue;
             }
-        }
+        };
+        let trial = *TRIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        println!(
+            "{trial}: the call at {call} was answered after {:?}, {turns} turns",
+            began.elapsed()
+        );
+        return answer;
     }
 }
 
+#[track_caller]
 fn drive<T, E: std::fmt::Debug>(reply: &mut Reply<T, E>) -> Result<T, E> {
     drive_in(reply, default_mode())
 }
@@ -276,10 +315,12 @@ fn between(
 }
 
 /// Turns the loop until `is_done`.
+#[track_caller]
 fn turn_until(what: &str, mut is_done: impl FnMut() -> bool) {
     let deadline = Instant::now() + LONG;
     while !is_done() {
-        assert!(Instant::now() < deadline, "not in time: {what}");
+        let from = std::panic::Location::caller();
+        assert!(Instant::now() < deadline, "not in time at {from}: {what}");
         turn(default_mode(), Duration::from_millis(10));
     }
 }
@@ -534,6 +575,7 @@ pub(crate) fn trials() -> Vec<Trial> {
     macro_rules! trials {
         ($($test:ident),* $(,)?) => {
             vec![$(Trial::test(stringify!($test), || {
+                name_trial(stringify!($test));
                 objc2::rc::autoreleasepool(|_| $test());
                 Ok(())
             })),*]
@@ -556,6 +598,7 @@ pub(crate) fn trials() -> Vec<Trial> {
         trials.push(Trial::test(
             format!("the_app_ends_by_{how}_with_a_unit_playing"),
             move || {
+                name_trial(how);
                 the_app_ends(how);
                 Ok(())
             },

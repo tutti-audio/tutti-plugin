@@ -3,6 +3,13 @@
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
 
+# These end processes of Apple's that host Audio Units, or wait for those to end, and know their
+# own by being new since they looked. A unit that another test loads meanwhile would be taken for
+# theirs, so they run alone.
+[[profile.default.overrides]]
+filter = 'package(tutti-plugin-server) & binary(in_app) & test(/^a_unit_that_ends|^the_app_ends/)'
+threads-required = "num-test-threads"
+
 # It prints which app was in front at each step, as a runner may not let a program come to the front.
 [[profile.default.overrides]]
 filter = 'package(tutti-plugin-server) & binary(process) & test(/^floating::/)'
