@@ -209,7 +209,8 @@ pub mod in_process {
     #[doc(inline)]
     pub use tutti_plugin_host::limits;
     pub use tutti_plugin_host::{
-        Controller, Editor, Plugin, Processor, Reply, RunLoop, then_on_this_thread,
+        AudioUnitProcess, Controller, Editor, Plugin, Processor, Reply, RunLoop,
+        then_on_this_thread,
     };
 }
 

@@ -19,6 +19,10 @@ find installed plugins, or to run them in a separate process, use
 [`tutti-plugin`](https://github.com/tutti-audio/tutti-plugin), which includes this crate as its
 `in_process` module.
 
+On macOS, `Plugin::load_in` asks for an Audio Unit to make its sound in another process. You
+use it through the same calls as a unit in your process, from your main thread. Your app must
+have its `NSApplication` before it opens the editor of such a unit: without one the open fails.
+
 ## Example
 
 ```toml

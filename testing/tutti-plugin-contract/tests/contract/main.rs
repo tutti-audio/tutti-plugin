@@ -9,6 +9,8 @@
     reason = "a trial opens a test plugin's library to call its exports"
 )]
 
+#[cfg(target_os = "macos")]
+mod separate;
 mod single_component;
 
 use libtest_mimic::{Arguments, Failed, Trial};
@@ -75,6 +77,14 @@ fn main() {
             },
         ),
     ];
+    #[cfg(target_os = "macos")]
+    trials.push(Trial::test(
+        "au::a_unit_of_this_process_is_not_loaded_as_separate",
+        || {
+            separate::a_unit_of_this_process_is_refused();
+            Ok(())
+        },
+    ));
     for &format in Format::ALL {
         for (name, case) in cases(format) {
             trials.push(Trial::test(format!("{format}::{name}"), move || {
