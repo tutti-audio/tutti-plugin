@@ -6,6 +6,7 @@ use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
 
 use tutti_buffers::Float;
 use tutti_plugin_db::PluginId;
@@ -100,6 +101,8 @@ struct Live<P: Instance> {
     early: VecDeque<Report>,
     /// A reading did not say what a knob is at, since a value of the app's was on its way.
     needs_reading: bool,
+    /// The plugin asked for a restart that is not done yet, however often it asked.
+    is_restart_kept: bool,
 }
 
 impl<P: Instance> Live<P> {
@@ -112,6 +115,7 @@ impl<P: Instance> Live<P> {
             read_to: None,
             early,
             needs_reading: false,
+            is_restart_kept: false,
         }
     }
 
@@ -245,6 +249,9 @@ struct InstanceNews {
     has_asked: bool,
 }
 
+/// The least time from one restart to the next one that the plugin asks for.
+const RESTART_SPACING: Duration = Duration::from_secs(1);
+
 /// A place for a plugin, which stays while the plugin in it is loaded, replaced, restarted or
 /// saved.
 ///
@@ -296,6 +303,8 @@ pub struct PluginSlot<P: Instance, F: Float = f32> {
     lost: Option<Error>,
     /// A notice that the parameters are described anew, told once they are.
     renamed: Option<Notice>,
+    /// When the plugin in the slot last played again after a restart that it asked for.
+    restarted_at: Option<Instant>,
     /// The parameters the app pushes by itself, kept over a change of knobs.
     driven: Vec<ParamId>,
     /// How often the app has changed a setting.
@@ -386,6 +395,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             saves: Vec::new(),
             lost: None,
             renamed: None,
+            restarted_at: None,
             driven: Vec::new(),
             changes: 0,
             processors: 0,
@@ -1283,7 +1293,7 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         if let Some(error) = found.ended {
             return (self.gone(live.open, None, error), false);
         }
-        if found.wants_restart {
+        if live.is_restart_kept && self.is_restart_due() {
             let life = Life::Moving {
                 old: Some(live),
                 step: Step::Answering(AfterAnswer::Reactivate(None)),
@@ -1294,6 +1304,20 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         (Life::Live(live), false)
     }
 
+    /// Whether a restart that the plugin asked for is done now: the first at once, and one asked
+    /// soon after a restart when [`RESTART_SPACING`] is over, so that a plugin that asks with each
+    /// activation costs a gap now and then and not the thread. Until then the next block that ends
+    /// has the slot looked at again.
+    fn is_restart_due(&self) -> bool {
+        let is_due = self
+            .restarted_at
+            .is_none_or(|at| at.elapsed() >= RESTART_SPACING);
+        if !is_due {
+            self.slot.flags.wait_for_block();
+        }
+        is_due
+    }
+
     /// The answers first, then what it tells: an edit told before an answer may then count as
     /// newer, which costs nothing, since its value is what the plugin has.
     fn look(&mut self, live: &mut Live<P>, cx: &mut Context<'_>) -> InstanceNews {
@@ -1301,6 +1325,9 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         loop {
             self.answers(live, cx);
             let told = self.reports(live, cx);
+            // Kept with the instance that asked: one that plays on after a move that failed is
+            // still to be restarted.
+            live.is_restart_kept |= told.wants_restart;
             found = InstanceNews {
                 ended: told.ended,
                 wants_restart: found.wants_restart || told.wants_restart,
@@ -1463,7 +1490,11 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
             // A changed range reads as another value.
             Notice::ParamsChanged { values, info } if *values || *info => asks.reading = true,
             Notice::Restart(reasons) => {
-                asks.restart = reasons.intersects(RestartReasons::PORTS | RestartReasons::LATENCY);
+                // A plugin that gives no reason asks to be deactivated and activated all the same:
+                // a CLAP plugin's `request_restart`, after which it may say a new latency from
+                // inside `activate`.
+                asks.restart = reasons.is_empty()
+                    || reasons.intersects(RestartReasons::PORTS | RestartReasons::LATENCY);
                 if !reasons.contains(RestartReasons::RELOAD) {
                     return asks;
                 }
@@ -2091,6 +2122,15 @@ impl<P: Instance, F: Float> PluginSlot<P, F> {
         let is_same = matches!(from, From::Same { .. });
         if !is_same {
             place.pedals.clear();
+        }
+        match &from {
+            From::New { .. } => self.restarted_at = None,
+            // A restart the plugin asked for, and not a move to another setup.
+            From::Same {
+                setup: None,
+                refused: None,
+            } => self.restarted_at = Some(Instant::now()),
+            From::Same { .. } => {}
         }
         match from {
             From::New { id, replacement } => {

@@ -187,6 +187,10 @@ unsafe extern "C" fn activate(plugin: *const clap_plugin, rate: f64, min: u32, m
         // SAFETY: the host passed at creation is live, and this is its main thread.
         unsafe { notices::tell(Instance::of(plugin).host, trigger::AT_ACTIVATION) };
     }
+    if core.trigger() == trigger::LATENCY_KNOB {
+        // SAFETY: the host passed at creation is live, and this is its main thread, activating.
+        unsafe { notices::tell(Instance::of(plugin).host, trigger::LATENCY) };
+    }
     !core.script().refuse_activate && gate::pass()
 }
 
@@ -401,8 +405,13 @@ unsafe extern "C" fn process(
         f64::from(u8::from(!process.out_events.is_null())),
     );
     core.begin_block();
+    let latency = core.latency();
     // SAFETY: the event list is the host's, valid for this call.
     unsafe { apply_events(core, process.in_events) };
+    if core.latency() != latency {
+        // SAFETY: the host passed at creation is live, and `request_restart` is `[thread-safe]`.
+        unsafe { notices::tell(instance.host, trigger::RESTART) };
+    }
     let arrived = core.arrived();
     if let Some(
         told @ (trigger::RESTART
@@ -917,7 +926,7 @@ static TAIL: clap_plugin_tail = clap_plugin_tail { get: Some(tail) };
 
 unsafe extern "C" fn latency(plugin: *const clap_plugin) -> u32 {
     // SAFETY: the host calls with the pointer `create_plugin` returned.
-    unsafe { Instance::of(plugin) }.core.script().latency()
+    unsafe { Instance::of(plugin) }.core.latency()
 }
 
 unsafe extern "C" fn tail(plugin: *const clap_plugin) -> u32 {

@@ -89,6 +89,9 @@ pub(super) unsafe fn tell(handler: *mut IComponentHandler, told: u8) {
         trigger::LATENCY => restart(kLatencyChanged as u32),
         trigger::AUDIO_PORTS | trigger::NOTE_PORTS => restart(kIoChanged as u32),
         trigger::RELOAD => restart(kReloadComponent as u32),
+        trigger::PORTS_AND_RESTART => {
+            restart(kIoChanged as u32 | kPrefetchableSupportChanged as u32)
+        }
         trigger::AUDIO_NAMES | trigger::NOTE_NAMES => restart(kIoTitlesChanged as u32),
         trigger::VALUES => restart(kParamValuesChanged as u32),
         trigger::TEXT | trigger::ALL_PARAMS => restart(kParamTitlesChanged as u32),
