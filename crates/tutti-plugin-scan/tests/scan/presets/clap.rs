@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use tutti_plugin_scan::tutti_plugin_db::{Crash, Database, FailureKind, Format, PluginId};
-use tutti_plugin_scan::tutti_plugin_types::PresetLocation;
+use tutti_plugin_scan::tutti_plugin_types::{PresetLocation, WaitTimeoutError, hosting};
 use tutti_plugin_scan::{
     CancelHandle, Limits, Preset, PresetLimit, Presets, PresetsError, Scanner,
 };
@@ -381,4 +381,20 @@ fn a_link_back_into_the_folder_is_not_followed_for_ever() {
     assert_eq!(names(&found), ["a", "Built In"]);
     assert_eq!(found.skipped, []);
     assert_eq!(found.limits_reached, []);
+}
+
+/// On a thread that never blocks, a wait for a list is refused as one, and the list still comes.
+#[test]
+fn a_thread_that_never_blocks_is_refused_the_wait_and_keeps_the_reply() {
+    let fixture = Fixture::new();
+    let id: PluginId = "clap:tutti.shared".parse().unwrap();
+    let scanner = fixture.scanner(limits());
+    let never = hosting::never_block();
+    let mut listing = scanner.presets(&fixture.database.preferred(&id).expect("the test plugin"));
+    assert!(matches!(
+        listing.wait_timeout(HANG_GUARD),
+        Err(WaitTimeoutError::Failed(PresetsError::WouldBlock))
+    ));
+    drop(never);
+    listing.wait_timeout(HANG_GUARD).expect("a list");
 }
