@@ -319,7 +319,8 @@ impl Plugins {
             .cloned()
             .ok_or_else(|| gone("initialization"))?;
         let songs = Songs::default();
-        let news = Arc::new(AudioSignals::new(self.waker.clone()));
+        let audio_panicked = Arc::clone(&self.audio_panicked);
+        let news = Arc::new(AudioSignals::new(self.waker.clone(), audio_panicked));
         let audio = samples::open(audio, handles, &self.ara.ends)?;
         let services = services_of(services, audio, &songs, &news);
         let controller = initialized

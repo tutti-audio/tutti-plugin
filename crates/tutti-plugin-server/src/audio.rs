@@ -34,10 +34,16 @@ use crate::os::{CurrentWorkgroup, Membership, Waker};
 mod gestures;
 mod wakes;
 
+/// What follows when one of a connection's audio threads panics, which the server's front says.
+/// Each connection has one. It is called on that thread, as it unwinds: the processor is lost with
+/// it, so the connection is to end.
+pub(crate) type AudioPanicked = Arc<dyn Fn() + Send + Sync>;
+
 /// What the main thread and a plugin's audio thread tell each other. The audio thread's side
 /// allocates, locks and waits for nothing.
 pub(crate) struct AudioSignals {
     main_waker: Waker,
+    audio_panicked: AudioPanicked,
     is_raised: AtomicBool,
     /// A request is being run.
     is_in_block: AtomicBool,
@@ -57,9 +63,10 @@ pub(crate) struct AudioSignals {
 
 impl AudioSignals {
     /// For the main thread, which `main_waker` wakes.
-    pub(crate) fn new(main_waker: Waker) -> AudioSignals {
+    pub(crate) fn new(main_waker: Waker, audio_panicked: AudioPanicked) -> AudioSignals {
         AudioSignals {
             main_waker,
+            audio_panicked,
             is_raised: AtomicBool::new(false),
             is_in_block: AtomicBool::new(false),
             is_stopped: AtomicBool::new(false),
@@ -298,9 +305,9 @@ fn run_audio_thread<F: SampleWidth>(
     signal: &AudioSignals,
     priority_sender: &SyncSender<Option<Error>>,
 ) -> AnyProcessor {
-    // The plugin's panics are caught where it is called. One of this thread's own would leave the main thread waiting
-    // for the processor for ever, and the app for its answers, so it ends the process.
-    let _exit_on_panic = OnPanic(|| crate::os::exit_now(1));
+    // The plugin's panics are caught where it is called. One of this thread's own loses the processor, which the front
+    // is told.
+    let _report_panic = OnPanic(|| (signal.audio_panicked)());
     let is_realtime = schedule.is_some();
     let priority = schedule.as_ref().map(|s| crate::os::realtime(s.period));
     let (_priority, refused) = match priority.transpose() {
