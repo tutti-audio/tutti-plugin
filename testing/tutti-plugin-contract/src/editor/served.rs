@@ -23,6 +23,7 @@ use tutti_plugin_client as client;
 use tutti_plugin_types::{ErrorKind, MenuPosition, Notice};
 use tutti_shared_plugin::transcript::{Kind, Saved};
 
+use super::gestures;
 use super::{Calls, SCALED, START, SYSTEM, asked_for, ended, is_clap, serial};
 use crate::Format;
 use crate::cases::{
@@ -93,6 +94,40 @@ impl Screen {
     }
 }
 
+/// The app's calls of a server's editor, for [`gestures`](super::gestures).
+const CALLS: gestures::EditorCalls = gestures::EditorCalls {
+    open: |_, controller| open(active_editor(controller)),
+    shut: |controller| shut(active_editor(controller)),
+    open_inactive: |_, plugin| open(editor(plugin)),
+    shut_inactive: |plugin| shut(editor(plugin)),
+};
+
+fn gesture_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
+    let [ends, unread, before] = gestures::NAMES;
+    let mut list: Vec<(&'static str, EditorCase)> = vec![
+        (ends, |context, _| {
+            gestures::ends_with_the_editor(context, &CALLS);
+        }),
+        (unread, |context, _| {
+            gestures::ends_one_not_read_yet(context, &CALLS);
+        }),
+        (before, |context, _| {
+            gestures::leaves_one_begun_before_it(context, &CALLS);
+        }),
+    ];
+    if let Some(name) = gestures::inactive_name(format) {
+        list.push((name, |context, _| {
+            gestures::ends_one_of_an_inactive_plugin(context, &CALLS);
+        }));
+    }
+    if let Some(name) = gestures::destroyed_name(format) {
+        list.push((name, |context, _| {
+            gestures::ends_with_a_destroyed_editor(context, &CALLS);
+        }));
+    }
+    list
+}
+
 /// The cases of the editor of `format` in a server.
 #[must_use]
 pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
@@ -159,13 +194,14 @@ pub fn server_editor_cases(format: Format) -> Vec<(&'static str, EditorCase)> {
         "a_close_inside_the_plugins_own_loop_waits_for_it",
         closed_in_a_loop,
     ));
+    list.extend(gesture_cases(format));
     list
 }
 
 /// The cases of an Audio Unit's editor: those of the other formats that its interface can express, and its own, for a
 /// view that is made later.
 fn au_cases() -> Vec<(&'static str, EditorCase)> {
-    vec![
+    let mut list: Vec<(&'static str, EditorCase)> = vec![
         ("opening_an_open_editor_is_invalid", open_twice),
         ("without_an_open_editor_nothing_is_called", not_open),
         (
@@ -186,7 +222,9 @@ fn au_cases() -> Vec<(&'static str, EditorCase)> {
             "a_window_of_a_system_without_embedding_is_unsupported",
             no_embedding,
         ),
-    ]
+    ];
+    list.extend(gesture_cases(Format::Au));
+    list
 }
 
 /// The view is made, put in the server's window at the plugin's size, and ended by the close, as often as it is opened.
