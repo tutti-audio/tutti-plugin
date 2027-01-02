@@ -666,6 +666,12 @@ pub mod trigger {
     pub const LATENCY_STEP: u32 = 64;
     /// In one call: the audio ports changed, and the plugin asks to be restarted.
     pub const PORTS_AND_RESTART: u8 = 125;
+    /// The track says the values changed, and `Gain` reads once what it was before the value it was
+    /// last given.
+    pub const STALE_GAIN: u8 = 126;
+    /// From the next track, `Gain` is 0.125 and the values changed, and the plugin makes 0.125 of
+    /// any `Gain` it is given.
+    pub const OWN_GAIN: u8 = 127;
     /// From the next track the plugin is given, its user turns `Gain` to 0.125 (CLAP: in a flush the
     /// plugin asks for).
     pub const EDIT_AT_TRACK: u8 = 102;

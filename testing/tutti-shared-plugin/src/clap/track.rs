@@ -31,6 +31,16 @@ unsafe extern "C" fn changed(plugin: *const clap_plugin) {
         // SAFETY: the host passed at creation is live, and this is its main thread.
         unsafe { notices::tell(instance.host, trigger::VALUES) };
     }
+    if instance.core.trigger() == trigger::OWN_GAIN {
+        instance.core.set_normalized(GAIN, trigger::OWN_GAIN_AT);
+    }
+    if matches!(
+        instance.core.trigger(),
+        trigger::STALE_GAIN | trigger::OWN_GAIN
+    ) {
+        // SAFETY: the host passed at creation is live, and this is its main thread.
+        unsafe { notices::tell(instance.host, trigger::VALUES) };
+    }
     if instance.core.trigger() == trigger::VALUES_AT_FLUSH {
         // SAFETY: as above.
         unsafe { notices::tell(instance.host, trigger::FLUSH) };

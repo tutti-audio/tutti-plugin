@@ -89,6 +89,22 @@ fn format_cases(format: Format) -> Vec<(&'static str, Case)> {
         Format::Vst3 => vec![
             ("a_refused_flush_keeps_its_values", a_refused_flush),
             ("a_refused_stop_after_a_flush_loses_nothing", a_refused_stop),
+            (
+                "a_deactivation_flushes_what_waits_once",
+                flushed_at_the_deactivation,
+            ),
+            (
+                "a_deactivation_with_nothing_waiting_calls_no_flush",
+                nothing_to_flush_at_the_deactivation,
+            ),
+            (
+                "a_deactivation_leaves_pending_what_had_no_room",
+                no_room_at_the_deactivation,
+            ),
+            (
+                "a_refused_flush_at_the_deactivation_keeps_its_values",
+                refused_at_the_deactivation,
+            ),
         ],
     }
 }
@@ -652,4 +668,106 @@ fn a_refused_stop(context: &CaseContext<'_>) {
     assert_eq!(calls(&mut controller, before), [Kind::Block]);
     trigger_controller(&mut controller, 0, 0, None);
     end(controller, processor);
+}
+
+/// The records of a deactivated plugin from `before` on.
+fn records_since(plugin: &mut crate::hosting::Plugin, before: usize) -> Vec<Record> {
+    transcripts(plugin).swap_remove(0).records.split_off(before)
+}
+
+/// VST 3 reads a plugin's parameters as it is activated and has no flush for an inactive one: what waits is given while
+/// it still is active, in one `process` of no frames inside `setProcessing`, and nothing of it again.
+fn flushed_at_the_deactivation(context: &CaseContext<'_>) {
+    let (mut controller, mut processor) = start(context, 0);
+    run(&mut processor);
+    set(&mut controller, id::GAIN, 0.25);
+    let before = records(&mut controller).len();
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_eq!(deactivated.pending, []);
+    let mut plugin = deactivated.plugin;
+    let calls = records_since(&mut plugin, before);
+    assert_eq!(of(&calls, Kind::ParamIn), [(id::GAIN, 0.25)]);
+    assert_eq!(of(&calls, Kind::Block), [(0, -1.0)]);
+    let processing: Vec<Kind> = calls
+        .iter()
+        .map(|r| r.kind)
+        .filter(|kind| {
+            matches!(
+                kind,
+                Kind::StartProcessing | Kind::StopProcessing | Kind::Block
+            )
+        })
+        .collect();
+    assert_eq!(processing, [Kind::Block, Kind::StopProcessing]);
+    let before = records_since(&mut plugin, 0).len();
+    let (mut controller, mut processor) = plugin
+        .activate::<f32>(setup(layout(context, false)))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
+    run(&mut processor);
+    let after = records(&mut controller).split_off(before);
+    assert_eq!(of(&after, Kind::ParamIn), []);
+    end(controller, processor);
+}
+
+fn nothing_to_flush_at_the_deactivation(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start(context, 0);
+    let before = records(&mut controller).len();
+    let mut plugin = deactivate(controller, processor);
+    let calls = records_since(&mut plugin, before);
+    assert_eq!(of(&calls, Kind::Block), []);
+    assert_eq!(of(&calls, Kind::StartProcessing), []);
+    close(plugin);
+}
+
+/// One flush, however much waits: the rest is `Deactivated::pending`, and the next activation gives it.
+fn no_room_at_the_deactivation(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start_with(context, 0, |setup| {
+        setup.capacity.param_changes = count(2);
+    });
+    for (param, value) in [(id::GAIN, 0.25), (id::MODE, 1.0), (id::TONE, 0.5)] {
+        set(&mut controller, param, value);
+    }
+    controller.wait_for_the_controller();
+    let before = records(&mut controller).len();
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    let left: Vec<(u32, f64)> = deactivated
+        .pending
+        .iter()
+        .map(|(param, value)| (param.get(), value.get()))
+        .collect();
+    assert_eq!(left, [(id::TONE, 0.5)]);
+    let mut plugin = deactivated.plugin;
+    let calls = records_since(&mut plugin, before);
+    assert_eq!(of(&calls, Kind::Block).len(), 1);
+    let given: Vec<u32> = of(&calls, Kind::ParamIn).iter().map(|p| p.0).collect();
+    assert_eq!(given, [id::GAIN, id::MODE]);
+    let before = records_since(&mut plugin, 0).len();
+    let (mut controller, mut processor) = plugin
+        .activate::<f32>(setup(layout(context, false)))
+        .unwrap_or_else(|e| panic!("the test plugin does not activate: {e:?}"));
+    run(&mut processor);
+    let after = records(&mut controller).split_off(before);
+    let given: Vec<u32> = of(&after, Kind::ParamIn).iter().map(|p| p.0).collect();
+    assert_eq!(given, [id::TONE]);
+    end(controller, processor);
+}
+
+fn refused_at_the_deactivation(context: &CaseContext<'_>) {
+    let (mut controller, processor) = start(context, 0);
+    trigger_controller(&mut controller, 0, trigger::REFUSE_FLUSH, None);
+    set(&mut controller, id::GAIN, 0.25);
+    let before = records(&mut controller).len();
+    let deactivated = controller
+        .deactivate(processor)
+        .unwrap_or_else(|e| panic!("deactivate: {e:?}"));
+    assert_eq!(deactivated.pending, [(ParamId::new(id::GAIN), n(0.25))]);
+    let mut plugin = deactivated.plugin;
+    let calls = records_since(&mut plugin, before);
+    assert_eq!(of(&calls, Kind::Block).len(), 1);
+    assert_eq!(of(&calls, Kind::StopProcessing).len(), 1);
+    close(plugin);
 }

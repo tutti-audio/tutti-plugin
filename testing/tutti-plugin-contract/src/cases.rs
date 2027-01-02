@@ -389,6 +389,23 @@ pub(crate) fn trigger_plugin(plugin: &mut Plugin, word: u32, trigger: u8) {
     }
 }
 
+/// The value of `param` the component was given last: a VST 3 plugin has what waited from a deactivation's flush.
+pub(crate) fn last_given(plugin: &mut Plugin, param: u32) -> Option<f64> {
+    let records = transcripts(plugin).swap_remove(0).records;
+    records
+        .iter()
+        .rfind(|record| record.kind == Kind::ParamIn && record.id == param)
+        .map(|record| record.value)
+}
+
+/// Has the VST 3 test plugin refuse flushes from now on, so that a deactivation, which flushes what waits first, leaves
+/// its values pending. Nothing for the other formats. It takes the script's place: another trigger takes it back.
+pub(crate) fn refuse_flushes(format: Format, controller: &mut Controller, word: u32) {
+    if format == Format::Vst3 {
+        trigger_controller(controller, word, crate::spec::trigger::REFUSE_FLUSH, None);
+    }
+}
+
 /// [`trigger_plugin`] of an activated plugin, which `gain` also gives a `Gain` of its own.
 pub(crate) fn trigger_controller(
     controller: &mut Controller,

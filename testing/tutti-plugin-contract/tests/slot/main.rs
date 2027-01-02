@@ -1061,7 +1061,10 @@ fn main() {
     }
     macro_rules! session_over_hostings {
         ($test:ident) => {
-            for format in [Format::Clap, Format::Vst3] {
+            session_over_hostings!($test, [Format::Clap, Format::Vst3]);
+        };
+        ($test:ident, $formats:expr) => {
+            for format in $formats {
                 trial(
                     &format!("{format}::{}", stringify!($test)),
                     Box::new(move || {
@@ -1115,6 +1118,12 @@ fn main() {
     session_over_hostings!(restarts_asked_soon_after_one_are_done_once);
     session_over_hostings!(a_restart_asked_as_a_replacement_fails_is_done);
     session_over_hostings!(a_restart_asked_after_a_configure_is_done_at_once);
+    // VST 3 only: its controller asks for the restart as it is told the value. A CLAP plugin asks once a block or a
+    // flush has given it the value, which it then has as it is activated.
+    session_over_hostings!(
+        a_knob_turned_with_no_block_is_what_the_plugin_restarts_with,
+        [Format::Vst3]
+    );
     session_over_hostings!(a_kept_restart_is_started_when_asked);
     session_over_hostings!(a_restart_done_within_the_call_wakes);
     // VST 3 in this process only: there the controller has asked as the call returns.
@@ -1298,6 +1307,9 @@ fn main() {
         );
     }
     over_hostings!(a_knob_turned_while_a_block_runs_wins);
+    over_hostings!(a_reading_from_before_a_block_does_not_undo_its_turn);
+    over_hostings!(a_value_the_plugin_changes_in_its_block_is_read_after_it);
+    over_hostings!(a_reading_asked_before_a_block_took_a_turn_does_not_undo_it);
     over_hostings!(a_later_turn_wins_over_a_set_not_yet_answered);
     over_hostings!(an_app_that_turns_a_knob_without_pause_reaches_the_plugin);
     over_hostings!(the_knob_and_the_plugin_agree_after_both_move);

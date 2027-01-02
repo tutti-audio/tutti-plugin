@@ -1,6 +1,7 @@
 //! The VST 3 audio path: the binding's processor and the lists the plugin writes to. The binding
 //! gives an inactive bus its own silent buffers, so a block names the active ones.
 
+use std::any::Any;
 use std::mem;
 
 use arrayvec::ArrayVec;
@@ -11,8 +12,8 @@ use tutti_plugin_types::{ErrorKind, Output, ParamId, Process, ProcessStatus, Set
 use tutti_units::{Losses, Normalized};
 use tutti_vst3::tutti_events::{Events, Timed};
 use tutti_vst3::{
-    AudioBufferMut, AudioInput, Event, OutChanges, OutEvents, ParamQueue, Process as Block,
-    Processor,
+    Active, AudioBufferMut, AudioInput, AudioThread, Event, OutChanges, OutEvents, ParamQueue,
+    Plugin, Process as Block, Processor,
 };
 
 use crate::input::{BlockInput, emptied};
@@ -65,6 +66,49 @@ impl Vst3ProcessorBinding {
             events: OutEvents::with_capacity(output.events),
             changes: OutChanges::with_capacity(output.changes),
         }
+    }
+}
+
+/// What a flush uses of the binding beside its processor, which the caller has entered.
+struct FlushedValues<'a> {
+    params: &'a mut ProcessorParams,
+    queues: &'a mut Vec<ParamQueue<'static>>,
+    changes: &'a mut OutChanges,
+}
+
+impl FlushedValues<'_> {
+    fn flush(
+        &mut self,
+        audio: &mut AudioThread<'_>,
+        input: &mut BlockInput,
+        output: &mut Output,
+    ) -> Result<(), ProcessError> {
+        let was_processing = audio.is_processing();
+        let mut queues: Vec<ParamQueue<'_>> = mem::take(self.queues);
+        let delivered = self.params.flush(input.params.most_values(), &mut queues);
+        let result = audio
+            .start_processing()
+            .map_err(|e| failed(e, "flush: processing did not start"))
+            .and_then(|mut processing| {
+                processing
+                    .flush(&queues, self.changes)
+                    .map_err(|e| failed(e, "flush: the parameters were not flushed"))
+            });
+        *self.queues = emptied(queues);
+        if result.is_ok() {
+            self.params.delivered(delivered, &[], 0);
+            self.params.follow(self.changes);
+            events_out::take_params(self.changes, self.params, output);
+        }
+        // Stopped after what the call did is recorded, so that a refused stop loses none of it.
+        let stopped = if was_processing {
+            Ok(())
+        } else {
+            audio
+                .stop_processing()
+                .map_err(|e| failed(e, "flush: processing did not stop"))
+        };
+        result.and(stopped)
     }
 }
 
@@ -158,32 +202,38 @@ impl<F: Float> ProcessorBinding<F> for Vst3ProcessorBinding {
             .processor
             .enter()
             .map_err(|e| failed(e, "flush: the audio-thread role was not taken"))?;
-        let was_processing = audio.is_processing();
-        let mut queues: Vec<ParamQueue<'_>> = mem::take(&mut self.queues);
-        let delivered = self.params.flush(input.params.most_values(), &mut queues);
-        let result = audio
-            .start_processing()
-            .map_err(|e| failed(e, "flush: processing did not start"))
-            .and_then(|mut processing| {
-                processing
-                    .flush(&queues, &mut self.changes)
-                    .map_err(|e| failed(e, "flush: the parameters were not flushed"))
-            });
-        self.queues = emptied(queues);
-        if result.is_ok() {
-            self.params.delivered(delivered, &[], 0);
-            self.params.follow(&self.changes);
-            events_out::take_params(&self.changes, &self.params, output);
-        }
-        // Stopped after what the call did is recorded, so that a refused stop loses none of it.
-        let stopped = if was_processing {
-            Ok(())
-        } else {
-            audio
-                .stop_processing()
-                .map_err(|e| failed(e, "flush: processing did not stop"))
+        let mut values = FlushedValues {
+            params: &mut self.params,
+            queues: &mut self.queues,
+            changes: &mut self.changes,
         };
-        result.and(stopped)
+        values.flush(&mut audio, input, output)
+    }
+
+    /// VST 3 has `process` only for an active component, so this is the last moment. The call is
+    /// one of the processing thread's made on the plugin's own thread, which is allowed here:
+    /// the [`Processor`](crate::Processor) is back from the app, so nothing else processes, and
+    /// the audio-thread role is taken with `enter_on_main_thread`. It is between
+    /// `setProcessing(true)` and `(false)` as every flush is, and the deactivation makes no
+    /// `process` after it.
+    fn flush_at_deactivation(
+        &mut self,
+        plugin: &mut dyn Any,
+        input: &mut BlockInput,
+        output: &mut Output,
+    ) -> Result<(), ProcessError> {
+        let Some(plugin) = plugin.downcast_mut::<Plugin<Active>>() else {
+            return Ok(());
+        };
+        let (mut audio, _) = plugin
+            .enter_on_main_thread(&mut self.processor)
+            .map_err(|e| failed(e, "deactivate: the audio-thread role was not taken"))?;
+        let mut values = FlushedValues {
+            params: &mut self.params,
+            queues: &mut self.queues,
+            changes: &mut self.changes,
+        };
+        values.flush(&mut audio, input, output)
     }
 
     /// The events and parameter changes the binding's lists refused, and the panics it caught on
