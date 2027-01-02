@@ -57,6 +57,14 @@ impl Connection {
     }
 }
 
+#[cfg(target_os = "macos")]
+impl Connection {
+    pub(super) fn describe(&mut self) -> String {
+        let is_over = self.server.is_over();
+        format!("over: {is_over}; {}", self.server.plugins().describe())
+    }
+}
+
 impl Connection {
     /// Serves what `offer` leads to. On a failure the offer is dropped, which closes the channel.
     pub(super) fn start(

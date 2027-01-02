@@ -11,6 +11,8 @@
 mod connection;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::in_app_state;
 #[cfg_attr(
     not(target_os = "macos"),
     allow(

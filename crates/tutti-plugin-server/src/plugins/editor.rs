@@ -44,6 +44,14 @@ pub(super) struct EditorWindow {
     is_closing_view: Cell<bool>,
 }
 
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+impl EditorWindow {
+    pub(super) fn window_id(&self) -> Option<WindowId> {
+        let window = self.window.try_borrow().ok()?;
+        window.as_ref().map(|window| window.id())
+    }
+}
+
 pub(super) type Slot = Rc<EditorWindow>;
 
 /// Where an editor is opened.
@@ -267,6 +275,13 @@ pub(super) struct PendingOpen {
     id: InstanceId,
     call: u64,
     reply: Reply<()>,
+}
+
+#[cfg(all(target_os = "macos", feature = "in-app"))]
+impl PendingOpen {
+    pub(super) fn describe(&self) -> (u64, InstanceId) {
+        (self.call, self.id)
+    }
 }
 
 /// The most events of the windows taken in one pass.

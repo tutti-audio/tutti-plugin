@@ -80,6 +80,16 @@ impl AudioSignals {
         }
     }
 
+    /// For a trial that gives up on an answer. The raise is left as it is.
+    #[cfg(all(target_os = "macos", feature = "in-app"))]
+    pub(crate) fn describe(&self) -> String {
+        format!(
+            "raised and not attended to: {}, in a block for {:?}",
+            self.is_raised.load(Ordering::Acquire),
+            self.time_in_current_block(),
+        )
+    }
+
     /// Has the main thread attend to the plugin.
     ///
     /// No raise is missed: what the caller wrote for the main thread is written before the flag is
