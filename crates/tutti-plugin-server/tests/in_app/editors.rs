@@ -177,10 +177,28 @@ fn turn_until_empty(view: &NSView) {
     });
 }
 
-/// Opens the editor of `loaded` in `view`.
+/// Opens the editor of `loaded` in `view`, which is to show the unit's view.
 fn open(loaded: &mut Loaded, view: &AppView) -> EditorSize {
     let mut editor = loaded.plugin.editor().expect("an editor");
-    drive(&mut editor.open_in(view, 2.0)).expect("the editor opens")
+    let size = drive(&mut editor.open_in(view, 2.0)).expect("the editor opens");
+    if let Err(why) = shows_the_units_view(view, size) {
+        panic!("{why}");
+    }
+    size
+}
+
+/// Fails if the editor in `view`, answered with `size`, has nothing of the unit's in it: for a view
+/// it could not make, the system gives one a point each way with nothing inside.
+fn shows_the_units_view(view: &NSView, size: EditorSize) -> Result<(), String> {
+    let units = the_container(view).subviews().objectAtIndex(0);
+    let inside = units.subviews().count();
+    if size.width > 1 && size.height > 1 && inside > 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "an empty view: {size:?}, with {inside} views in it"
+        ))
+    }
 }
 
 fn the_container(view: &NSView) -> Retained<NSView> {
@@ -863,14 +881,16 @@ fn open_and_close(loaded: &mut Loaded) -> Result<(), String> {
                 .expect("an editor")
                 .open_in(&*view, 1.0),
         );
-        answer.map_err(|error| error.to_string())?;
+        let size = answer.map_err(|error| error.to_string())?;
+        // Closed also when it shows nothing, for the next open.
+        let shown = shows_the_units_view(&view, size);
         drive(&mut loaded.plugin.editor().expect("an editor").close()).expect("closes");
-        Ok(())
+        shown
     })
 }
 
-/// Before the number of the opens that asked their unit a second time.
-const ASKED_AGAIN: &str = "opens that asked the unit a second time: ";
+/// Before the number of the opens that asked their unit more than once.
+const ASKED_AGAIN: &str = "opens that asked the unit more than once: ";
 
 /// One open in some tens was once not answered: enough of them to see it.
 fn an_editor_opens_again_and_again() {

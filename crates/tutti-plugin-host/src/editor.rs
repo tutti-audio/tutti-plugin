@@ -134,9 +134,10 @@ pub(crate) trait EditorBinding {
         None
     }
 
-    /// Whether the last open asked the plugin a second time for its editor.
-    fn has_asked_again(&mut self) -> bool {
-        false
+    /// How often the last open asked the plugin for its editor while the event loop ran; 0 for a
+    /// format whose opens never do.
+    fn request_count(&mut self) -> u32 {
+        0
     }
 
     /// Makes the editor in `parent`; a failure leaves none. `sized` is called before the editor is
@@ -311,9 +312,10 @@ impl<'a> Editor<'a> {
     /// If the plugin asks for another size from a thread other than the main one, you get
     /// [`Notice::EditorResize`](crate::Notice::EditorResize) instead of a call to `resize`.
     ///
-    /// macOS leaves some requests for an Audio Unit's view unanswered. The unit is asked once more
-    /// when the reply is looked at two seconds or more after the open, and nothing wakes your app
-    /// for that: look at the reply again then, and give it up after as long as you see fit.
+    /// macOS leaves some requests for the view of an Audio Unit in another process unanswered, and
+    /// answers the next one with an empty view. The unit is then asked again, and no empty view is
+    /// put in your window. Nothing wakes your app for that, and the asking has no end of its own:
+    /// keep looking at the reply, and give it up after as long as you see fit.
     ///
     /// For an Audio Unit in another process, your app must have its `NSApplication` before it
     /// opens the editor. This crate makes none: without one the open fails with
@@ -438,10 +440,10 @@ impl<'a> Editor<'a> {
         self.binding().look_again_at()
     }
 
-    /// Whether the last open asked the plugin a second time, for a server's trials to count.
+    /// How often the last open asked the plugin for its editor, for a server's trials to count.
     #[doc(hidden)]
-    pub fn has_asked_again(&mut self) -> bool {
-        self.binding().has_asked_again()
+    pub fn request_count(&mut self) -> u32 {
+        self.binding().request_count()
     }
 
     /// Returns whether the editor is open.

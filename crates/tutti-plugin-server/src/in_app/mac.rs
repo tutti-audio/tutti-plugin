@@ -157,7 +157,7 @@ pub fn set_in_app_open_limit(limit: Option<std::time::Duration>) {
     crate::plugins::set_open_limit(limit);
 }
 
-/// How many editor opens of this program's servers asked their plugin a second time, for a trial.
+/// How many editor opens of this program's servers asked their plugin more than once, for a trial.
 #[doc(hidden)]
 pub fn in_app_opens_asked_again() -> u64 {
     crate::plugins::opens_asked_again()
