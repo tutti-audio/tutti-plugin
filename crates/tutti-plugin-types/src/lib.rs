@@ -107,6 +107,9 @@ mod event;
 mod expression;
 mod failed;
 mod flags;
+/// Shared by this repository's host and server. Not part of the public API.
+#[doc(hidden)]
+pub mod gesture_ends;
 mod host;
 pub mod hosting;
 mod instance;
